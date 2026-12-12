@@ -1,0 +1,2135 @@
+"use strict";
+const CLIENT = Math.random().toString(36).slice(2, 10);
+const $ = id => document.getElementById(id);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const komma = (w, n = 1) => w.toFixed(n).replace(".", ",");
+
+let gehalten = null;          // aktive Fahreingabe: Richtung oder "joy"
+let joyX = 0, joyY = 0;       // Joystick, je -1 bis 1, y vorwärts positiv
+let neuOffen = false;         // neuer Druck ist beim Pi noch nicht bestätigt
+let seq = Date.now();         // Laufnummer der Fahrbefehle, steigt auch über ein Neuladen
+let pinOk = false;            // Status und Daten erst nach der PIN
+let unterwegs = false;
+let letzteAntwort = 0;
+let status = null;
+let tab = "fahren";
+let takt = 0;
+
+async function senden(pfad, daten) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 800);
+  const start = performance.now();
+  try {
+    const opt = daten === undefined
+      ? { signal: ctrl.signal, cache: "no-store" }
+      : { method: "POST", signal: ctrl.signal, headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(Object.assign({client: CLIENT, t: start}, daten)) };
+    const url = daten === undefined ? pfad + "?client=" + CLIENT + "&t=" + start : pfad;
+    const antwort = await fetch(url, opt);
+    const json = await antwort.json();
+    if (antwort.status === 401) { pinZeigen(); return null; }
+    if (!antwort.ok) return null;
+    letzteAntwort = Date.now();
+    // Zeitstempel im Herzschlag: Der Server schickt ihn unverändert zurück
+    if (json.t !== undefined && json.t !== null) latenzMerken(performance.now() - Number(json.t));
+    if (json.links_us !== undefined) anzeigen(json);
+    return json;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function fahrbefehl(eingabe) {
+  const daten = eingabe === "joy" ? {x: joyX, y: joyY} : {richtung: eingabe};
+  daten.seq = ++seq;
+  daten.neu = neuOffen;
+  // Beim Joystick gilt der Druck erst als bestätigt, wenn er die Totzone verlassen hat
+  const wirkt = eingabe !== "joy" || Math.abs(daten.x) > 0.08 || Math.abs(daten.y) > 0.08;
+  return senden("/api/fahren", daten).then(j => { if (j && wirkt && eingabe === gehalten) neuOffen = false; return j; });
+}
+
+// Alle 100 ms: Fahrbefehl wiederholen. Sonst alle 200 ms ein Herzschlag per POST für den Watchdog.
+// Status und Daten kommen über den Ereignisstrom. Fällt er aus, holt der Takt den Status selbst.
+async function herzschlag() {
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 800), start = performance.now();
+  try {
+    const a = await fetch("/api/herzschlag", {method: "POST", signal: ctrl.signal, headers: {"Content-Type": "application/json"},
+                                              body: JSON.stringify({client: CLIENT, t: start})});
+    const j = await a.json();
+    letzteAntwort = Date.now();
+    if (j.t !== undefined && j.t !== null) latenzMerken(performance.now() - Number(j.t));
+  } catch (e) {
+  } finally { clearTimeout(t); }
+}
+setInterval(async () => {
+  verbindung(Date.now() - letzteAntwort < 800);
+  takt++;
+  if (unterwegs || (!gehalten && takt % 2)) return;
+  unterwegs = true;
+  if (gehalten) await fahrbefehl(gehalten);
+  else if (pinOk && Date.now() - letzterStrom > 1500) await senden("/api/status");
+  else await herzschlag();
+  unterwegs = false;
+}, 100);
+
+// ---------- Ereignisstrom (Server-Sent Events) ----------
+let strom = null, letzterStrom = 0, stromMitLidar = null;
+function lidarNoetig() { return tab === "steuerung" || tab === "lidar" || tab === "fahren" || assistArt === "lidar"; }
+function stromStart(neu) {
+  if (!pinOk) return;
+  const mit = lidarNoetig() && !document.hidden;
+  if (!neu && strom && mit === stromMitLidar && strom.readyState !== 2) return;
+  if (strom) strom.close();
+  stromMitLidar = mit;
+  strom = new EventSource("/api/strom?client=" + CLIENT + "&lidar=" + (mit ? 1 : 0));
+  const ein = (art, tun) => strom.addEventListener(art, e => { letzterStrom = Date.now(); tun(JSON.parse(e.data)); });
+  ein("status", anzeigen);
+  ein("ereignisse", l => { letzteEreignisse = l; ereignisseZeigen(); });
+  ein("verlauf", v => { cpuWerte = v.cpu; if (tab === "einstellungen") cpuZeichnen(); });
+  ein("lidar", lidarDaten);
+  ein("karte", k => { kartePunkte = k; radarZeichnen(); });
+}
+
+let latenz = null, verlustSeit = null;
+function latenzMerken(ms) {
+  latenz = latenz === null ? ms : latenz * 0.8 + ms * 0.2;
+  stufe("st-lat", "Latenz " + Math.round(latenz) + " ms", latenz > 300 ? "fehl" : latenz > 100 ? "warn" : "");
+}
+function stufe(id, text, klasse) {
+  const el = $(id), zweitrangig = el.classList.contains("st-b");
+  el.textContent = text;
+  el.className = "st " + klasse + (zweitrangig ? " st-b" : "");
+}
+function verbindung(ok) {
+  $("punkt").classList.toggle("ok", ok);
+  $("verbindung").textContent = ok ? "verbunden" : "keine Verbindung";
+  if (ok) {
+    if (verlustSeit !== null) {
+      verlustSeit = null;
+      $("verlust").hidden = true;
+      if (bildTab) $(BILDER[bildTab][0]).src = "/stream.mjpg?" + Date.now();    // Bild neu verbinden
+      stromStart(true);
+      hinweis("Verbindung wieder da. Zum Fahren neu drücken.");
+    }
+    return;
+  }
+  $("zustandtext").textContent = "keine Verbindung";
+  $("zustandpunkt").className = "dot bad";
+  latenz = null;
+  stufe("st-lat", "Latenz –", "leise");
+  if (letzteAntwort && Date.now() - letzteAntwort > 1000) {
+    if (verlustSeit === null) {
+      verlustSeit = Date.now();
+      allesLoesen();                  // nach der Wiederverbindung fährt erst ein neuer Druck
+      $("verlust").hidden = false;
+    }
+    $("verlustzeit").textContent = "Verbinde neu, seit " + Math.round((Date.now() - verlustSeit) / 1000) + " s";
+  }
+}
+
+function zeit(s) { return Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"; }
+function uhr(t) { return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
+
+// Neutral in der Mitte, vorwärts nach rechts, rückwärts nach links
+function balken(id, prozent) {
+  const b = $(id), breite = Math.abs(prozent) / 2;
+  b.style.left = (prozent >= 0 ? 50 : 50 - breite) + "%";
+  b.style.width = breite + "%";
+  $(id.slice(0, 2) + "p").textContent = (prozent > 0 ? "+" : "") + prozent + " %";
+}
+
+// Nur das sichtbare Bild zieht den Stream, ohne Zuschauer kodiert der Pi nicht
+const BILDER = {fahren: ["fbild", "fkeinbild"], kamera: ["kbild", "kkeinbild"]};
+let bildTab = null;
+function livebildSteuern() {
+  const soll = status && status.kamera && !document.hidden && BILDER[tab] ? tab : null;
+  if (soll === bildTab) return;
+  if (bildTab) {
+    const [b] = BILDER[bildTab];
+    $(b).removeAttribute("src"); $(b).hidden = true;
+  }
+  bildTab = soll;
+  if (soll) {
+    const [b, k] = BILDER[soll];
+    // Der Text liegt hinter dem Bild, das erste Bild deckt ihn zu
+    $(k).textContent = "Livebild wird geladen";
+    $(b).src = "/stream.mjpg?" + Date.now(); $(b).hidden = false;
+  }
+}
+
+function sperrenAnzeigen() {
+  const darf = status && status.freigegeben && !status.anderes_geraet && !status.testfahrt;
+  document.querySelectorAll("[data-r]").forEach(b => b.disabled = !darf);
+  $("joy").classList.toggle("gesperrt", !darf);
+}
+
+function zustandText(s) {
+  if (s.anderes_geraet) return "anderes Gerät steuert";
+  if (s.signalverlust) return "Signalverlust";
+  if (!s.freigegeben) return "bereit";
+  return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
+}
+
+function abstandAnzeigen(mm) {
+  const roh = mm === null || mm === undefined;
+  const text = roh ? "–" : mm >= 1000 ? komma(mm / 1000, 2) + " m" : Math.round(mm / 10) + " cm";
+  $("fabstandwert").textContent = text;
+  $("vorne").textContent = text;
+  const warn = status && status.kollision && status.kollision.warnung_mm || 300;
+  const stopp = status && status.kollision && status.kollision.stopp_mm || 150;
+  const gelb = !roh && mm < warn && mm >= stopp, rot = !roh && mm < stopp;
+  $("fabstand").classList.toggle("warn", gelb);
+  $("fabstand").classList.toggle("gefahr", rot);
+  // Skala 0 bis 2 m, die Zonen folgen den Grenzen des Kollisionsschutzes
+  $("fskala").style.setProperty("--gstopp", stopp / 20 + "%");
+  $("fskala").style.setProperty("--gwarn", warn / 20 + "%");
+  $("fzeiger").hidden = roh;
+  if (!roh) $("fzeiger").style.left = Math.min(100, mm / 20) + "%";
+  const hud = $("hudabstand");
+  hud.textContent = "Abstand " + text;
+  hud.classList.toggle("warn", gelb);
+  hud.classList.toggle("gefahr", rot);
+}
+
+function kollisionAnzeigen(k) {
+  const banner = $("fbanner");
+  let text = "", rot = false;
+  if (k.zustand === "inaktiv") text = "Kollisionsschutz inaktiv";
+  else if (k.zustand === "hindernismodus") text = "Hindernismodus, Schutz aus, noch " + k.rest_s + " s";
+  else if (k.zustand === "gesperrt") { text = "Hindernis, vorwärts gesperrt"; rot = true; }
+  banner.hidden = !text;
+  banner.textContent = text;
+  banner.classList.toggle("rot", rot);
+  hinweisLage();
+  $("fbildbereich").classList.toggle("gefahr", rot);
+  const an = k.zustand === "hindernismodus";
+  $("fhindernis").classList.toggle("warn", an);
+  $("fhindernis").setAttribute("aria-pressed", an);
+  $("fhindernis").setAttribute("aria-label", an ? "Hindernismodus beenden" : "Hindernismodus");
+  const [wort, stufeK] = KOLLISION_TEXT[k.zustand] || ["–", ""];
+  $("fabstandtext").textContent = wort;
+  $("fabstandtext").className = "state " + stufeK;
+  $("sikollisionstand").textContent = wort;
+  $("sikollisionstand").className = "etikett " + (k.zustand === "gesperrt" ? "fehler" : stufeK === "warn" ? "warnung" : "ok");
+  $("sihindernis").textContent = an ? "noch " + k.rest_s + " s" : "aus";
+  $("sihindernis").className = "etikett" + (an ? " warnung" : "");
+}
+const KOLLISION_TEXT = {frei: ["Freie Fahrt", ""], warnung: ["Hindernis nah", "warn"], gesperrt: ["Vorwärts gesperrt", "bad"],
+                        hindernismodus: ["Hindernismodus, Schutz aus", "warn"], inaktiv: ["Kollisionsschutz inaktiv", "warn"]};
+function ptzZeigen() {
+  const text = "S " + $("schwenken").value + "° · N " + $("neigen").value + "°";
+  $("fptz").textContent = $("kptz").textContent = text;
+}
+
+function schieberAnzeigen(s) {
+  const frei = s.freigegeben && !s.anderes_geraet;
+  const fahrt = s.zustand && s.zustand !== "Stillstand";
+  const etikett = s.signalverlust ? "Signalverlust" : fahrt ? "fährt" : "freigegeben";
+  document.querySelectorAll(".schieber").forEach(el => {
+    el.hidden = !!frei;
+    el.classList.toggle("gesperrt", !!s.anderes_geraet);
+    el.querySelector("span").textContent = s.anderes_geraet ? "Anderes Gerät steuert" : "Zum Freigeben schieben";
+    el.setAttribute("aria-label", el.querySelector("span").textContent);
+  });
+  document.querySelectorAll(".freidaten").forEach(el => {
+    el.hidden = !frei;
+    el.querySelector(".freietikett").textContent = etikett;
+  });
+  $("fhindernis").disabled = !frei;
+}
+
+function statusleiste(s) {
+  stufe("st-wlan", s.wlan_dbm === null ? "WLAN nicht messbar" : "WLAN " + s.wlan_dbm + " dBm",
+        s.wlan_dbm === null ? "leise" : s.wlan_dbm < -80 ? "fehl" : s.wlan_dbm < -67 ? "warn" : "");
+  stufe("st-cpu", s.cpu === "" ? "CPU –" : "CPU " + Math.round(s.cpu) + " °C", s.cpu >= 80 ? "fehl" : s.cpu >= 70 ? "warn" : "");
+  if (s.speicher_frei_gb !== null) {
+    stufe("st-sp", "Speicher " + komma(s.speicher_frei_gb) + " GB", s.speicher_knapp ? "fehl" : s.speicher_frei_gb < 5 ? "warn" : "");
+  }
+  const auf = s.video.laeuft ? "● Video " + uhr(s.video.sekunden) : s.lidar_aufzeichnung ? "● LiDAR Aufzeichnung" : "";
+  stufe("st-auf", auf || "Keine Aufnahme", auf ? "rot" : "leise");
+  stufe("st-akku", s.akku_volt === null ? "Akku nicht verfügbar" : komma(s.akku_volt) + " V", "leise");
+}
+
+// Diese Meldungen zeigt schon ein Banner, ein Etikett oder die Aufnahmeanzeige
+const DOPPELT = /^(Hindernismodus|Signalverlust|Verbindung wieder|Kollisionsschutz|Fahren freigegeben|Freigabe aufgehoben|Videoaufnahme)/;
+
+function anzeigen(n) {
+  if (n.kamera_typ) kameraTypZeigen(n.kamera_typ);
+  if ("steuergeraet" in n) uebernahmeZeigen(n);
+  status = Object.assign(status || {}, n);
+  const s = status;
+  if (!s.freigegeben && gehalten) allesLoesen();    // nach Not-Stopp nie von selbst weiterfahren
+  $("warnzeile").textContent = s.fehler || "";
+  $("warnzeile").hidden = !s.fehler;
+  $("warnzeile").classList.toggle("fehler", !!s.fehler);
+  // Meldungen erscheinen als Hinweis, der Untertitel zeigt nur den Zustand
+  if (s.meldung !== undefined && s.meldung !== letzteMeldung) {
+    if (letzteMeldung !== null && !DOPPELT.test(s.meldung)) hinweis(s.meldung);
+    letzteMeldung = s.meldung;
+  }
+  const text = zustandText(s);
+  $("zustandtext").textContent = text;
+  $("zustandpunkt").className = "dot " + (s.anderes_geraet || s.signalverlust ? "warn" : s.freigegeben ? "ok" : "");
+  $("a1").textContent = s.links_us + " µs";
+  $("a2").textContent = s.rechts_us + " µs";
+  balken("a1b", s.links_prozent); balken("a2b", s.rechts_prozent);
+  schieberAnzeigen(s);
+  kollisionAnzeigen(s.kollision);
+  abstandAnzeigen(s.abstand_vorne_mm);
+  sperrenAnzeigen();
+  if (n.fahrzeit === undefined) return;      // kurze Antwort auf einen Fahrbefehl
+
+  const fehlerText = s.fehler || (s.signalverlust ? s.meldung : "");
+  $("fmeldung").hidden = !fehlerText;
+  $("fmeldung").textContent = fehlerText;
+  $("fahrzeit").textContent = "";
+  $("fahrzeit").append(Math.floor(s.fahrzeit / 60) + "");
+  const sek = document.createElement("span");
+  sek.textContent = ":" + String(s.fahrzeit % 60).padStart(2, "0");
+  $("fahrzeit").append(sek);
+  $("betrieb").textContent = zeit(s.betriebszeit);
+  $("ftempo").textContent = s.tempo + " %";
+  $("ftempominus").disabled = s.tempo <= s.tempo_min || s.anderes_geraet;
+  $("ftempoplus").disabled = s.tempo >= s.tempo_max || s.anderes_geraet;
+  $("cpu").textContent = s.cpu === "" ? "–" : s.cpu + " °C";
+  $("rueckkehr").textContent = s.rueckkehr_aktiv ? s.fahrtenbuch_s + " s Weg gespeichert" : "ausgeschaltet";
+  if (!kameraAktiv) {
+    $("schwenken").min = s.schwenken_grenzen[0]; $("schwenken").max = s.schwenken_grenzen[1];
+    $("neigen").min = s.neigen_grenzen[0]; $("neigen").max = s.neigen_grenzen[1];
+    $("schwenken").value = s.schwenken; $("neigen").value = s.neigen;
+  }
+  $("schwenkenwert").textContent = $("schwenken").value + "°";
+  $("neigenwert").textContent = $("neigen").value + "°";
+  ptzZeigen();
+  $("simzeile").textContent = "Version " + s.version + (s.simulation ? " · Simulation" : "");
+  $("sikollision").textContent = "Warnung unter " + Math.round(s.kollision.warnung_mm / 10) + " cm, Sperre unter " + Math.round(s.kollision.stopp_mm / 10) + " cm";
+  $("sifreigabe").textContent = s.freigegeben ? "freigegeben" : "gesperrt";
+  $("sifreigabe").className = "etikett" + (s.freigegeben ? " ok" : "");
+  ["foto", "ffoto"].forEach(i => $(i).disabled = !s.kamera);
+  $("fnacht").classList.toggle("an", s.kamera_einstellungen.nacht);
+  $("fnacht").setAttribute("aria-pressed", s.kamera_einstellungen.nacht);
+  const laeuft = s.video.laeuft;
+  $("video").disabled = $("fvideo").disabled = !s.kamera || (s.speicher_knapp && !laeuft);
+  $("video").textContent = laeuft ? "Video stoppen" : "Video";
+  $("video").className = "pille" + (laeuft ? " rot" : "");
+  $("fvideo").classList.toggle("rot", laeuft);
+  $("rec").hidden = $("frec").hidden = !laeuft;
+  if (laeuft) {
+    const t = "● " + uhr(s.video.sekunden) + (s.video.teil > 1 ? ", Datei " + s.video.teil : "");
+    $("rec").textContent = t; $("frec").textContent = t;
+  }
+  // Beim ersten Status: Startcheck, ausser das Fahrzeug ist schon freigegeben
+  if (!startcheckGeprueft) {
+    startcheckGeprueft = true;
+    if (s.freigegeben) startcheckOk = true; else startcheckOeffnen();
+  }
+  geradeAnzeigen();
+  einsatzAnzeigen(s);
+  gesamtAnzeigen(s);
+  statusleiste(s);
+  speicherAnzeigen(s);
+  lidarAnzeigen(s);
+  kameraAnzeigen(s);
+  livebildSteuern();
+}
+
+function speicherAnzeigen(s) {
+  if (s.speicher_frei_gb === null) return;
+  $("speicherfrei").textContent = komma(s.speicher_frei_gb) + " GB";
+  $("speicherbalken").style.width = Math.round(100 * (1 - s.speicher_frei_gb / s.speicher_gesamt_gb)) + "%";
+  $("speicherbalken").classList.toggle("knapp", s.speicher_knapp);
+  $("speicherinfo").textContent = "frei von " + komma(s.speicher_gesamt_gb) + " GB";
+}
+
+// ---------- Fahren: nur solange eine Eingabe aktiv ist ----------
+function markieren(r) {
+  document.querySelectorAll("[data-r]").forEach(b => b.classList.toggle("an", b.dataset.r === r));
+}
+function druecken(r) {
+  gehalten = r;
+  neuOffen = true;
+  markieren(r);
+  fahrbefehl(r);
+}
+function joyZuruecksetzen() {
+  joyX = joyY = 0;
+  $("knauf").style.transform = "";
+  $("joy").classList.remove("an");
+}
+function allesLoesen() {
+  gehalten = null;
+  neuOffen = false;
+  markieren(null);
+  joyZuruecksetzen();
+}
+function loslassen() {
+  if (!gehalten) return;
+  allesLoesen();
+  fahrbefehl("stopp");
+}
+function stoppen() { allesLoesen(); fahrbefehl("stopp"); }
+
+document.querySelectorAll("[data-r]").forEach(b => {
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); druecken(b.dataset.r); });
+  b.addEventListener("pointerup", loslassen);
+  b.addEventListener("pointercancel", loslassen);
+  b.addEventListener("lostpointercapture", loslassen);
+  b.addEventListener("contextmenu", e => e.preventDefault());
+});
+$("stopp").addEventListener("pointerdown", e => { e.preventDefault(); stoppen(); });
+window.addEventListener("blur", loslassen);
+document.addEventListener("visibilitychange", () => { if (document.hidden) loslassen(); livebildSteuern(); stromStart(); });
+
+// Joystick, eigener Finger: Kamera und Joystick lassen sich gleichzeitig bedienen
+const joy = $("joy");
+let joyFinger = null;
+function joyBewegen(e) {
+  const r = joy.getBoundingClientRect();
+  const radius = (r.width - $("knauf").offsetWidth) / 2;
+  let dx = (e.clientX - (r.left + r.width / 2)) / radius, dy = (e.clientY - (r.top + r.height / 2)) / radius;
+  const l = Math.hypot(dx, dy);
+  if (l > 1) { dx /= l; dy /= l; }
+  joyX = dx; joyY = -dy;
+  $("knauf").style.transform = `translate(${dx * radius}px, ${dy * radius}px)`;
+}
+joy.addEventListener("pointerdown", e => {
+  e.preventDefault(); e.stopPropagation();
+  if (!status || !status.freigegeben || status.anderes_geraet || joyFinger !== null) return;
+  joyFinger = e.pointerId;
+  joy.setPointerCapture(e.pointerId);
+  joy.classList.add("an");
+  joyBewegen(e);
+  gehalten = "joy"; neuOffen = true;
+  fahrbefehl("joy");
+});
+joy.addEventListener("pointermove", e => { if (e.pointerId === joyFinger && gehalten === "joy") joyBewegen(e); });
+function joyEnde(e) {
+  if (e.pointerId !== joyFinger) return;
+  joyFinger = null;
+  if (gehalten === "joy") loslassen(); else joyZuruecksetzen();
+}
+["pointerup", "pointercancel", "lostpointercapture"].forEach(n => joy.addEventListener(n, joyEnde));
+
+const TASTEN = {ArrowUp:"vor", w:"vor", W:"vor", ArrowDown:"zurueck", s:"zurueck", S:"zurueck",
+                ArrowLeft:"links", a:"links", A:"links", ArrowRight:"rechts", d:"rechts", D:"rechts"};
+const TEMPOSTUFEN = {"1": 0.2, "2": 0.4, "3": 0.6};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { e.preventDefault(); notStopp(); return; }
+  if (e.key === "F1" || (e.key === "?" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA")) { e.preventDefault(); $("hilfedialog").hidden = !$("hilfedialog").hidden; return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || (tab !== "steuerung" && tab !== "fahren")) return;
+  if (e.key === " ") { e.preventDefault(); stoppen(); return; }
+  if (TEMPOSTUFEN[e.key]) { senden("/api/tempo", {tempo: TEMPOSTUFEN[e.key]}); return; }
+  const r = TASTEN[e.key];
+  if (!r || !status || !status.freigegeben || status.anderes_geraet) return;
+  e.preventDefault();
+  if (gehalten !== r) druecken(r);
+});
+document.addEventListener("keyup", e => { if (TASTEN[e.key] === gehalten) loslassen(); });
+
+// ---------- Not-Stopp: wiederholen, bis der Pi bestätigt ----------
+let notstoppLaeuft = false;
+async function notStopp() {
+  allesLoesen();
+  if (notstoppLaeuft) return;
+  notstoppLaeuft = true;
+  $("notstopp").classList.add("laeuft");
+  for (;;) {
+    const j = await senden("/api/notstopp", {});
+    if (j && !j.freigegeben) { if (!pinOk) $("pinfehler").textContent = "Not-Stopp ausgelöst."; break; }
+    await pause(150);
+  }
+  notstoppLaeuft = false;
+  $("notstopp").classList.remove("laeuft");
+}
+$("notstopp").addEventListener("pointerdown", e => { e.preventDefault(); notStopp(); });
+$("notstopp").addEventListener("click", notStopp);
+
+// ---------- Hinweise ----------
+let hinweisZeit = null, letzteMeldung = null, wischStart = null;
+// Ein Hinweis darf das Sicherheitsbanner nie verdecken, er rückt darunter
+function hinweisLage() {
+  const b = $("fbanner"), h = $("hinweis");
+  // Bei offenem Dialog unten, damit sein Kopf frei bleibt
+  // Bei offenem Dialog und ausserhalb des Fahrmodus unten: Dialogkopf und Seitentitel bleiben frei
+  const unten = tab !== "fahren" || [...document.querySelectorAll(".schleier")].some(d => !d.hidden);
+  h.style.bottom = unten ? "var(--hinweisunten)" : "";
+  const tief = !unten && !b.hidden ? b.getBoundingClientRect().bottom + 8 : null;
+  h.style.top = unten ? "auto" : tief ? tief + "px" : "";
+}
+function hinweis(text) {
+  $("hinweis").textContent = text; $("hinweis").hidden = false;
+  hinweisLage();
+  clearTimeout(hinweisZeit);
+  hinweisZeit = setTimeout(() => $("hinweis").hidden = true, 4000);
+}
+// Wegwischen oder Antippen schliesst den Hinweis
+$("hinweis").addEventListener("pointerdown", e => { wischStart = e.clientX; });
+new MutationObserver(() => { if (!$("hinweis").hidden) hinweisLage(); })
+  .observe(document.body, {subtree: true, attributes: true, attributeFilter: ["hidden"]});
+$("hinweis").addEventListener("pointerup", () => { wischStart = null; $("hinweis").hidden = true; clearTimeout(hinweisZeit); });
+
+// ---------- Freigabe, Tempo, Aufnahmen ----------
+async function freigeben() {
+  if (!status || (status.freigegeben && !status.anderes_geraet) || status.anderes_geraet) return;
+  if (!startcheckOk) { startcheckOeffnen(); return; }
+  allesLoesen();
+  const daten = {};
+  if (status.kollision.zustand === "inaktiv") {     // einmal bewusst bestätigen
+    if (!await bestaetigen("Kollisionsschutz inaktiv",
+        "Der LiDAR fehlt oder seine Daten sind älter als 0,5 s. Das Fahrzeug stoppt nicht von selbst vor Hindernissen. Fahren ist trotzdem möglich.",
+        "Trotzdem freigeben")) return;
+    daten.ohne_schutz = true;
+  }
+  const j = await senden("/api/freigabe", daten);
+  if (j && !j.freigegeben && j.kollision.zustand === "inaktiv" && !daten.ohne_schutz) freigeben();
+}
+function bestaetigen(titel, text, ja) {
+  return new Promise(fertig => {
+    $("besttitel").textContent = titel; $("besttext").textContent = text; $("bestja").textContent = ja;
+    $("bestaetigung").hidden = false;
+    const ende = w => { $("bestaetigung").hidden = true; fertig(w); };
+    $("bestja").onclick = () => ende(true);
+    $("bestnein").onclick = () => ende(false);
+  });
+}
+// Freigabe durch Schieben, damit sie nicht aus Versehen passiert
+document.querySelectorAll(".schieber").forEach(el => {
+  const griff = el.querySelector(".griff");
+  let start = null, x = 0;
+  const weg = () => el.clientWidth - griff.offsetWidth - 6;
+  const setzen = wert => {
+    x = Math.max(0, Math.min(weg(), wert));
+    griff.style.transform = x ? `translateX(${x}px)` : "";
+    el.setAttribute("aria-valuenow", Math.round(100 * x / weg()));
+  };
+  griff.addEventListener("pointerdown", e => {
+    if (el.classList.contains("gesperrt")) return;
+    e.preventDefault(); e.stopPropagation();
+    griff.setPointerCapture(e.pointerId);
+    griff.classList.add("zieht");
+    start = e.clientX;
+  });
+  griff.addEventListener("pointermove", e => { if (start !== null) setzen(e.clientX - start); });
+  const ende = () => {
+    if (start === null) return;
+    start = null;
+    griff.classList.remove("zieht");
+    const genug = x >= weg() * 0.9;
+    setzen(0);
+    if (genug) freigeben();
+  };
+  griff.addEventListener("pointerup", ende);
+  griff.addEventListener("pointercancel", () => { start = null; griff.classList.remove("zieht"); setzen(0); });
+  // Tastatur: Pfeil rechts schiebt in Schritten
+  el.addEventListener("keydown", e => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault(); e.stopPropagation();
+    if (el.classList.contains("gesperrt")) return;
+    setzen(x + (e.key === "ArrowRight" ? 1 : -1) * weg() / 4);
+    if (x >= weg()) { setzen(0); freigeben(); }
+  });
+});
+document.querySelectorAll(".sperren").forEach(b => b.onclick = () => { allesLoesen(); senden("/api/sperren", {}); });
+// Auf schmalen Bildschirmen zeigt Antippen der Leiste auch die übrigen Werte
+function statusDetail() {
+  if (getComputedStyle($("st-mehr")).display === "none") return;
+  const an = document.body.classList.toggle("statusdetail");
+  $("st-mehr").textContent = an ? "weniger" : "mehr";
+  $("statusleiste").setAttribute("aria-expanded", an);
+  kopfhoehe();
+}
+$("statusleiste").onclick = statusDetail;
+$("statusleiste").addEventListener("keydown", e => { if (e.key === "Enter") statusDetail(); });
+$("fhindernis").onclick = () => senden("/api/hindernismodus", {an: status.kollision.zustand !== "hindernismodus"});
+$("ausgangsort").onclick = () => senden("/api/ausgangsort", {});
+function tempoAendern(d) { if (status) senden("/api/tempo", {tempo: (status.tempo + d) / 100}); }
+$("ftempominus").onclick = () => tempoAendern(-5);
+$("ftempoplus").onclick = () => tempoAendern(5);
+async function fotoAufnehmen() {
+  const s = await senden("/api/foto", {});
+  if (s && s.foto) hinweis("Foto gespeichert: " + s.foto);
+  else hinweis("Foto nicht möglich.");
+  ereignisseHolen();
+}
+async function videoUmschalten() {
+  await senden("/api/video", {aktion: status && status.video.laeuft ? "stopp" : "start"});
+  ereignisseHolen();
+}
+$("foto").onclick = $("ffoto").onclick = fotoAufnehmen;
+$("video").onclick = $("fvideo").onclick = videoUmschalten;
+// Sofort festhalten, die Notiz folgt danach und ist freiwillig
+let markNummer = null;
+$("fmark").onclick = async () => {
+  const s = await senden("/api/markierung", {});
+  if (!s) { hinweis("Markierung nicht möglich."); return; }
+  ereignisseHolen();
+  markNummer = s.nummer;
+  if (markNummer === null || markNummer === undefined) {
+    hinweis("Markierung im Protokoll. Für Notizen zuerst einen Einsatz starten.");
+    return;
+  }
+  const a = s.abstand_mm === null ? "Abstand nicht gemessen" : "Abstand vorne " + komma(s.abstand_mm / 1000, 2) + " m";
+  $("markinfo").textContent = "Nr. " + markNummer + ", " + a + (s.foto ? ", mit Foto." : ".");
+  $("marknotiz").value = "";
+  $("markdialog").hidden = false;
+};
+$("marknein").onclick = () => $("markdialog").hidden = true;
+$("markja").onclick = async () => {
+  if (await apiFehler("/api/markierung", {nummer: markNummer, notiz: $("marknotiz").value})) $("markdialog").hidden = true;
+};
+$("fnacht").onclick = () => senden("/api/kamera_einstellungen", {nacht: !(status && status.kamera_einstellungen.nacht)});
+
+function umschalten(schalter, element, name) {
+  schalter.checked = localStorage.getItem(name) === "1";
+  element.hidden = !schalter.checked;
+  schalter.onchange = () => {
+    element.hidden = !schalter.checked;
+    localStorage.setItem(name, schalter.checked ? "1" : "0");
+  };
+}
+// Menü Einblendungen
+function einblMenu(offen) {
+  $("einblmenu").hidden = !offen;
+  $("feinbl").setAttribute("aria-expanded", offen);
+  $("feinbl").classList.toggle("an", offen);
+}
+$("feinbl").onclick = e => { e.stopPropagation(); einblMenu($("einblmenu").hidden); };
+$("einblmenu").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", () => einblMenu(false));
+
+// Langes Drücken zeigt die Beschriftung, auf dem Laptop zeigt der Tooltip sie
+let langZeit = null, langAktiv = false;
+document.querySelectorAll("#faktionen .rund, #fart, #hilfe, #fvoll").forEach(b => {
+  b.addEventListener("pointerdown", () => {
+    langAktiv = false;
+    langZeit = setTimeout(() => {
+      langAktiv = true;
+      const r = b.getBoundingClientRect(), f = $("etikettfeld");
+      f.textContent = b.getAttribute("aria-label"); f.hidden = false;
+      f.style.left = Math.max(8, r.left - f.offsetWidth - 8) + "px";
+      f.style.top = (r.top + r.height / 2 - f.offsetHeight / 2) + "px";
+    }, 500);
+  });
+  const ende = () => { clearTimeout(langZeit); setTimeout(() => $("etikettfeld").hidden = true, 800); };
+  ["pointerup", "pointercancel", "pointerleave"].forEach(n => b.addEventListener(n, ende));
+  b.addEventListener("contextmenu", e => e.preventDefault());
+  // Nach langem Drücken löst das Loslassen keine Aktion aus
+  b.addEventListener("click", e => { if (langAktiv) { e.stopImmediatePropagation(); e.preventDefault(); langAktiv = false; } }, true);
+});
+
+// Hilfe
+$("hilfe").onclick = e => { e.stopPropagation(); $("hilfedialog").hidden = false; };
+$("hilfezu").onclick = () => $("hilfedialog").hidden = true;
+$("hilfedialog").addEventListener("click", e => { if (e.target === $("hilfedialog")) $("hilfedialog").hidden = true; });
+umschalten($("fgitter"), $("gitter"), "gitter");
+umschalten($("fkreuz"), $("fadenkreuz"), "fadenkreuz");
+// Der Fokusrahmen ist ohne Auswahl eingeschaltet
+$("ffokus").checked = localStorage.getItem("fokus") !== "0";
+$("fokus").hidden = !$("ffokus").checked;
+$("ffokus").onchange = () => { $("fokus").hidden = !$("ffokus").checked; localStorage.setItem("fokus", $("ffokus").checked ? "1" : "0"); };
+$("fbogenein").checked = localStorage.getItem("bogen") !== "0";
+$("fbogenein").onchange = () => { localStorage.setItem("bogen", $("fbogenein").checked ? "1" : "0"); bogenMalen(); };
+$("fvoll").onclick = () => {
+  const d = document, el = d.documentElement;
+  const aktiv = d.fullscreenElement || d.webkitFullscreenElement;
+  const anfrage = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (aktiv) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else if (anfrage) Promise.resolve(anfrage.call(el)).catch(() => hinweis("Vollbild wird hier nicht unterstützt."));
+  else hinweis("Auf dem iPhone: Teilen, dann «Zum Home-Bildschirm». Als App läuft die Seite bildschirmfüllend.");
+};
+
+// ---------- Kamera ausrichten ----------
+let kameraAktiv = false, kameraZeit = 0;
+function kamera(ende) {
+  kameraAktiv = !ende;
+  $("schwenkenwert").textContent = $("schwenken").value + "°";
+  $("neigenwert").textContent = $("neigen").value + "°";
+  ptzZeigen();
+  const jetzt = Date.now();
+  if (!ende && jetzt - kameraZeit < 80) return;
+  kameraZeit = jetzt;
+  senden("/api/kamera", {schwenken: +$("schwenken").value, neigen: +$("neigen").value, ende: ende});
+}
+["schwenken", "neigen"].forEach(id => {
+  $(id).addEventListener("input", () => kamera(false));
+  $(id).addEventListener("change", () => kamera(true));
+});
+function kameraMitte() { $("schwenken").value = 0; $("neigen").value = 0; kamera(true); }
+$("mitte").onclick = kameraMitte;
+document.querySelectorAll("[data-kam]").forEach(b => b.onclick = kameraMitte);
+// Kamera-Joystick im Dock: gedrückt halten und ziehen = gleichmässig schwenken und neigen,
+// je weiter der Ausschlag, desto schneller. Loslassen = Kamera bleibt stehen.
+// Das Fahrzeug fährt die Servos selbst gleichmässig (50 Hz), die App schickt nur den Ausschlag.
+const kjoy = $("kjoy");
+let kjoyFinger = null, kjoyX = 0, kjoyY = 0, kjoyTimer = null, kjoyS = 0, kjoyN = 0;
+function kjoyBewegen(e) {
+  const r = kjoy.getBoundingClientRect();
+  const radius = (r.width - $("kknauf").offsetWidth) / 2;
+  let dx = (e.clientX - (r.left + r.width / 2)) / radius, dy = (e.clientY - (r.top + r.height / 2)) / radius;
+  const l = Math.hypot(dx, dy);
+  if (l > 1) { dx /= l; dy /= l; }
+  kjoyX = dx; kjoyY = -dy;
+  $("kknauf").style.transform = `translate(${dx * radius}px, ${dy * radius}px)`;
+}
+function kjoySenden() {
+  if (status && status.kamera_tempo) { senden("/api/kamera", {schwenken_tempo: kjoyX, neigen_tempo: kjoyY}); return; }
+  // Älteres fahrzeug.py ohne Geschwindigkeit: Winkel hier hochzählen und senden
+  const kennlinie = w => { const b = Math.abs(w); return b <= 0.08 ? 0 : Math.sign(w) * ((b - 0.08) / 0.92) ** 2 * 9; };
+  const s = $("schwenken"), n = $("neigen");
+  kjoyS = Math.max(+s.min, Math.min(+s.max, kjoyS + kennlinie(kjoyX)));
+  kjoyN = Math.max(+n.min, Math.min(+n.max, kjoyN + kennlinie(kjoyY)));
+  s.value = kjoyS; n.value = kjoyN;
+  kameraAktiv = true;
+  senden("/api/kamera", {schwenken: Math.round(kjoyS), neigen: Math.round(kjoyN), ende: false});
+}
+kjoy.addEventListener("pointerdown", e => {
+  e.preventDefault(); e.stopPropagation();
+  if (kjoyFinger !== null) return;
+  kjoyFinger = e.pointerId;
+  kjoy.setPointerCapture(e.pointerId);
+  kjoy.classList.add("an");
+  kjoyS = +$("schwenken").value; kjoyN = +$("neigen").value;
+  kjoyBewegen(e);
+  kjoySenden();
+  kjoyTimer = setInterval(kjoySenden, 100);
+});
+kjoy.addEventListener("pointermove", e => { if (e.pointerId === kjoyFinger) kjoyBewegen(e); });
+function kjoyLoslassen(e) {
+  if (e && e.pointerId !== kjoyFinger) return;
+  if (kjoyFinger === null) return;
+  kjoyFinger = null;
+  clearInterval(kjoyTimer);
+  kjoyX = kjoyY = 0;
+  kjoy.classList.remove("an");
+  $("kknauf").style.transform = "";
+  kameraAktiv = false;
+  senden("/api/kamera", {schwenken_tempo: 0, neigen_tempo: 0, ende: true});
+}
+["pointerup", "pointercancel", "lostpointercapture"].forEach(n => kjoy.addEventListener(n, kjoyLoslassen));
+window.addEventListener("blur", () => kjoyLoslassen());
+// Dock: Joystick oder Steuerkreuz. Der Wechsel hält das Fahrzeug an.
+function fahrartSetzen(tasten) {
+  loslassen();
+  document.body.classList.toggle("tasten", tasten);
+  const text = tasten ? "Joystick statt Steuerkreuz" : "Steuerkreuz statt Joystick";
+  $("fart").classList.toggle("an", tasten);
+  $("fart").setAttribute("aria-pressed", tasten);
+  $("fart").setAttribute("aria-label", text);
+  $("fart").title = text;
+  localStorage.setItem("fahrart", tasten ? "tasten" : "joystick");
+}
+$("fart").onclick = () => fahrartSetzen(!document.body.classList.contains("tasten"));
+fahrartSetzen(localStorage.getItem("fahrart") === "tasten");
+
+// Im Bild: ein Finger richtet aus, zwei Finger zoomen digital, Doppeltippen zentriert
+const flaeche = $("fflaeche");
+const finger = new Map();
+let zoom = 1, zoomStart = 1, abstandStart = 0, startPan = 0, startTilt = 0, letztesTippen = 0, bewegt = 0;
+function zoomSetzen(z) {
+  zoom = Math.max(1, Math.min(4, z));
+  $("fbild").style.transform = zoom > 1 ? `scale(${zoom})` : "";
+  $("fzoom").hidden = zoom <= 1;
+  $("fzoom").textContent = komma(zoom) + " ×";
+}
+flaeche.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  flaeche.setPointerCapture(e.pointerId);
+  finger.set(e.pointerId, {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY});
+  if (finger.size === 1) {
+    bewegt = 0;
+    startPan = +$("schwenken").value; startTilt = +$("neigen").value;
+  } else if (finger.size === 2) {
+    const [a, b] = [...finger.values()];
+    abstandStart = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    zoomStart = zoom;
+  }
+});
+flaeche.addEventListener("pointermove", e => {
+  const f = finger.get(e.pointerId);
+  if (!f) return;
+  f.x = e.clientX; f.y = e.clientY;
+  if (finger.size === 2) {
+    const [a, b] = [...finger.values()];
+    zoomSetzen(zoomStart * Math.hypot(a.x - b.x, a.y - b.y) / abstandStart);
+    return;
+  }
+  if (finger.size !== 1) return;
+  const dx = f.x - f.x0, dy = f.y - f.y0;
+  bewegt = Math.max(bewegt, Math.hypot(dx, dy));
+  if (bewegt < 8) return;
+  const r = flaeche.getBoundingClientRect();
+  // Bildschirmbreite entspricht 120 Grad, gezoomt entsprechend feiner
+  const grad = 120 / r.width / zoom;
+  $("schwenken").value = Math.round(startPan + dx * grad);
+  $("neigen").value = Math.round(startTilt - dy * grad);
+  kamera(false);
+});
+function flaecheEnde(e) {
+  if (!finger.has(e.pointerId)) return;
+  const einzeln = finger.size === 1;
+  finger.delete(e.pointerId);
+  if (!einzeln) { bewegt = 99; return; }
+  if (bewegt >= 8) { kamera(true); return; }
+  const jetzt = Date.now();
+  if (jetzt - letztesTippen < 350) { kameraMitte(); zoomSetzen(1); letztesTippen = 0; }
+  else letztesTippen = jetzt;
+}
+["pointerup", "pointercancel"].forEach(n => flaeche.addEventListener(n, flaecheEnde));
+flaeche.addEventListener("wheel", e => { e.preventDefault(); zoomSetzen(zoom * (e.deltaY < 0 ? 1.15 : 0.87)); }, {passive: false});
+
+// ---------- Reiter Kamera ----------
+const KAMERA_REGLER = {khell: ["helligkeit", 2, ""], kkontrast: ["kontrast", 1, ""], kbel: ["belichtung", 2, " EV"], kqual: ["qualitaet", 0, " %"]};
+let reglerAktiv = false, reglerBereit = false;
+function kameraAnzeigen(s) {
+  const e = s.kamera_einstellungen;
+  $("ksim").hidden = !s.simulation;
+  $("ktag").textContent = e.aufloesung.replace("x", " × ") + " · " + (e.bildrate || 30) + " FPS · Qualität " + e.qualitaet + " %";
+  if (!reglerBereit) {
+    reglerBereit = true;
+    s.kamera_aufloesungen.forEach(a => {
+      const b = document.createElement("button");
+      b.textContent = a.replace("x", " × "); b.dataset.a = a;
+      b.onclick = () => senden("/api/kamera_einstellungen", {aufloesung: a});
+      $("kaufl").append(b);
+    });
+    (s.kamera_bildraten || []).forEach(r => {
+      const b = document.createElement("button");
+      b.textContent = r + " FPS"; b.dataset.r = r;
+      b.onclick = () => senden("/api/kamera_einstellungen", {bildrate: r});
+      $("kfps").append(b);
+    });
+    // Markierung beim Standardwert
+    for (const [id, [name]] of Object.entries(KAMERA_REGLER)) {
+      const el = $(id), anteil = (s.kamera_standard[name] - el.min) / (el.max - el.min);
+      el.parentElement.querySelector(".marke").style.left = `calc(8px + (100% - 16px) * ${anteil})`;
+    }
+  }
+  $("kaufl").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("aktiv", b.dataset.a === e.aufloesung);
+    b.disabled = s.video.laeuft;
+  });
+  $("kfps").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("aktiv", +b.dataset.r === e.bildrate);
+    b.disabled = s.video.laeuft;
+  });
+  $("kqual").disabled = s.video.laeuft;
+  if (reglerAktiv) return;
+  for (const [id, [name, stellen, einheit]] of Object.entries(KAMERA_REGLER)) {
+    $(id).value = e[name];
+    $(id + "w").textContent = komma(+e[name], stellen) + einheit;
+  }
+  $("knacht").checked = e.nacht;
+}
+for (const [id, [name, stellen, einheit]] of Object.entries(KAMERA_REGLER)) {
+  $(id).addEventListener("input", () => { reglerAktiv = true; $(id + "w").textContent = komma(+$(id).value, stellen) + einheit; });
+  $(id).addEventListener("change", async () => { await senden("/api/kamera_einstellungen", {[name]: +$(id).value}); reglerAktiv = false; });
+  // Doppeltippen stellt den Standardwert ein
+  let zuletzt = 0;
+  $(id).addEventListener("pointerup", () => {
+    const jetzt = Date.now();
+    if (jetzt - zuletzt < 350 && status) { zuletzt = 0; setTimeout(async () => { await senden("/api/kamera_einstellungen", {[name]: status.kamera_standard[name]}); reglerAktiv = false; }, 80); }
+    else zuletzt = jetzt;
+  });
+}
+$("knacht").addEventListener("change", () => senden("/api/kamera_einstellungen", {nacht: $("knacht").checked}));
+
+// ---------- Startcheck ----------
+let startcheckOk = false, startcheckGeprueft = false, checkTimer = null;
+const CHECK_SYMBOL = {ok: "i-ok", warnung: "i-warn", fehler: "i-fehler"};
+async function checkHolen() {
+  const punkte = [{name: "Verbindung", stufe: "ok", wert: "verbunden", tun: ""}];
+  try {
+    punkte.push(...await (await fetch("/api/startcheck", {cache: "no-store"})).json());
+  } catch (e) {
+    punkte[0] = {name: "Verbindung", stufe: "fehler", wert: "keine", tun: "WLAN oder Hotspot prüfen."};
+  }
+  checkMalen($("checkliste"), punkte);
+  if (tab === "einstellungen") checkMalen($("checkinline"), punkte);
+}
+function checkMalen(ziel, punkte) {
+  ziel.textContent = "";
+  for (const p of punkte) {
+    const z = document.createElement("div"); z.className = "checkzeile " + p.stufe;
+    z.innerHTML = '<svg class="s"><use href="#' + CHECK_SYMBOL[p.stufe] + '"/></svg>';
+    const n = document.createElement("b"); n.textContent = p.name;
+    const w = document.createElement("span"); w.textContent = p.wert;
+    z.append(n, w);
+    if (p.tun) { const t = document.createElement("div"); t.className = "tun"; t.textContent = p.tun; z.append(t); }
+    ziel.append(z);
+  }
+}
+function startcheckOeffnen() {
+  startcheckGeprueft = true;
+  $("checkregler").checked = false;
+  $("checkfertig").disabled = true;
+  $("startcheck").hidden = false;
+  checkHolen();
+  clearInterval(checkTimer);
+  checkTimer = setInterval(checkHolen, 2000);
+}
+function startcheckZu() { $("startcheck").hidden = true; clearInterval(checkTimer); }
+$("checkregler").onchange = () => $("checkfertig").disabled = !$("checkregler").checked;
+$("checkzu").onclick = startcheckZu;
+$("checkfertig").onclick = () => { startcheckOk = true; startcheckZu(); hinweis("Startcheck abgeschlossen. Jetzt zum Freigeben schieben."); };
+
+// ---------- Einstellungen ----------
+async function konfigSenden(daten) {
+  try {
+    const a = await fetch("/api/konfig", {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(Object.assign({client: CLIENT}, daten))});
+    const j = await a.json();
+    if (!a.ok) { hinweis(j.fehler || "Nicht gespeichert."); return false; }
+    anzeigen(j);
+    return true;
+  } catch (e) { hinweis("Keine Verbindung, nicht gespeichert."); return false; }
+}
+const ANZEIGE = {"%": w => Math.round(w * (Math.abs(w) <= 1 ? 100 : 1)) + " %", "mm": w => Math.round(w / 10) + " cm", "°": w => w + "°", "pro s": w => komma(+w) + " pro s"};
+let konfigDaten = null;
+const PAARE = {schwenken_min: ["schwenken_max", "Schwenken links bis rechts"], neigen_min: ["neigen_max", "Neigen unten bis oben"]};
+const IN_PAAR = ["schwenken_max", "neigen_max"];
+async function feldSenden(name, wert, zurueck) {
+  if (await konfigSenden({werte: {[name]: wert}})) { konfigDaten.werte[name] = wert; return true; }
+  zurueck();
+  return false;
+}
+// Antippen eines Wertes erlaubt die Eingabe per Tastatur
+function wertKnopf(f, zeigen, uebernehmen) {
+  const k = document.createElement("button");
+  k.className = "wertknopf"; k.dataset.wert = f.name;
+  k.setAttribute("aria-label", f.titel + " eingeben");
+  const neu = () => { k.textContent = zeigen(); };
+  neu();
+  k.onclick = () => {
+    const prozent = f.einheit === "%" && f.max <= 1, cm = f.einheit === "mm";
+    const faktor = prozent ? 100 : cm ? 0.1 : 1;
+    const i = document.createElement("input");
+    i.type = "number"; i.className = "werteingabe"; i.inputMode = "decimal"; i.dataset.eingabe = f.name;
+    i.min = f.min * faktor; i.max = f.max * faktor; i.step = "any";
+    i.value = Math.round(konfigDaten.werte[f.name] * faktor * 100) / 100;
+    let fertig = false;
+    const ende = async speichern => {
+      if (fertig) return;
+      fertig = true;
+      const w = +i.value / faktor;
+      if (speichern && i.value !== "" && Number.isFinite(w)) await uebernehmen(w);
+      i.replaceWith(k); neu();
+    };
+    i.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") ende(true); if (e.key === "Escape") ende(false); };
+    i.onblur = () => ende(true);
+    k.replaceWith(i); i.focus(); i.select();
+  };
+  k.neu = neu;
+  return k;
+}
+function feldEinfach(f, ziel) {
+  const fmt = ANZEIGE[f.einheit];
+  const zeile = document.createElement("div"); zeile.className = "feldkopf";
+  const t = document.createElement("label"); t.htmlFor = "kf-" + f.name; t.textContent = f.titel;
+  const h = document.createElement("div"); h.className = "regler";
+  const m = document.createElement("i"); m.className = "marke";
+  m.style.left = `calc(8px + (100% - 16px) * ${(f.standard - f.min) / (f.max - f.min)})`;
+  const i = document.createElement("input");
+  Object.assign(i, {type: "range", id: "kf-" + f.name, min: f.min, max: f.max, step: f.schritt, value: konfigDaten.werte[f.name]});
+  i.dataset.name = f.name;
+  const zurueck = () => { i.value = konfigDaten.werte[f.name]; };
+  // Der eingetippte Wert geht unverändert zum Server, der Regler würde ihn stillschweigend kürzen
+  const wert = wertKnopf(f, () => fmt(+i.value), async w => { if (await feldSenden(f.name, w, zurueck)) i.value = w; });
+  i.oninput = () => wert.neu();
+  i.onchange = async () => { await feldSenden(f.name, +i.value, zurueck); wert.neu(); };
+  let zuletzt = 0;
+  i.addEventListener("pointerup", () => {
+    const jetzt = Date.now();
+    // kurz warten: Der Browser übernimmt den Reglerwert erst nach dem Loslassen
+    if (jetzt - zuletzt < 350) { zuletzt = 0; setTimeout(async () => { i.value = f.standard; await feldSenden(f.name, f.standard, zurueck); wert.neu(); }, 80); }
+    else zuletzt = jetzt;
+  });
+  zeile.append(t, wert); h.append(m, i); ziel.append(zeile, h);
+}
+// Bereichsregler mit zwei Griffen für die Kameragrenzen
+function feldDoppelt(fU, fO, titel, ziel) {
+  const unten = fU.min, oben = fO.max, anteil = w => (w - unten) / (oben - unten);
+  const kopf = document.createElement("div"); kopf.className = "feldkopf";
+  const t = document.createElement("span"); t.textContent = titel;
+  const werte = document.createElement("div"); werte.style.display = "flex";
+  const d = document.createElement("div"); d.className = "doppel";
+  const spur = document.createElement("div"); spur.className = "spur";
+  const band = document.createElement("div"); band.className = "bereich";
+  d.append(spur, band);
+  for (const f of [fU, fO]) {
+    const m = document.createElement("i"); m.className = "marke2";
+    m.style.left = `calc(14px + (100% - 28px) * ${anteil(f.standard)})`;
+    d.append(m);
+  }
+  const griffe = [];
+  const malen = () => {
+    const [a, b] = [fU, fO].map(f => anteil(konfigDaten.werte[f.name]));
+    griffe.forEach((g, n) => {
+      g.style.left = `calc(14px + (100% - 28px) * ${n ? b : a})`;
+      g.setAttribute("aria-valuenow", konfigDaten.werte[[fU, fO][n].name]);
+    });
+    band.style.left = `calc(14px + (100% - 28px) * ${a})`;
+    band.style.width = `calc((100% - 28px) * ${b - a})`;
+    knoepfe.forEach(k => k.neu());
+  };
+  const knoepfe = [fU, fO].map(f => wertKnopf(f, () => konfigDaten.werte[f.name] + "°", async w => {
+    await feldSenden(f.name, Math.round(w), () => {}); malen();
+  }));
+  werte.append(knoepfe[0], knoepfe[1]);
+  [fU, fO].forEach(f => {
+    const g = document.createElement("div");
+    g.className = "griff2"; g.tabIndex = 0; g.dataset.name = f.name;
+    g.setAttribute("role", "slider"); g.setAttribute("aria-label", f.titel);
+    g.setAttribute("aria-valuemin", f.min); g.setAttribute("aria-valuemax", f.max);
+    const begrenzt = w => Math.max(f.min, Math.min(f.max, Math.round(w)));
+    let aktiv = false;
+    g.addEventListener("pointerdown", e => { e.preventDefault(); g.setPointerCapture(e.pointerId); aktiv = true; });
+    g.addEventListener("pointermove", e => {
+      if (!aktiv) return;
+      const r = d.getBoundingClientRect();
+      konfigDaten.werte[f.name] = begrenzt(unten + (e.clientX - r.left - 14) / (r.width - 28) * (oben - unten));
+      malen();
+    });
+    const senden2 = async () => { await feldSenden(f.name, konfigDaten.werte[f.name], () => {}); malen(); };
+    g.addEventListener("pointerup", () => { if (aktiv) { aktiv = false; senden2(); } });
+    g.addEventListener("keydown", e => {
+      const d2 = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key];
+      if (!d2) return;
+      e.preventDefault(); e.stopPropagation();
+      konfigDaten.werte[f.name] = begrenzt(konfigDaten.werte[f.name] + d2); malen(); senden2();
+    });
+    griffe.push(g); d.append(g);
+  });
+  kopf.append(t, werte); ziel.append(kopf, d);
+  malen();
+}
+async function konfigFelder() {
+  try { konfigDaten = await (await fetch("/api/konfig", {cache: "no-store"})).json(); } catch (e) { return; }
+  $("konfigwarnung").hidden = !konfigDaten.warnung;
+  $("konfigwarnung").textContent = konfigDaten.warnung || "";
+  const ziel = $("konfigfelder"); ziel.textContent = "";
+  const karten = {};
+  const nach = Object.fromEntries(konfigDaten.schema.map(f => [f.name, f]));
+  for (const f of konfigDaten.schema) {
+    if (!karten[f.gruppe]) {
+      const k = document.createElement("div"); k.className = "karte";
+      const h = document.createElement("div"); h.className = "kopf";
+      const t = document.createElement("h2"); t.textContent = f.gruppe;
+      h.append(t); k.append(h); ziel.append(k);
+      karten[f.gruppe] = k;
+    }
+    const karte = karten[f.gruppe];
+    if (IN_PAAR.includes(f.name)) continue;
+    if (PAARE[f.name]) { feldDoppelt(f, nach[PAARE[f.name][0]], PAARE[f.name][1], karte); continue; }
+    if (typeof f.standard === "boolean") {
+      const l = document.createElement("label"); l.className = "umschalter";
+      const t = document.createElement("span"); t.textContent = f.titel;
+      const i = document.createElement("input"); i.type = "checkbox"; i.className = "schalter"; i.checked = konfigDaten.werte[f.name]; i.dataset.name = f.name;
+      i.onchange = async () => { if (!await konfigSenden({werte: {[f.name]: i.checked}})) i.checked = !i.checked; };
+      l.append(t, i); karte.append(l);
+      continue;
+    }
+    feldEinfach(f, karte);
+  }
+}
+$("konfigreset").onclick = async () => {
+  if (await bestaetigen("Einstellungen zurücksetzen", "Alle Werte, auch Trimm, Kameragrenzen und LiDAR Ausrichtung, gehen auf den Standard zurück.", "Zurücksetzen")) {
+    await konfigSenden({zuruecksetzen: true});
+    konfigFelder();
+  }
+};
+$("checkoeffnen").onclick = startcheckOeffnen;
+
+// ---------- Kalibrierassistenten ----------
+let assistArt = null;
+function assistOeffnen(art, titel) {
+  assistArt = art;
+  $("assisttitel").textContent = titel;
+  ["lidar", "kamera", "gerade"].forEach(n => $("as-" + n).hidden = n !== art);
+  $("assist").hidden = false;
+  stromStart();
+  radarZeichnen();
+}
+function assistZu() {
+  if (assistArt === "kamera") { senden("/api/kamera_kalibrieren", {achse: "neigen", winkel: 0}); senden("/api/kamera_kalibrieren", {achse: "schwenken", winkel: 0}); }
+  if (testfahrtTimer) testfahrtEnde(true);
+  assistArt = null;
+  $("assist").hidden = true;
+  stromStart();
+  konfigFelder();
+}
+$("assistzu").onclick = assistZu;
+
+// a) LiDAR Ausrichtung: Der angetippte Punkt soll künftig genau vorne liegen
+const ASSIST_BEREICH = 3000;
+let neuerOffset = null;
+$("kal-lidar").onclick = () => {
+  neuerOffset = null;
+  $("aslok").disabled = true;
+  $("aslergebnis").textContent = status && status.lidar ? "Noch nichts angetippt." : "Kein LiDAR verbunden.";
+  assistOeffnen("lidar", "LiDAR Ausrichtung");
+};
+$("assistradar").addEventListener("click", e => {
+  const c = $("assistradar"), r = c.getBoundingClientRect(), m = r.width / 2;
+  const s = (m * (c.width / 2 - 8) / (c.width / 2)) / ASSIST_BEREICH;
+  const x = (e.clientX - r.left - m) / s, y = (m - (e.clientY - r.top)) / s;
+  let beste = null, abst = 300;
+  for (const [w10, d] of lidarPunkte) {
+    const w = w10 / 10 * Math.PI / 180, ab = Math.hypot(Math.sin(w) * d - x, Math.cos(w) * d - y);
+    if (ab < abst) { abst = ab; beste = w10 / 10; }
+  }
+  if (beste === null) { $("aslergebnis").textContent = "Dort ist kein Messpunkt. Direkt auf den Gegenstand tippen."; return; }
+  neuerOffset = Math.round(((status.lidar_offset - beste + 540) % 360) - 180);
+  $("aslergebnis").textContent = "Gegenstand liegt bei " + komma(beste) + "°. Neue Ausrichtung " + neuerOffset + "°.";
+  $("aslok").disabled = false;
+  $("aslok").scrollIntoView({block: "nearest"});
+});
+$("aslok").onclick = async () => {
+  if (await konfigSenden({werte: {lidar_offset: neuerOffset}})) {
+    $("aslergebnis").textContent = "Gespeichert. Der Gegenstand sollte nun oben im Radar liegen.";
+    $("aslok").disabled = true;
+  }
+};
+
+// b) Kameragrenzen: vier Endpunkte der Reihe nach
+const KAM_SCHRITTE = [
+  {achse: "schwenken", name: "schwenken_min", titel: "Schwenken ganz nach links"},
+  {achse: "schwenken", name: "schwenken_max", titel: "Schwenken ganz nach rechts"},
+  {achse: "neigen", name: "neigen_min", titel: "Neigen ganz nach unten"},
+  {achse: "neigen", name: "neigen_max", titel: "Neigen ganz nach oben"},
+];
+const KAM_HART = {schwenken_min: [-90, -10], schwenken_max: [10, 90], neigen_min: [-45, -10], neigen_max: [10, 45]};
+let kamIndex = 0, kamWert = 0, kamNeu = {};
+function kamZeigen() {
+  const k = KAM_SCHRITTE[kamIndex];
+  $("askziel").textContent = (kamIndex + 1) + " von 4: " + k.titel;
+  $("askwert").textContent = kamWert + "°";
+  $("askok").textContent = kamIndex === 3 ? "Grenzen speichern" : "Grenze bestätigen";
+}
+function kamFahren() {
+  const k = KAM_SCHRITTE[kamIndex], [u, o] = KAM_HART[k.name];
+  kamWert = Math.max(u, Math.min(o, kamWert));
+  senden("/api/kamera_kalibrieren", {achse: k.achse, winkel: kamWert});
+  kamZeigen();
+}
+$("kal-kamera").onclick = async () => {
+  if (!konfigDaten) await konfigFelder();
+  kamIndex = 0; kamNeu = {};
+  kamWert = konfigDaten.werte[KAM_SCHRITTE[0].name];
+  assistOeffnen("kamera", "Kameragrenzen");
+  kamFahren();
+};
+document.querySelectorAll(".schritte button").forEach(b => b.onclick = () => { kamWert += +b.dataset.d; kamFahren(); });
+$("askok").onclick = async () => {
+  kamNeu[KAM_SCHRITTE[kamIndex].name] = kamWert;
+  if (kamIndex < 3) {
+    kamIndex++;
+    kamWert = konfigDaten.werte[KAM_SCHRITTE[kamIndex].name];
+    kamFahren();
+    return;
+  }
+  if (await konfigSenden({werte: kamNeu})) { hinweis("Kameragrenzen gespeichert."); assistZu(); }
+};
+
+// c) Geradeauslauf: Testfahrt nur nach Bestätigung, mit Herzschlag alle 100 ms
+let testfahrtTimer = null, trimmNeu = null;
+function geradeAnzeigen() {
+  if (assistArt !== "gerade" || !status) return;
+  $("asgstart").disabled = !status.freigegeben || status.anderes_geraet || !!testfahrtTimer;
+}
+function testfahrtEnde(abbrechen) {
+  clearInterval(testfahrtTimer);
+  testfahrtTimer = null;
+  if (abbrechen) senden("/api/testfahrt", {aktion: "stopp"});
+  $("asgstand").textContent = abbrechen ? "Testfahrt abgebrochen." : "Testfahrt beendet. Abweichung und Strecke messen.";
+  $("asgform").hidden = false;
+  geradeAnzeigen();
+}
+$("kal-gerade").onclick = () => {
+  $("asgform").hidden = true; $("asgstand").textContent = ""; $("asgkarte").hidden = true;
+  assistOeffnen("gerade", "Geradeauslauf");
+  geradeAnzeigen();
+};
+$("asgstart").onclick = async () => {
+  if (!await bestaetigen("Testfahrt", "Fahrzeug am Boden, 2 m freie Fläche vor dem Fahrzeug", "Bestätigt")) return;
+  await senden("/api/testfahrt", {aktion: "start", bestaetigt: true});
+  if (!status.testfahrt) { hinweis("Testfahrt nicht gestartet."); return; }
+  $("asgstand").textContent = "Testfahrt läuft, höchstens 3 s.";
+  testfahrtTimer = setInterval(async () => {
+    const j = await senden("/api/testfahrt", {aktion: "halten"});
+    if (j && !j.testfahrt) testfahrtEnde(false);
+  }, 100);
+  geradeAnzeigen();
+};
+function abwText() {
+  const a = +$("asgabw").value;
+  $("asgabww").textContent = a === 0 ? "keine" : Math.abs(a) + " cm nach " + (a > 0 ? "rechts" : "links");
+  $("asgwegw").textContent = $("asgweg").value + " cm";
+}
+$("asgabw").oninput = abwText; $("asgweg").oninput = abwText; abwText();
+$("asgvor").onclick = async () => {
+  const a = await fetch("/api/trimm_vorschlag", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({client: CLIENT, abweichung_cm: +$("asgabw").value, strecke_cm: +$("asgweg").value})});
+  trimmNeu = await a.json();
+  if (!a.ok) { hinweis(trimmNeu.fehler || "Nicht berechnet."); return; }
+  $("asgl").textContent = Math.round(trimmNeu.trimm_links * 100) + " %";
+  $("asgr").textContent = Math.round(trimmNeu.trimm_rechts * 100) + " %";
+  $("asgerkl").textContent = "Die schnellere Seite wird gesenkt. Die Rechnung nimmt 21 cm Spurbreite an, darum danach nochmals testen.";
+  $("asgkarte").hidden = false;
+  $("asgok").disabled = false;
+  $("asgkarte").scrollIntoView({block: "nearest"});
+};
+$("asgok").onclick = async () => {
+  if (await konfigSenden({werte: trimmNeu})) { hinweis("Trimm gespeichert."); $("asgok").disabled = true; }
+};
+
+// ---------- Ansichten ----------
+function kopfhoehe() {
+  document.documentElement.style.setProperty("--kopf", $("kopfzeile").offsetHeight + "px");
+}
+const TABS = ["fahren", "kamera", "lidar", "daten", "einstellungen"];
+function tabWechseln(name) {
+  if (!TABS.includes(name)) name = "fahren";
+  loslassen();
+  einblMenu(false);
+  tab = name;
+  document.querySelectorAll("nav button").forEach(x => {
+    const an = x.dataset.tab === tab;
+    x.classList.toggle("aktiv", an);
+    if (an) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  });
+  TABS.forEach(n => $("v-" + n).hidden = n !== tab);
+  $("v-" + tab).scrollTop = 0;       // Fahren zeigt immer zuerst Bild und Bedienung
+  document.body.classList.toggle("fahren", tab === "fahren");
+  kopfhoehe();
+  $("hinweis").hidden = true;
+  livebildSteuern();
+  if (l3d) l3d.zeigen(tab === "lidar" && darst3d);
+  radarZeichnen();
+  stromStart();
+  if (tab === "daten") dateienHolen();
+  if (tab === "einstellungen") { konfigHolen(); konfigFelder(); checkHolen(); ereignisseZeigen(); cpuZeichnen(); }
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => tabWechseln(b.dataset.tab));
+
+// ---------- LiDAR Radar (F07) ----------
+let lidarNr = -1, lidarPunkte = [], kartePunkte = [], bereich = 5000;
+
+// Mini Radar in der Seitenleiste: Antippen öffnet den Bereich LiDAR
+$("miniradar").addEventListener("click", () => tabWechseln("lidar"));
+$("miniradar").addEventListener("keydown", e => { if (e.key === "Enter") tabWechseln("lidar"); });
+
+// Nah hell, fern dunkel
+const NAH_FERN = ["#ffffff", "#d0d0d0", "#a0a0a0", "#707070"];
+let kartenmodus = "live", gesamtDaten = null, gesamtVersion = -1;
+let ansicht = {zoom: 1, x: 0, y: 0};         // Zoom und Verschieben im Reiter LiDAR
+let wandler = null;                          // Umrechnung Canvas <-> mm der letzten Zeichnung
+let mess = {an: false, punkte: []};
+
+const SEKTOR_VORNE = 15;      // Grad, wie LIDAR_SEKTOR_VORNE im Fahrzeug: Bereich für «Abstand vorne»
+const RUHIG = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let lidarKontur = [];         // Punkte nach Winkel sortiert, für die Wandkonturen
+// Farben nach Distanz: «standard» wie bisher, «regenbogen» wie bei LiDAR Höhenkarten (nah rot, fern blau)
+let farbmodus = localStorage.getItem("lidarfarben") === "regenbogen" ? "regenbogen" : "standard";
+function regenbogen(t) { return "hsl(" + Math.round(Math.max(0, Math.min(1, t)) * 240) + ",100%,50%)"; }
+function radarMalen(c, reichweite, mini, a) {
+  const rc = c.getContext("2d"), g = c.width, m = g / 2, f = g / 600;
+  const v = a || {zoom: 1, x: 0, y: 0};
+  const s = (m - 8) / reichweite * v.zoom;
+  const ox = m + v.x * f, oy = m + v.y * f;
+  const e = mini ? g / 240 : f;                 // eine Linienbreite
+  const k0 = status && status.kollision || {};
+  const warn = k0.warnung_mm || 300, stopp = k0.stopp_mm || 150;
+  rc.clearRect(0, 0, g, g);
+  rc.strokeStyle = "#222"; rc.lineWidth = Math.max(1, e);
+  rc.fillStyle = "#8a8a8a"; rc.font = (14 * f) + "px system-ui";
+  const sicht = reichweite / v.zoom;
+  const ring = sicht <= 500 ? 100 : sicht <= 1000 ? 250 : sicht <= 2000 ? 500 : sicht <= 5000 ? 1000 : 3000;
+  for (let r = ring; r <= reichweite * 1.5; r += ring) {
+    rc.beginPath(); rc.arc(ox, oy, r * s, 0, 2 * Math.PI); rc.stroke();
+    if (!mini) rc.fillText((r >= 1000 ? r / 1000 + " m" : r / 10 + " cm"), ox + 4 * f, oy - r * s + 16 * f);
+  }
+  rc.strokeStyle = "#1c1c1c";
+  rc.beginPath(); rc.moveTo(ox, 0); rc.lineTo(ox, g); rc.moveTo(0, oy); rc.lineTo(g, oy); rc.stroke();
+  // Sektor vorne und die Zonen des Kollisionsschutzes
+  const halb = SEKTOR_VORNE * Math.PI / 180, weit = g * 1.5;
+  rc.fillStyle = "rgba(255,255,255,.05)";
+  rc.beginPath(); rc.moveTo(ox, oy); rc.arc(ox, oy, weit, -Math.PI / 2 - halb, -Math.PI / 2 + halb); rc.fill();
+  rc.setLineDash([4 * e, 4 * e]);
+  rc.strokeStyle = "rgba(245,180,0,.8)"; rc.beginPath(); rc.arc(ox, oy, warn * s, 0, 2 * Math.PI); rc.stroke();
+  rc.strokeStyle = "rgba(225,6,0,.9)"; rc.beginPath(); rc.arc(ox, oy, stopp * s, 0, 2 * Math.PI); rc.stroke();
+  rc.setLineDash([]);
+  // Suchstrahl: reine Zierde, zeigt nicht den Messwinkel des Sensors
+  if (!RUHIG && lidarPunkte.length) {
+    const sw = performance.now() / 1500 * 2 * Math.PI - Math.PI / 2;
+    for (let i = 0; i < 22; i++) {
+      rc.fillStyle = "rgba(255,255,255," + (0.09 * (1 - i / 22)) + ")";
+      const a0 = sw - i * 0.04;
+      rc.beginPath(); rc.moveTo(ox, oy); rc.arc(ox, oy, weit, a0 - 0.041, a0); rc.fill();
+    }
+  }
+  const ort = (w10, d) => { const w = w10 / 10 * Math.PI / 180; return [ox + Math.sin(w) * d * s, oy - Math.cos(w) * d * s]; };
+  // Wandkonturen: benachbarte Messpunkte verbinden, wenn sie zur gleichen Fläche gehören
+  const bunt = !mini && farbmodus === "regenbogen";
+  rc.strokeStyle = "rgba(255,255,255,.3)"; rc.lineWidth = Math.max(1, bunt ? 2 * e : e);
+  rc.beginPath();
+  for (let i = 0; i < lidarKontur.length; i++) {
+    const p = lidarKontur[i], q = lidarKontur[(i + 1) % lidarKontur.length];
+    const dw = (q[0] - p[0] + 3600) % 3600;
+    if (dw > 30 || Math.abs(p[1] - q[1]) > Math.max(60, p[1] * 0.05) || p[1] > reichweite * 1.5 || q[1] > reichweite * 1.5) continue;
+    const [x1, y1] = ort(p[0], p[1]), [x2, y2] = ort(q[0], q[1]);
+    if (bunt) { rc.stroke(); rc.strokeStyle = regenbogen(p[1] / reichweite); rc.beginPath(); }
+    rc.moveTo(x1, y1); rc.lineTo(x2, y2);
+  }
+  rc.stroke();
+  // Punkte: nah hell, fern dunkel, innerhalb der Grenzen gelb und rot
+  const gr = mini ? 2.5 * e : 2.5 * f;
+  for (const [w10, d] of lidarPunkte) {
+    if (d > reichweite * 1.5) continue;
+    rc.fillStyle = bunt ? regenbogen(d / reichweite) : d < stopp ? "#E10600" : d < warn ? "#F5B400" : mini ? "#fff" : NAH_FERN[Math.min(3, Math.floor(d / reichweite * 4))];
+    const [x, y] = ort(w10, d);
+    if (!mini && nahAn && d < nahGrenze) {        // Hindernis: gross und blinkend rot
+      if (blinkAn()) { rc.fillStyle = "#E10600"; rc.fillRect(x - gr * 1.5, y - gr * 1.5, gr * 3, gr * 3); }
+      continue;
+    }
+    rc.fillRect(x - gr / 2, y - gr / 2, gr, gr);
+  }
+  if (!mini) {
+    rc.fillStyle = "#fff";
+    const q = 4 * f;
+    for (const [w10, d] of kartePunkte) {
+      const [x, y] = ort(w10, d);
+      rc.fillRect(x - q / 2, y - q / 2, q, q);
+    }
+  }
+  if (!mini) spurMalen(rc, q => [ox + q[0] * s, oy - q[1] * s], f);
+  rc.fillStyle = "#fff";
+  if (mini) {        // Massstab: Länge eines Rings
+    const schrift = Math.round(g / 14), strich = ring * s;
+    rc.font = schrift + "px system-ui"; rc.textAlign = "right";
+    rc.fillText((ring / 1000) + " m", g - schrift * 0.4, g - schrift * 0.8);
+    rc.fillRect(g - schrift * 0.4 - strich, g - schrift * 0.5, strich, Math.max(2, g / 144));
+    rc.textAlign = "left";
+  }
+  // Fahrzeug, Fahrtrichtung oben
+  const k = mini ? 8 * e : 10 * f;
+  rc.beginPath(); rc.moveTo(ox, oy - k * 1.3); rc.lineTo(ox + k * 0.8, oy + k); rc.lineTo(ox, oy + k * 0.5); rc.lineTo(ox - k * 0.8, oy + k); rc.closePath(); rc.fill();
+  return {ox, oy, s};
+}
+// Weitester Punkt der Gesamtkarte vom Ausgangsort, für die Farbskala
+function gesamtWeite() {
+  let m = 1000;
+  if (gesamtDaten) for (const p of gesamtDaten.punkte) m = Math.max(m, Math.hypot(p[0], p[1]));
+  return m;
+}
+function gesamtMalen(c, a) {
+  const rc = c.getContext("2d"), g = c.width, f = g / 600;
+  rc.clearRect(0, 0, g, g);
+  const d = gesamtDaten;
+  const alle = d ? d.punkte.concat(d.vorschlag.map(p => [p[0], p[1]])) : [];
+  if (!alle.length) {
+    rc.fillStyle = "#8a8a8a"; rc.font = (16 * f) + "px system-ui"; rc.textAlign = "center";
+    rc.fillText("Noch keine Gesamtkarte", g / 2, g / 2); rc.textAlign = "left";
+    return {ox: g / 2, oy: g / 2, s: 1};
+  }
+  const xs = alle.map(p => p[0]).concat(0), ys = alle.map(p => p[1]).concat(0);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const s = (g - 48 * f) / Math.max(x1 - x0, y1 - y0, 1000) * a.zoom;
+  const ox = g / 2 - (x0 + x1) / 2 * s + a.x * f, oy = g / 2 + (y0 + y1) / 2 * s + a.y * f;
+  // Raster 1 m
+  rc.strokeStyle = "#222"; rc.lineWidth = Math.max(1, f); rc.beginPath();
+  for (let m = Math.floor((-ox) / s / 1000); m * 1000 * s + ox < g; m++) { rc.moveTo(ox + m * 1000 * s, 0); rc.lineTo(ox + m * 1000 * s, g); }
+  for (let m = Math.floor((oy - g) / s / 1000); oy - m * 1000 * s > 0; m++) { rc.moveTo(0, oy - m * 1000 * s); rc.lineTo(g, oy - m * 1000 * s); }
+  rc.stroke();
+  const q = 3 * f, weitest = gesamtWeite();
+  rc.fillStyle = "#fff";
+  for (const p of d.punkte) {
+    if (farbmodus === "regenbogen") rc.fillStyle = regenbogen(Math.hypot(p[0], p[1]) / weitest);
+    rc.fillRect(ox + p[0] * s - q / 2, oy - p[1] * s - q / 2, q, q);
+  }
+  spurMalen(rc, q => [ox + q[0] * s, oy - q[1] * s], f);
+  rc.fillStyle = "#8a8a8a";
+  for (const p of d.vorschlag) rc.fillRect(ox + p[0] * s - q / 2, oy - p[1] * s - q / 2, q, q);
+  d.standorte.forEach((st, n) => {
+    rc.strokeStyle = "#fff"; rc.lineWidth = 2 * f;
+    rc.beginPath(); rc.arc(ox + st.x * s, oy - st.y * s, 6 * f, 0, 2 * Math.PI); rc.stroke();
+    rc.fillStyle = "#c8c8c8"; rc.font = (12 * f) + "px system-ui";
+    rc.fillText(n ? "Standort " + (n + 1) : "Ausgangsort", ox + st.x * s + 10 * f, oy - st.y * s - 8 * f);
+  });
+  rc.fillStyle = "#fff"; rc.fillRect(16 * f, g - 24 * f, 1000 * s, 3 * f);
+  rc.font = (12 * f) + "px system-ui"; rc.fillText("1 m", 16 * f, g - 30 * f);
+  return {ox, oy, s};
+}
+// Abstandsbogen im Kamerabild: Sektor des Blickwinkels, nah kräftig, gelb und rot nach Grenze
+function bogenMalen() {
+  const c = $("fbogen"), rc = c.getContext("2d"), b = c.width, h = c.height;
+  rc.clearRect(0, 0, b, h);
+  if (!status || !$("fbogenein").checked) return;
+  const fov = status.kamera_blickwinkel, faecher = 27;
+  const nah = new Array(faecher).fill(Infinity), mitte = status.schwenken || 0;
+  for (const [w10, d] of lidarPunkte) {
+    const w = ((w10 / 10 - mitte + 540) % 360) - 180;
+    if (Math.abs(w) > fov / 2) continue;
+    const n = Math.min(faecher - 1, Math.floor((w + fov / 2) / fov * faecher));
+    if (d < nah[n]) nah[n] = d;
+  }
+  // Kreisbogen über die ganze Bildbreite, Scheitel in der Mitte
+  const hub = h - 14, radius = (b * b / 4 + hub * hub) / (2 * hub), mx = b / 2, my = h - 6 + radius - hub;
+  const halb = Math.asin(b / 2 / radius), k = status.kollision;
+  nah.forEach((d, n) => {
+    const a0 = -Math.PI / 2 - halb + (n + 0.04) / faecher * 2 * halb, a1 = -Math.PI / 2 - halb + (n + 0.96) / faecher * 2 * halb;
+    rc.beginPath(); rc.arc(mx, my, radius, a0, a1);
+    const frei = !isFinite(d) || d > 3000;
+    rc.lineWidth = frei ? 2 : d < k.warnung_mm ? 10 : 4 + 4 * (1 - d / 3000);
+    rc.strokeStyle = frei ? "rgba(255,255,255,.25)" : d < k.stopp_mm ? "#E10600" : d < k.warnung_mm ? "#F5B400" : "rgba(255,255,255,.85)";
+    rc.stroke();
+  });
+}
+function messMalen(c, t) {
+  if (!mess.an || !mess.punkte.length) return;
+  const rc = c.getContext("2d"), f = c.width / 600;
+  const pos = p => [t.ox + p[0] * t.s, t.oy - p[1] * t.s];
+  rc.strokeStyle = "#fff"; rc.fillStyle = "#fff"; rc.lineWidth = 2 * f;
+  if (mess.punkte.length === 2) {
+    const [a, b] = mess.punkte.map(pos);
+    rc.beginPath(); rc.moveTo(a[0], a[1]); rc.lineTo(b[0], b[1]); rc.stroke();
+  }
+  for (const p of mess.punkte) {
+    const [x, y] = pos(p);
+    rc.beginPath(); rc.arc(x, y, 6 * f, 0, 2 * Math.PI); rc.fill();
+  }
+}
+function radarZeichnen() {
+  if (tab === "lidar") {
+    legendeSetzen();
+    if (darst3d) { lidar3dZeichnen(); return; }
+    const c = $("grossradar");
+    wandler = kartenmodus === "gesamt" ? gesamtMalen(c, ansicht) : radarMalen(c, bereich, false, ansicht);
+    messMalen(c, wandler);
+  }
+  if (tab === "fahren") { radarMalen($("miniradar"), 3000, true); bogenMalen(); }
+  if (assistArt === "lidar") radarMalen($("assistradar"), ASSIST_BEREICH);
+}
+// Reiter LiDAR: ein Finger verschiebt, zwei Finger oder Mausrad zoomen, doppelt tippen stellt zurück
+{
+  const c = $("grossradar"), finger2 = new Map();
+  let startAbstand = 0, startZoom = 1, gezogen = 0, letzterTipp = 0;
+  const canvasPos = e => {
+    const r = c.getBoundingClientRect();
+    return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height];
+  };
+  c.addEventListener("pointerdown", e => {
+    e.preventDefault(); c.setPointerCapture(e.pointerId);
+    finger2.set(e.pointerId, [e.clientX, e.clientY]);
+    gezogen = 0;
+    if (finger2.size === 2) { const [a, b] = [...finger2.values()]; startAbstand = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; startZoom = ansicht.zoom; }
+  });
+  c.addEventListener("pointermove", e => {
+    const alt = finger2.get(e.pointerId);
+    if (!alt) return;
+    const neu = [e.clientX, e.clientY];
+    finger2.set(e.pointerId, neu);
+    if (finger2.size === 2) {
+      const [a, b] = [...finger2.values()];
+      ansicht.zoom = Math.max(0.5, Math.min(12, startZoom * Math.hypot(a[0] - b[0], a[1] - b[1]) / startAbstand));
+      gezogen = 99; radarZeichnen();
+    } else if (finger2.size === 1) {
+      const dx = neu[0] - alt[0], dy = neu[1] - alt[1];
+      gezogen += Math.hypot(dx, dy);
+      if (gezogen > 6 && !mess.an) {
+        const f = 600 / c.getBoundingClientRect().width;
+        ansicht.x += dx * f; ansicht.y += dy * f; radarZeichnen();
+      }
+    }
+  });
+  const ende = e => {
+    if (!finger2.delete(e.pointerId) || gezogen > 6) return;
+    if (mess.an) { messPunkt(canvasPos(e)); return; }
+    const jetzt = Date.now();
+    if (jetzt - letzterTipp < 350) { ansicht = {zoom: 1, x: 0, y: 0}; radarZeichnen(); }
+    letzterTipp = jetzt;
+  };
+  c.addEventListener("pointerup", ende);
+  c.addEventListener("pointercancel", e => finger2.delete(e.pointerId));
+  c.addEventListener("wheel", e => { e.preventDefault(); ansicht.zoom = Math.max(0.5, Math.min(12, ansicht.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); radarZeichnen(); }, {passive: false});
+}
+// Messen: rastet auf den nächsten Messpunkt ein, sonst gilt die angetippte Stelle
+function messPunkt([cx, cy]) {
+  const t = wandler;
+  if (!t) return;
+  let x = (cx - t.ox) / t.s, y = (t.oy - cy) / t.s, beste = 24 * $("grossradar").width / 600;
+  const quelle = kartenmodus === "gesamt" && gesamtDaten ? gesamtDaten.punkte.map(p => [p[0], p[1]])
+    : lidarPunkte.map(([w10, d]) => { const w = w10 / 10 * Math.PI / 180; return [Math.sin(w) * d, Math.cos(w) * d]; });
+  for (const p of quelle) {
+    const ab = Math.hypot(t.ox + p[0] * t.s - cx, t.oy - p[1] * t.s - cy);
+    if (ab < beste) { beste = ab; x = p[0]; y = p[1]; }
+  }
+  messPunktSetzen(x, y);
+}
+function messPunktSetzen(x, y) {
+  if (mess.punkte.length >= 2) mess.punkte = [];
+  mess.punkte.push([x, y]);
+  messStand();
+  radarZeichnen();
+}
+// 3D: angetippte Stelle am Boden in mm, rastet auf den nächsten Messpunkt innerhalb 15 cm ein
+function messPunkt3d(x, y) {
+  if (!mess.an) return;
+  const quelle = kartenmodus === "gesamt" && gesamtDaten ? gesamtDaten.punkte.map(p => [p[0], p[1]])
+    : lidarPunkte.map(([w10, d]) => { const w = w10 / 10 * Math.PI / 180; return [Math.sin(w) * d, Math.cos(w) * d]; });
+  let beste = 150, bx = x, by = y;
+  for (const p of quelle) { const ab = Math.hypot(p[0] - x, p[1] - y); if (ab < beste) { beste = ab; bx = p[0]; by = p[1]; } }
+  messPunktSetzen(bx, by);
+}
+function messStand() {
+  const p = mess.punkte;
+  const fertig = p.length === 2;
+  $("messwert").textContent = fertig ? komma(Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) / 10, 1) + " cm" : "–";
+  $("messhilfe").textContent = fertig ? "Ein weiterer Punkt beginnt neu." : p.length ? "Zweiten Punkt antippen." : "Zwei Punkte in der Karte antippen.";
+  $("messanzeige").hidden = !fertig;
+  $("messtag").textContent = "Abstand " + $("messwert").textContent;
+  $("messspeichern").disabled = !fertig;
+}
+$("messen").onclick = () => {
+  mess.an = !mess.an; mess.punkte = [];
+  $("messen").classList.toggle("weiss", mess.an);
+  $("messen").setAttribute("aria-pressed", mess.an);
+  $("grossradar").classList.toggle("messen", mess.an);
+  $("messfeld").hidden = !mess.an;
+  messStand(); radarZeichnen();
+};
+$("messspeichern").onclick = async () => {
+  const [a, b] = mess.punkte;
+  if (await apiFehler("/api/messung", {ax: a[0], ay: a[1], bx: b[0], by: b[1]})) hinweis("Messung im Einsatz gespeichert.");
+};
+// Gesamtkarte
+document.querySelectorAll("#kartenmodus button").forEach(b => b.onclick = () => {
+  kartenmodus = b.dataset.k;
+  document.querySelectorAll("#kartenmodus button").forEach(x => x.classList.toggle("aktiv", x === b));
+  ansicht = {zoom: 1, x: 0, y: 0};
+  mess.punkte = []; messStand();
+  gesamtHolen();
+  radarZeichnen();
+});
+async function gesamtHolen() {
+  try { gesamtDaten = await (await fetch("/api/gesamtkarte", {cache: "no-store"})).json(); radarZeichnen(); } catch (e) {}
+}
+function gesamtAnzeigen(s) {
+  const g = s.gesamtkarte;
+  if (g.version !== gesamtVersion) { gesamtVersion = g.version; gesamtHolen(); }
+  $("gkstandorte").textContent = g.standorte;
+  const karte = !!s.lidar_karte;
+  $("gkhinzu").disabled = !karte || g.laeuft || !!g.vorschlag;
+  $("gkneu").disabled = g.standorte === 0 && !g.vorschlag;
+  $("gkhinzu").textContent = g.laeuft ? "Abgleich läuft" : g.standorte ? "Standort hinzufügen" : "Als Ausgangsort setzen";
+  $("gkhilfe").textContent = g.standorte
+    ? "Fahrzeug umstellen, stehen bleiben, Karte messen und hinzufügen. Die Karten müssen sich überlappen."
+    : "Der erste Standort wird zum Ausgangsort, dem Ursprung der Karte.";
+  $("gkfehler").hidden = !g.fehler;
+  $("gkfehler").textContent = g.fehler ? "Abgleich abgelehnt, nichts gespeichert. " + g.fehler : "";
+  const v = g.vorschlag;
+  $("gkvorschlag").hidden = !v;
+  if (v) {
+    $("gkueber").textContent = Math.round(v.ueberlappung) + " %";
+    $("gkrest").textContent = komma(v.rest_mm / 10) + " cm";
+  }
+}
+$("gkhinzu").onclick = () => apiFehler("/api/karte", {aktion: "hinzufuegen"});
+$("gkok").onclick = () => apiFehler("/api/karte", {aktion: "uebernehmen"});
+$("gkverwerfen").onclick = () => apiFehler("/api/karte", {aktion: "verwerfen"});
+$("gkneu").onclick = async () => {
+  if (await bestaetigen("Gesamtkarte neu beginnen", "Die laufende Gesamtkarte wird verworfen. Bereits gespeicherte Dateien bleiben erhalten.", "Neu beginnen")) apiFehler("/api/karte", {aktion: "neu"});
+};
+// Darstellung 2D oder 3D (Pseudo 3D: Punkte als Wände hochgezogen, Höhe angenommen)
+// three.min.js und lidar3d.js liegen lokal in static/ und werden erst beim ersten Umschalten geladen.
+let darst3d = false, l3d = null, l3dLaedt = null;
+async function darstellungSetzen(d3) {
+  if (d3 && !l3d) {
+    try {
+      l3dLaedt = l3dLaedt || import("/static/lidar3d.js");
+      const modul = await l3dLaedt;
+      if (!modul.starten($("lidar3d"), messPunkt3d)) throw new Error("kein WebGL");
+      l3d = modul;
+    } catch (e) {
+      l3dLaedt = null;
+      hinweis("3D Ansicht ist auf diesem Gerät nicht verfügbar.");
+      d3 = false;
+    }
+  }
+  darst3d = d3;
+  localStorage.setItem("lidar3d", d3 ? "1" : "0");
+  document.querySelectorAll("#darstellung button").forEach(x => x.classList.toggle("aktiv", (x.dataset.d === "3d") === d3));
+  $("lidar3d").hidden = !d3;
+  if (!d3) $("leer3d").hidden = true;
+  $("hinweis3d").hidden = !d3;
+  $("grossradar").style.visibility = d3 ? "hidden" : "";   // bleibt als Platzhalter für die Grösse
+  if (l3d) l3d.zeigen(d3 && tab === "lidar");
+  radarZeichnen();
+}
+function lidar3dZeichnen() {
+  if (!l3d) return;
+  const k0 = status && status.kollision || {};
+  const daten = {modus: kartenmodus, reichweite: bereich, warn: k0.warnung_mm || 300, stopp: k0.stopp_mm || 150, punkte: [], standorte: [], farben: farbmodus,
+    spur: spurPunkte(), mess: mess.an ? mess.punkte : [], messAn: mess.an, nah: nahAn && kartenmodus === "live" ? nahGrenze : 0, blink: blinkAn()};
+  if (kartenmodus === "gesamt") {
+    if (gesamtDaten) {
+      daten.punkte = gesamtDaten.punkte.map(p => [p[0], p[1], Math.hypot(p[0], p[1]), 0]);
+      daten.standorte = gesamtDaten.standorte;
+      daten.reichweite = gesamtWeite();
+    }
+  } else {
+    for (const [w10, d] of lidarKontur) {
+      if (d > bereich * 1.5) continue;
+      const w = w10 / 10 * Math.PI / 180;
+      daten.punkte.push([Math.sin(w) * d, Math.cos(w) * d, d, w10]);
+    }
+  }
+  l3d.zeichnen(daten);
+  // Ohne Punkte sagen, warum die Ansicht leer ist (wie im 2D Radar)
+  const leer = !daten.punkte.length;
+  $("leer3d").hidden = !leer;
+  if (leer) $("leer3d").textContent = kartenmodus === "gesamt" ? "Noch keine Gesamtkarte. Im Live Bild «Karte messen» und «Als Ausgangsort setzen»."
+    : status && !status.lidar ? "LiDAR nicht verbunden. USB Adapter des LiDAR prüfen." : "Keine Messpunkte.";
+}
+document.querySelectorAll("#darstellung button").forEach(b => b.onclick = () => darstellungSetzen(b.dataset.d === "3d"));
+// Farben Standard oder Regenbogen, mit Legende (nah rot, fern blau)
+function legendeSetzen() {
+  const an = farbmodus === "regenbogen";
+  $("farblegende").hidden = !an;
+  if (!an) return;
+  const weit = kartenmodus === "gesamt" ? gesamtWeite() : bereich;
+  $("legendebis").textContent = komma(weit / 1000, weit < 10000 ? 1 : 0) + " m";
+  $("legendetitel").textContent = kartenmodus === "gesamt" ? "Abstand zum Ausgangsort" : "Abstand zum Fahrzeug";
+}
+function farbenSetzen(m) {
+  farbmodus = m;
+  localStorage.setItem("lidarfarben", m);
+  $("farbenein").checked = m === "regenbogen";
+  radarZeichnen();
+}
+$("farbenein").onchange = () => farbenSetzen($("farbenein").checked ? "regenbogen" : "standard");
+
+// Fahrspur: gefahrener Weg, geschätzt im Fahrzeug aus den Reglersignalen (Koppelnavigation)
+let spurAn = localStorage.getItem("lidarspur") === "1", spurDaten = null, spurGeholt = 0, spurStand = "";
+async function spurHolen(sofort) {
+  if (!spurAn || (tab !== "lidar" && !sofort)) return;
+  const f = status && status.fahrspur;
+  const stand = f ? f.version + "/" + f.pose.join(",") : "";
+  if (!sofort && (stand === spurStand || Date.now() - spurGeholt < 400)) return;
+  spurGeholt = Date.now(); spurStand = stand;
+  try { spurDaten = await (await fetch("/api/fahrspur", {cache: "no-store"})).json(); radarZeichnen(); } catch (e) {}
+}
+// Spur in Millimetern im Bezug der Ansicht: Live relativ zum Fahrzeug (Fahrtrichtung +y), Gesamtkarte ab Ausgangsort
+function spurPunkte() {
+  if (!spurAn || !spurDaten) return [];
+  if (kartenmodus === "gesamt") return spurDaten.punkte.concat([spurDaten.pose.slice(0, 2)]);
+  const [px, py, grad] = spurDaten.pose, w = grad * Math.PI / 180, c = Math.cos(w), sn = Math.sin(w);
+  return spurDaten.punkte.concat([[px, py]]).map(([x, y]) => { const dx = x - px, dy = y - py; return [dx * c - dy * sn, dx * sn + dy * c]; });
+}
+function spurMalen(rc, ort, f) {
+  const p = spurPunkte();
+  if (p.length < 2) return;
+  rc.strokeStyle = farbmodus === "regenbogen" ? "#fff" : "#3DDC84"; rc.lineWidth = 3 * f; rc.lineJoin = "round";
+  rc.beginPath();
+  p.forEach((q, i) => { const [x, y] = ort(q); if (i) rc.lineTo(x, y); else rc.moveTo(x, y); });
+  rc.stroke();
+}
+$("spurein").checked = spurAn; $("spurfeld").hidden = !spurAn;
+$("spurein").onchange = () => {
+  spurAn = $("spurein").checked; $("spurfeld").hidden = !spurAn;
+  localStorage.setItem("lidarspur", spurAn ? "1" : "0");
+  spurHolen(true); radarZeichnen();
+};
+$("spurloeschen").onclick = async () => { if (await apiFehler("/api/fahrspur", {aktion: "loeschen"})) spurHolen(true); };
+
+// Hindernisse blinken: Punkte näher als die Grenze blinken im Live Bild rot
+let nahAn = localStorage.getItem("lidarnah") === "1", nahGrenze = +(localStorage.getItem("lidarnahgrenze") || 200);
+const blinkAn = () => RUHIG || Math.floor(performance.now() / 250) % 2 === 0;
+function nahStand() {
+  let nah = null;
+  if (nahAn && kartenmodus === "live") for (const p of lidarPunkte) if (p[1] < nahGrenze && (!nah || p[1] < nah[1])) nah = p;
+  $("nahanzeige").hidden = !(nah && tab === "lidar");
+  if (nah) $("nahtag").textContent = "Hindernis " + Math.round(nah[1] / 10) + " cm";
+}
+function nahSetzen() {
+  $("nahein").checked = nahAn; $("nahfeld").hidden = !nahAn;
+  document.querySelectorAll("#nahgrenze button").forEach(x => x.classList.toggle("aktiv", +x.dataset.n === nahGrenze));
+  localStorage.setItem("lidarnah", nahAn ? "1" : "0"); localStorage.setItem("lidarnahgrenze", nahGrenze);
+  nahStand(); radarZeichnen();
+}
+$("nahein").onchange = () => { nahAn = $("nahein").checked; nahSetzen(); };
+document.querySelectorAll("#nahgrenze button").forEach(b => b.onclick = () => { nahGrenze = +b.dataset.n; nahSetzen(); });
+nahSetzen();
+farbenSetzen(farbmodus);
+if (localStorage.getItem("lidar3d") === "1") darstellungSetzen(true);
+
+document.querySelectorAll(".bereich button").forEach(b => b.onclick = () => {
+  bereich = +b.dataset.m;
+  document.querySelectorAll(".bereich button").forEach(x => x.classList.toggle("aktiv", +x.dataset.m === bereich));
+  radarZeichnen();
+});
+
+// Zeichnen höchstens alle 100 ms, auch wenn der Sensor schneller liefert
+let lidarGezeichnet = 0;
+function lidarDaten(j) {
+  lidarNr = j.nr; lidarPunkte = j.p;
+  lidarKontur = j.p.slice().sort((a, b) => a[0] - b[0]);
+  $("punktzahl").textContent = j.p.length + " gültig";
+  const jetzt = Date.now();
+  if (jetzt - lidarGezeichnet >= 100) { lidarGezeichnet = jetzt; naechstesZeigen(); nahStand(); radarZeichnen(); }
+}
+// Nächstes Hindernis rundum, aus den Messpunkten der letzten Umdrehung
+function naechstesZeigen() {
+  let nah = null;
+  for (const p of lidarPunkte) if (!nah || p[1] < nah[1]) nah = p;
+  const k0 = status && status.kollision || {};
+  const warn = k0.warnung_mm || 300, stopp = k0.stopp_mm || 150;
+  $("nahwert").textContent = !nah ? "–" : nah[1] >= 1000 ? komma(nah[1] / 1000, 2) + " m" : Math.round(nah[1] / 10) + " cm";
+  const grad = nah ? Math.round(((nah[0] / 10 + 540) % 360) - 180) : 0;
+  $("nahtext").textContent = !nah ? "Keine Messpunkte" : Math.abs(grad) < 8 ? "Direkt vorne" : Math.abs(grad) > 172 ? "Direkt hinten" : Math.abs(grad) + "° " + (grad > 0 ? "rechts" : "links");
+  $("nahtext").className = "state " + (nah && nah[1] < stopp ? "bad" : nah && nah[1] < warn ? "warn" : "");
+}
+// Der Suchstrahl braucht laufendes Zeichnen, höchstens 20 Bilder pro Sekunde und nur bei sichtbarem Radar
+let strahlZeit = 0;
+// Anzeige der Bildrate im Bereich LiDAR (gemessen, nicht geschätzt)
+let fpsBilder = 0, fpsStart = 0;
+function fpsZaehlen(t) {
+  fpsBilder++;
+  if (!fpsStart) fpsStart = t;
+  if (t - fpsStart >= 1000) {
+    if (tab === "lidar") $("fpstag").textContent = Math.round(fpsBilder * 1000 / (t - fpsStart)) + " FPS";
+    fpsBilder = 0; fpsStart = t;
+  }
+}
+function strahlTakt(t) {
+  requestAnimationFrame(strahlTakt);
+  fpsZaehlen(t);
+  if (document.hidden || !lidarPunkte.length) return;
+  // Ohne Animation (reduzierte Bewegung) reicht das Zeichnen bei neuen Daten
+  if (RUHIG && !(nahAn && tab === "lidar")) return;
+  // Bei jeder Bildschirmaktualisierung zeichnen: flüssig mit 60 bis 120 FPS, je nach Bildschirm.
+  // Neue Messpunkte liefert der LiDAR etwa 10 Mal pro Sekunde (eine Umdrehung).
+  // Die 3D Ansicht hat ihre eigene Zeichenschleife und braucht hier nur das Blinken.
+  if (tab === "fahren" || (tab === "lidar" && kartenmodus === "live" && (!darst3d || nahAn))) { strahlZeit = t; radarZeichnen(); }
+}
+requestAnimationFrame(strahlTakt);
+
+function lidarAnzeigen(s) {
+  spurHolen();
+  document.querySelectorAll(".lidarinfo").forEach(e => {
+    e.textContent = s.lidar ? String(s.lidar_hz).replace(".", ",") + " Hz" + (s.lidar_aufzeichnung ? ", Aufzeichnung" : "") : "nicht verbunden";
+  });
+  if (!s.lidar && lidarPunkte.length) { lidarPunkte = []; lidarKontur = []; naechstesZeigen(); radarZeichnen(); }
+  $("aufnahme").textContent = s.lidar_aufzeichnung ? "Aufzeichnung stoppen" : "Aufzeichnung starten";
+  $("aufnahme").className = "pille" + (s.lidar_aufzeichnung ? " rot" : "");
+  $("scan").disabled = !s.lidar;
+  $("aufnahme").disabled = !s.lidar || (s.speicher_knapp && !s.lidar_aufzeichnung);
+  const m = s.lidar_mittel;
+  $("mitteln").disabled = !s.lidar;
+  $("mitteln").textContent = m ? "Messung stoppen (" + m.scans + "/" + m.von + ")" : "Karte messen";
+  if (s.lidar_karte) {
+    $("kartezeit").textContent = s.lidar_karte.zeit + ", " + s.lidar_karte.punkte + " Punkte";
+    $("kartestreuung").textContent = String(s.lidar_karte.streuung_mm).replace(".", ",") + " mm";
+  }
+}
+$("scan").onclick = () => senden("/api/lidar", {aktion: "speichern"});
+$("aufnahme").onclick = () => senden("/api/lidar", {aktion: status && status.lidar_aufzeichnung ? "stopp" : "start"});
+$("mitteln").onclick = () => senden("/api/lidar", {aktion: status && status.lidar_mittel ? "mittel_stopp" : "mitteln"});
+
+// ---------- Letzte Ereignisse ----------
+let letzteEreignisse = [];
+function ereignisseZeigen() {
+  if (tab !== "einstellungen") return;
+  const ziel = $("ereignisse");
+  ziel.textContent = "";
+  for (const e of letzteEreignisse) {
+    const z = document.createElement("div"); z.className = "ereignis";
+    const t = document.createElement("time"); t.textContent = e.zeit;
+    const x = document.createElement("div"); x.textContent = e.text; x.title = e.text;
+    const l = document.createElement("span"); l.className = "etikett " + e.stufe; l.textContent = e.art;
+    z.append(t, x, l); ziel.append(z);
+  }
+}
+const ereignisseHolen = () => {};      // kommt über den Ereignisstrom
+
+// ---------- CPU Verlauf ----------
+let cpuWerte = [];
+const SVGNS = "http://www.w3.org/2000/svg";
+function cpuZeichnen() {
+  const svg = $("cpusvg"); svg.textContent = "";
+  if (!cpuWerte.length) { $("cpubereich").textContent = "keine Daten"; return; }
+  const lo = Math.floor(Math.min(...cpuWerte) - 2), hi = Math.ceil(Math.max(...cpuWerte) + 2);
+  const X = i => 300 - (cpuWerte.length - 1 - i) * 300 / 59, Y = v => 104 - (v - lo) / (hi - lo) * 96;
+  const pfad = cpuWerte.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ");
+  const flaecheCpu = document.createElementNS(SVGNS, "polygon");
+  flaecheCpu.setAttribute("points", X(0).toFixed(1) + ",112 " + pfad + " 300,112");
+  flaecheCpu.setAttribute("fill", "#222");
+  const linie = document.createElementNS(SVGNS, "polyline");
+  linie.setAttribute("points", pfad);
+  linie.setAttribute("fill", "none"); linie.setAttribute("stroke", "#fff");
+  linie.setAttribute("stroke-width", "2"); linie.setAttribute("vector-effect", "non-scaling-stroke");
+  svg.append(flaecheCpu, linie);
+  $("cpubereich").textContent = lo + " bis " + hi + " °C";
+}
+$("verlauf").addEventListener("pointermove", e => {
+  if (!cpuWerte.length) return;
+  const r = $("verlauf").getBoundingClientRect(), x = e.clientX - r.left;
+  const zurueck = Math.round((r.width - x) / r.width * 59), i = cpuWerte.length - 1 - zurueck;
+  if (i < 0) { $("cpuzeiger").hidden = true; return; }
+  $("cpuzeiger").hidden = false;
+  $("cpuzeiger").textContent = cpuWerte[i] + " °C, vor " + (zurueck * 5) + " s";
+  $("cpuzeiger").style.left = Math.min(x, r.width - 130) + "px";
+});
+$("verlauf").addEventListener("pointerleave", () => $("cpuzeiger").hidden = true);
+
+// ---------- Daten und Einstellungen ----------
+async function dateienHolen() {
+  try {
+    const liste = await (await fetch("/api/daten", {cache: "no-store"})).json();
+    const ziel = $("dateien"); ziel.textContent = "";
+    const zeilen = dateiZeilen(liste, "/daten/", "/daten/vorschau/");
+    $("dateianzahl").textContent = mehrzahl(zeilen.length, "Eintrag", "Einträge");
+    ziel.append(...zeilen);
+  } catch (e) {}
+  einsaetzeHolen();
+}
+// Lange Namen: Auslassung in der Mitte, damit Anfang und Endung lesbar bleiben
+function nameKurz(name, platz = 26) {
+  if (name.length <= platz) return name;
+  const hinten = 8, vorne = platz - hinten - 1;
+  return name.slice(0, vorne) + "…" + name.slice(-hinten);
+}
+function groesseText(kb) {
+  if (kb < 1) return "< 1 kB";
+  return kb < 1024 ? kb + " kB" : komma(kb / 1024) + " MB";
+}
+// Voller Name beim langen Drücken, auf dem Laptop als Tooltip
+function langDruck(el, text) {
+  el.title = text;
+  let t = null;
+  el.addEventListener("pointerdown", () => {
+    t = setTimeout(() => {
+      const r = el.getBoundingClientRect(), f = $("etikettfeld");
+      f.textContent = text; f.hidden = false;
+      f.style.left = Math.max(8, Math.min(innerWidth - f.offsetWidth - 8, r.left)) + "px";
+      f.style.top = Math.max(8, r.top - f.offsetHeight - 8) + "px";
+      setTimeout(() => f.hidden = true, 2500);
+    }, 500);
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(n => el.addEventListener(n, () => clearTimeout(t)));
+}
+// Ein Eintrag pro Foto: Original als zweiter Download, nicht als eigene Zeile
+function dateiZeilen(liste, basis, vorschau) {
+  const namen = new Set(liste.map(d => d.name));
+  const zeilen = [];
+  for (const d of liste) {
+    if (d.name.endsWith("_original.jpg") && namen.has(d.name.replace("_original.jpg", ".jpg"))) continue;
+    const istFoto = /^foto_.*\.jpg$/.test(d.name);
+    const z = document.createElement("div"); z.className = "datei" + (istFoto ? " mitbild" : ""); z.dataset.name = d.name;
+    if (istFoto) {
+      const i = document.createElement("img"); i.loading = "lazy"; i.alt = ""; i.src = vorschau + encodeURIComponent(d.name);
+      z.append(i);
+    }
+    const n = document.createElement("div");
+    const t = document.createElement("div"); t.className = "dateiname"; t.textContent = nameKurz(d.name);
+    langDruck(t, d.name);
+    const k = document.createElement("div"); k.className = "klein"; k.textContent = (d.zeit ? d.zeit + ", " : "") + groesseText(d.kb);
+    n.append(t, k);
+    const links = document.createElement("div"); links.className = "dateilinks";
+    const a = document.createElement("a"); a.className = "pille"; a.href = basis + encodeURIComponent(d.name); a.textContent = "Laden";
+    a.setAttribute("aria-label", d.name + " laden");
+    links.append(a);
+    const original = d.name.replace(".jpg", "_original.jpg");
+    if (istFoto && namen.has(original)) {
+      const o = document.createElement("a"); o.className = "pille original"; o.href = basis + encodeURIComponent(original); o.textContent = "Original";
+      o.setAttribute("aria-label", "Original von " + d.name + " laden");
+      links.append(o);
+    }
+    z.append(n, links);
+    zeilen.push(z);
+  }
+  return zeilen;
+}
+// ---------- Einsätze ----------
+function datumText(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleDateString("de-CH") + ", " + d.toLocaleTimeString("de-CH", {hour: "2-digit", minute: "2-digit"});
+}
+const mehrzahl = (n, eins, viele) => n + " " + (n === 1 ? eins : viele);
+let einsatzListe = [];
+function einsatzListeZeigen() {
+  const such = $("suche").value.trim().toLowerCase();
+  const ziel = $("einsatzliste"); ziel.textContent = "";
+  const treffer = einsatzListe.filter(e => (e.name + " " + e.notiz).toLowerCase().includes(such));
+  $("einsatzleer").hidden = treffer.length > 0;
+  $("einsatzleer").textContent = einsatzListe.length ? "Kein Einsatz passt zur Suche." : "Noch kein Einsatz gespeichert.";
+  for (const e of treffer) {
+    const k = document.createElement("button"); k.className = "einsatzkarte"; k.dataset.id = e.id;
+    const bild = document.createElement("div"); bild.className = "bild";
+    if (e.vorschau) {
+      const i = document.createElement("img"); i.loading = "lazy"; i.alt = "";
+      i.src = "/einsatz/" + encodeURIComponent(e.id) + "/vorschau/" + encodeURIComponent(e.vorschau);
+      bild.append(i);
+    } else bild.textContent = "Kein Foto";
+    const t = document.createElement("div"); t.className = "text";
+    const n = document.createElement("b"); n.textContent = e.name;
+    const d = document.createElement("div"); d.className = "klein"; d.textContent = datumText(e.start) + ", " + zeit(e.dauer_s);
+    const z = document.createElement("div"); z.className = "klein";
+    z.textContent = [mehrzahl(e.fotos, "Foto", "Fotos"), mehrzahl(e.videos, "Video", "Videos"), mehrzahl(e.karten, "Karte", "Karten"), mehrzahl(e.scans, "Scan", "Scans"), mehrzahl(e.markierungen, "Markierung", "Markierungen")].join(", ");
+    t.append(n, d, z);
+    if (e.aktiv) { const l = document.createElement("span"); l.className = "laeuft"; l.textContent = "läuft"; t.append(l); }
+    k.append(bild, t);
+    k.onclick = () => einsatzOeffnen(e.id);
+    ziel.append(k);
+  }
+}
+async function einsaetzeHolen() {
+  try {
+    einsatzListe = await (await fetch("/api/einsaetze", {cache: "no-store"})).json();
+    einsatzListeZeigen();
+    papierkorbZeigen(await (await fetch("/api/papierkorb", {cache: "no-store"})).json());
+  } catch (e) {}
+}
+$("suche").oninput = einsatzListeZeigen;
+async function apiFehler(pfad, daten) {
+  // Wie senden, aber mit der Meldung des Servers bei einer Abweisung
+  try {
+    const a = await fetch(pfad, {method: "POST", headers: {"Content-Type": "application/json"},
+                                 body: JSON.stringify(Object.assign({client: CLIENT}, daten))});
+    const j = await a.json();
+    if (!a.ok) { hinweis(j.fehler || "Nicht möglich."); return null; }
+    anzeigen(j);
+    return j;
+  } catch (e) { hinweis("Keine Verbindung."); return null; }
+}
+$("einsatzstart").onclick = async () => {
+  const j = await apiFehler("/api/einsatz", {aktion: "start", name: $("einsatzname").value, notiz: $("einsatznotiz").value,
+                                             objekt: $("einsatzobjekt").value, bediener: $("einsatzbediener").value});
+  if (j) { ["einsatzname", "einsatznotiz", "einsatzobjekt"].forEach(i => $(i).value = ""); einsaetzeHolen(); }
+};
+$("einsatzende").onclick = async () => {
+  if (await apiFehler("/api/einsatz", {aktion: "ende"})) einsaetzeHolen();
+};
+function einsatzAnzeigen(s) {
+  const e = s.einsatz;
+  $("einsatzneu").hidden = !!e;
+  $("einsatzlauf").hidden = !e;
+  if (e) {
+    $("einsatzlaufname").textContent = e.name;
+    $("einsatzlaufzeit").textContent = uhr(e.sekunden);
+    $("einsatzlaufinfo").textContent = mehrzahl(e.markierungen, "Markierung", "Markierungen");
+  }
+  // Dezente Erinnerung im Fahrmodus, nichts wird erzwungen
+  const chip = $("feinsatz");
+  chip.hidden = !e && !s.freigegeben;
+  $("feinsatztext").textContent = e ? e.name : "Kein Einsatz";
+  chip.setAttribute("aria-label", e ? "Einsatz " + e.name + " beenden" : "Einsatz starten");
+  chip.title = chip.getAttribute("aria-label");
+}
+// Antippen beendet den laufenden Einsatz nach Rückfrage, ohne Einsatz führt es zum Start
+$("feinsatz").onclick = async () => {
+  const e = status && status.einsatz;
+  if (!e) { tabWechseln("daten"); return; }
+  if (await bestaetigen("Einsatz beenden", "«" + e.name + "» beenden? Eine laufende Aufnahme stoppt dabei.", "Beenden")) {
+    if (await apiFehler("/api/einsatz", {aktion: "ende"})) hinweis("Einsatz beendet.");
+  }
+};
+let offenerEinsatz = null;
+async function einsatzOeffnen(id) {
+  const e = await (await fetch("/api/einsatz?id=" + encodeURIComponent(id), {cache: "no-store"})).json();
+  offenerEinsatz = e;
+  const basis = "/einsatz/" + encodeURIComponent(e.id) + "/";
+  $("edname").textContent = e.name;
+  $("edinfo").textContent = [e.objekt, e.bediener, datumText(e.start), "Dauer " + zeit(e.dauer_s)].filter(Boolean).join(", ") + (e.ende ? "" : e.aktiv ? ", läuft" : ", nicht abgeschlossen");
+  $("ednotiz").hidden = !e.notiz; $("ednotiz").textContent = e.notiz;
+  $("edbericht").href = basis + "bericht.html";
+  $("edzip").href = "/einsatz/" + encodeURIComponent(e.id) + ".zip";
+  $("edlatex").href = basis + "latex.zip";
+  $("edloeschen").disabled = e.aktiv;
+  const marken = $("edmark"); marken.textContent = "";
+  $("edmarkt").textContent = "Markierungen (" + e.markierungen.length + ")";
+  for (const m of e.markierungen) {
+    const z = document.createElement("div"); z.className = "markzeile";
+    if (m.foto) { const i = document.createElement("img"); i.loading = "lazy"; i.alt = ""; i.src = basis + "vorschau/" + encodeURIComponent(m.foto); z.append(i); }
+    else z.append(document.createElement("span"));
+    const t = document.createElement("div");
+    const a = m.abstand_mm === null ? "Abstand nicht gemessen" : "Abstand " + komma(m.abstand_mm / 1000, 2) + " m";
+    t.textContent = datumText(m.zeit) + ", " + a + (m.notiz ? ": " + m.notiz : "");
+    z.append(t); marken.append(z);
+  }
+  const fotos = $("edfotos"); fotos.textContent = "";
+  for (const d of e.dateien) {
+    if (!/^foto_.*\.jpg$/.test(d.name) || d.name.endsWith("_original.jpg")) continue;
+    const a = document.createElement("a"); a.href = basis + encodeURIComponent(d.name) + "?ansicht=1"; a.target = "_blank"; a.rel = "noopener";
+    const i = document.createElement("img"); i.loading = "lazy"; i.alt = d.name; i.src = basis + "vorschau/" + encodeURIComponent(d.name);
+    a.append(i); fotos.append(a);
+  }
+  const dat = $("eddateien"); dat.textContent = "";
+  dat.append(...dateiZeilen(e.dateien, basis, basis + "vorschau/"));
+  $("einsatzdialog").hidden = false;
+}
+$("edzu").onclick = () => $("einsatzdialog").hidden = true;
+function nameBestaetigen(titel, text, name, knopf) {
+  return new Promise(fertig => {
+    $("nametitel").textContent = titel; $("nametext").textContent = text; $("nameja").textContent = knopf;
+    $("nameeingabe").value = ""; $("nameja").disabled = true;
+    $("nameeingabe").oninput = () => $("nameja").disabled = $("nameeingabe").value !== name;
+    $("namedialog").hidden = false;
+    const ende = w => { $("namedialog").hidden = true; fertig(w); };
+    $("nameja").onclick = () => ende(true);
+    $("namenein").onclick = () => ende(false);
+  });
+}
+$("edloeschen").onclick = async () => {
+  const e = offenerEinsatz;
+  if (!await nameBestaetigen("Einsatz löschen", "«" + e.name + "» kommt in den Papierkorb und bleibt 7 Tage wiederherstellbar.", e.name, "In den Papierkorb")) return;
+  if (await apiFehler("/api/einsatz", {aktion: "loeschen", id: e.id, bestaetigung: e.name})) {
+    $("einsatzdialog").hidden = true;
+    einsaetzeHolen();
+  }
+};
+function papierkorbZeigen(liste) {
+  $("papierkorbkarte").hidden = liste.length === 0;
+  const ziel = $("papierkorb"); ziel.textContent = "";
+  for (const e of liste) {
+    const z = document.createElement("div"); z.className = "pkzeile"; z.dataset.id = e.id;
+    const n = document.createElement("b"); n.textContent = e.name;
+    const r = document.createElement("span"); r.className = "klein"; r.textContent = "noch " + e.rest_tage + (e.rest_tage === 1 ? " Tag" : " Tage");
+    const w = document.createElement("button"); w.className = "pille pkzurueck"; w.textContent = "Wiederherstellen";
+    w.onclick = async () => { if (await apiFehler("/api/papierkorb", {aktion: "wiederherstellen", id: e.id})) einsaetzeHolen(); };
+    const l = document.createElement("button"); l.className = "pille pkweg"; l.textContent = "Endgültig löschen";
+    l.onclick = async () => {
+      if (!await nameBestaetigen("Endgültig löschen", "«" + e.name + "» wird unwiderruflich gelöscht.", e.name, "Endgültig löschen")) return;
+      if (await apiFehler("/api/papierkorb", {aktion: "endgueltig", id: e.id, bestaetigung: e.name})) einsaetzeHolen();
+    };
+    z.append(n, r, w, l); ziel.append(z);
+  }
+}
+async function konfigHolen() {
+  try {
+    const k = await (await fetch("/api/einstellungen", {cache: "no-store"})).json();
+    const ziel = $("konfig"); ziel.textContent = "";
+    for (const [name, wert] of Object.entries(k)) {
+      const z = document.createElement("div"); z.className = "zeile";
+      const a = document.createElement("span"); a.textContent = name;
+      const b = document.createElement("span"); b.textContent = wert;
+      z.append(a, b); ziel.append(z);
+    }
+  } catch (e) {}
+}
+
+// ---------- Bildschirm wach halten ----------
+// Die Wake Lock API braucht eine sichere Verbindung. Über http bleibt nur der Rückfall:
+// ein unsichtbares Video, das nach der ersten Berührung läuft.
+let wachSperre = null, wachVideo = null;
+async function wachHalten() {
+  if (document.hidden) return;
+  try {
+    if (navigator.wakeLock) { wachSperre = await navigator.wakeLock.request("screen"); return; }
+  } catch (e) {}
+  if (wachVideo) { wachVideo.play().catch(() => {}); return; }
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 2;
+    const g = c.getContext("2d");
+    if (!c.captureStream) return;
+    wachVideo = document.createElement("video");
+    wachVideo.muted = true; wachVideo.playsInline = true; wachVideo.setAttribute("playsinline", "");
+    wachVideo.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
+    wachVideo.srcObject = c.captureStream(1);
+    document.body.append(wachVideo);
+    setInterval(() => { g.fillStyle = Date.now() % 2000 < 1000 ? "#000" : "#010101"; g.fillRect(0, 0, 2, 2); }, 1000);
+    wachVideo.play().catch(() => {});
+  } catch (e) {}
+}
+document.addEventListener("pointerdown", wachHalten, {once: true});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && (wachSperre || wachVideo)) wachHalten(); });
+
+// Bestätigungen liegen immer vor anderen Dialogen, der Not-Stopp bleibt darüber
+document.body.append($("namedialog"), $("bestaetigung"));
+
+// ---------- Uhr, Grösse, Start ----------
+function uhrzeit() { $("fzeit").textContent = new Date().toLocaleTimeString("de-CH"); }
+setInterval(uhrzeit, 1000);
+uhrzeit();
+window.addEventListener("resize", kopfhoehe);
+// Die App öffnet im Bereich Fahren
+tabWechseln("fahren");
+pinPruefen();
+
+// ---------- Zugang: PIN und Steuergerät ----------
+function pinZeigen() {
+  pinOk = false;
+  if (strom) strom.close();
+  $("pinschleier").hidden = false;
+  if (!$("pinname").value) $("pinname").value = /iPad/.test(navigator.userAgent) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Laptop";
+  $("pinfeld").focus();
+}
+async function pinPruefen() {
+  let j = null;
+  try { j = await (await fetch("/api/pin", {cache: "no-store"})).json(); } catch (e) {}
+  if (!j) { setTimeout(pinPruefen, 1000); return; }
+  $("pinkarte").hidden = !j.pflicht;
+  if (j.pflicht && !j.angemeldet) { pinZeigen(); return; }
+  if (j.name) $("pingeraet").textContent = "Dieses Gerät: " + j.name;
+  pinOk = true;
+  stromStart(true);
+  senden("/api/status");
+}
+async function pinPost(daten) {
+  try {
+    const a = await fetch("/api/pin", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(daten)});
+    return Object.assign(await a.json(), {ok: a.ok});
+  } catch (e) { return {ok: false, fehler: "Keine Verbindung."}; }
+}
+async function pinSenden() {
+  const j = await pinPost({aktion: "anmelden", pin: $("pinfeld").value, name: $("pinname").value});
+  if (j.ok) { location.reload(); return; }
+  $("pinfehler").textContent = j.fehler || "PIN falsch.";
+  $("pinfeld").value = ""; $("pinfeld").focus();
+}
+$("pinok").onclick = pinSenden;
+$("pinfeld").addEventListener("keydown", e => { if (e.key === "Enter") pinSenden(); });
+$("pinaendern").onclick = async () => {
+  const j = await pinPost({aktion: "aendern", alt: $("pinalt").value, neu: $("pinneu").value});
+  $("pinantwort").textContent = j.ok ? "PIN geändert. Andere Geräte müssen die neue PIN eingeben." : (j.fehler || "Nicht geändert.");
+  $("pinalt").value = ""; $("pinneu").value = "";
+};
+$("pinabmelden").onclick = async () => {
+  const j = await pinPost({aktion: "abmelden"});
+  if (j.ok) location.reload(); else $("pinantwort").textContent = j.fehler || "Nicht abgemeldet.";
+};
+function uebernahmeZeigen(s) {
+  const leiste = $("geraetleiste"), los = $("uebanfragen"), ja = $("uebja"), nein = $("uebnein");
+  let text = "";
+  los.hidden = ja.hidden = nein.hidden = true;
+  if (s.uebernahme_anfrage) {
+    text = s.uebernahme_anfrage + " möchte übernehmen. Übergeben stoppt das Fahrzeug.";
+    ja.hidden = nein.hidden = false;
+  } else if (s.uebernahme_stand === "angenommen") {
+    text = "Übernahme bestätigt. Jetzt zum Freigeben schieben.";
+  } else if (s.anderes_geraet) {
+    text = "Nur Ansicht. " + (s.steuergeraet || "Anderes Gerät") + " steuert.";
+    if (s.uebernahme_stand === "wartet") text += " Anfrage gesendet.";
+    else {
+      if (s.uebernahme_stand === "abgelehnt") text += " Anfrage abgelehnt.";
+      if (s.uebernahme_stand === "unbeantwortet") text += " Keine Antwort.";
+      los.hidden = !s.freigegeben;
+    }
+  }
+  leiste.hidden = !text;
+  $("uebtext").textContent = text;
+}
+$("uebanfragen").onclick = () => senden("/api/uebernahme", {aktion: "anfragen"});
+$("uebja").onclick = () => senden("/api/uebernahme", {aktion: "antwort", ja: true});
+$("uebnein").onclick = () => senden("/api/uebernahme", {aktion: "antwort", ja: false});
+
+// ---------- Kameratyp ----------
+function kameraTypZeigen(t) {
+  $("kname").textContent = t.name + (t.autofokus ? ", Autofokus kontinuierlich" : "");
+  $("ftag").textContent = "Livebild · " + t.name;
+  $("kirhinweis").textContent = t.hinweis;
+  $("hilfeir").textContent = t.hinweis;
+  $("kfokus").hidden = !t.autofokus;
+}
+$("kfokus").onclick = () => senden("/api/kamera_fokus", {});

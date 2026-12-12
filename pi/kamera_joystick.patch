@@ -1,0 +1,253 @@
+diff --git a/fahrzeug.py b/fahrzeug.py
+index 5707180..48fc8d2 100644
+--- a/fahrzeug.py
++++ b/fahrzeug.py
+@@ -149,6 +149,16 @@ NEIGEN_GRENZEN = (-30, 30)
+ SCHWENKEN_INVERTIERT = False
+ NEIGEN_INVERTIERT = False
+ SERVO_LOSLASSEN = 0.6        # s nach der letzten Bewegung Signal abschalten (kein Zittern)
++# Gleichmässiges Ausrichten: Die Servos fahren nie in Sprüngen, sondern mit begrenzter
++# Geschwindigkeit zum Ziel. Der Kamera-Joystick gibt eine Geschwindigkeit vor.
++KAMERA_NACHFUEHREN = 150     # °/s, höchstens so schnell fährt ein Servo zu einem neuen Ziel
++KAMERA_TEMPO_MAX = 90        # °/s bei vollem Joystick-Ausschlag
++KAMERA_TOTZONE = 0.08        # Joystick-Ausschlag, der noch nichts bewegt
++KAMERA_JOY_TIMEOUT = 0.6     # s ohne neuen Joystick-Wert: Kamera bleibt stehen (Internet: grosszügig)
++# Hardware-PWM für GPIO18/19 (zittert nicht wie Software-PWM). Braucht in
++# /boot/firmware/config.txt: dtoverlay=pwm-2chan,pin=18,func=2,pin2=19,func2=2
++# Ohne Overlay fällt das Programm von selbst auf Software-PWM (gpiozero) zurück.
++HARDWARE_PWM = True
+ 
+ # Livebild
+ KAMERA_AUFLOESUNG = (640, 480)   # klein halten wegen Latenz (Problemanalyse)
+@@ -1638,26 +1648,157 @@ class Regler:
+         self.pwm.close()
+ 
+ 
++class HardwarePWMServo:
++    """Servo an der Hardware-PWM des Pi 5 (RP1, /sys/class/pwm).
++
++    GPIO18 = Kanal 2, GPIO19 = Kanal 3. Gleiche Schnittstelle wie gpiozero.AngularServo
++    (angle, detach, close), damit KameraServo beides gleich behandelt. Der Takt kommt
++    aus der Hardware, darum zittert der Servo nicht wie mit Software-PWM."""
++    KANAL = {18: 2, 19: 3}
++    PERIODE_NS = 20_000_000          # 50 Hz
++
++    def __init__(self, pin, initial_angle=0, min_angle=-90, max_angle=90,
++                 min_pulse_width=0.0005, max_pulse_width=0.0025):
++        if pin not in self.KANAL:
++            raise ValueError(f"GPIO{pin} hat keine Hardware-PWM")
++        funktion = subprocess.run(["pinctrl", "get", str(pin)], capture_output=True,
++                                  text=True, timeout=2).stdout
++        if "PWM" not in funktion:
++            raise RuntimeError(f"GPIO{pin} ist nicht auf PWM geschaltet (Overlay pwm-2chan fehlt)")
++        chip = self._chip_finden()
++        self.pfad = f"{chip}/pwm{self.KANAL[pin]}"
++        if not os.path.isdir(self.pfad):
++            self._schreiben(f"{chip}/export", self.KANAL[pin])
++        # udev setzt die Rechte erst kurz nach dem Export
++        for _ in range(40):
++            try:
++                self._schreiben("duty_cycle", 0, relativ=True)
++                break
++            except (PermissionError, FileNotFoundError):
++                time.sleep(0.05)
++        else:
++            raise PermissionError(f"kein Zugriff auf {self.pfad}")
++        self._schreiben("period", self.PERIODE_NS, relativ=True)
++        self.min_angle, self.max_angle = min_angle, max_angle
++        self.min_puls, self.max_puls = min_pulse_width, max_pulse_width
++        self.an = False
++        self._angle = None
++        self.angle = initial_angle
++
++    @staticmethod
++    def _chip_finden():
++        kandidaten = sorted(Path("/sys/class/pwm").glob("pwmchip*"))
++        for chip in kandidaten:
++            if os.path.realpath(chip / "device").endswith("1f00098000.pwm"):
++                return str(chip)
++        raise RuntimeError("PWM-Baustein des Pi 5 nicht gefunden")
++
++    def _schreiben(self, datei, wert, relativ=False):
++        with open(f"{self.pfad}/{datei}" if relativ else datei, "w") as f:
++            f.write(str(int(wert)))
++
++    @property
++    def angle(self):
++        return self._angle
++
++    @angle.setter
++    def angle(self, wert):
++        if wert is None:
++            self.detach()
++            return
++        wert = max(self.min_angle, min(self.max_angle, float(wert)))
++        anteil = (wert - self.min_angle) / (self.max_angle - self.min_angle)
++        puls = self.min_puls + anteil * (self.max_puls - self.min_puls)
++        self._schreiben("duty_cycle", round(puls * 1e9), relativ=True)
++        if not self.an:
++            self._schreiben("enable", 1, relativ=True)
++            self.an = True
++        self._angle = wert
++
++    def detach(self):
++        if self.an:
++            self._schreiben("enable", 0, relativ=True)
++            self.an = False
++        self._angle = None
++
++    def close(self):
++        try:
++            self.detach()
++        except OSError:
++            pass
++
++
++def kamera_servo_erzeugen(pin, servo_klasse, **werte):
++    """Hardware-PWM, wenn möglich, sonst die übergebene Klasse (gpiozero oder Simulation)."""
++    if HARDWARE_PWM and servo_klasse is not SimPWM:
++        try:
++            return HardwarePWMServo(pin, **werte), "Hardware-PWM"
++        except Exception as e:
++            grund = verstaendlich(e)
++            return servo_klasse(pin, **werte), "Software-PWM (" + grund + ")"
++    return servo_klasse(pin, **werte), "Simulation" if servo_klasse is SimPWM else "Software-PWM"
++
++
+ class KameraServo:
++    """Ein Kameraservo, der gleichmässig fährt.
++
++    ziel   wohin der Servo soll (vom Regler, Bildwischen oder Mitte)
++    lage   wo er gerade steht, folgt dem Ziel mit höchstens KAMERA_NACHFUEHREN °/s
++    tempo  Geschwindigkeit vom Kamera-Joystick in °/s, verschiebt das Ziel laufend"""
++
+     def __init__(self, pin, grenzen, invertiert, servo_klasse):
+         self.grenzen = grenzen
+         self.invertiert = invertiert
+-        self.servo = servo_klasse(pin, initial_angle=0, min_angle=-90, max_angle=90,
+-                                  min_pulse_width=0.0005, max_pulse_width=0.0025)
+-        self.winkel = 0
++        self.servo, self.pwm_art = kamera_servo_erzeugen(
++            pin, servo_klasse, initial_angle=0, min_angle=-90, max_angle=90,
++            min_pulse_width=0.0005, max_pulse_width=0.0025)
++        self.ziel = 0.0
++        self.lage = 0.0
++        self.tempo = 0.0
++        self.tempo_zeit = 0.0
++        self.ziel_grenzen = None
+         self.zuletzt = time.monotonic()
+         self.aktiv = True
+ 
++    @property
++    def winkel(self):
++        """Angezeigter Winkel: das Ziel, damit die App nicht hinterherhinkt."""
++        return int(round(self.ziel))
++
+     def setzen(self, winkel, grenzen=None):
+         """grenzen: nur der Assistent fährt über die eingestellten Grenzen hinaus."""
+         unten, oben = grenzen or self.grenzen
+-        winkel = int(max(unten, min(oben, winkel)))
+-        self.winkel = winkel
+-        self.servo.angle = -winkel if self.invertiert else winkel
+-        self.zuletzt = time.monotonic()
+-        self.aktiv = True
+-
+-    def takt(self, jetzt):
++        self.ziel = float(max(unten, min(oben, winkel)))
++        self.ziel_grenzen = grenzen
++        self.tempo = 0.0
++
++    def tempo_setzen(self, ausschlag, jetzt=None):
++        """ausschlag -1 bis 1 vom Joystick. Quadratische Kennlinie für feines Ausrichten."""
++        ausschlag = max(-1.0, min(1.0, float(ausschlag)))
++        betrag = abs(ausschlag)
++        if betrag <= KAMERA_TOTZONE:
++            self.tempo = 0.0
++        else:
++            anteil = (betrag - KAMERA_TOTZONE) / (1.0 - KAMERA_TOTZONE)
++            self.tempo = math.copysign(anteil * anteil * KAMERA_TEMPO_MAX, ausschlag)
++        self.tempo_zeit = time.monotonic() if jetzt is None else jetzt
++        self.ziel_grenzen = None
++
++    def takt(self, jetzt, dt=TAKT):
++        if self.tempo and jetzt - self.tempo_zeit > KAMERA_JOY_TIMEOUT:
++            self.tempo = 0.0          # Joystick-Werte kommen nicht mehr: anhalten
++        unten, oben = self.ziel_grenzen or self.grenzen
++        if self.tempo:
++            self.ziel = max(unten, min(oben, self.ziel + self.tempo * dt))
++        diff = self.ziel - self.lage
++        if abs(diff) > 0.05:
++            schritt = KAMERA_NACHFUEHREN * dt
++            self.lage += max(-schritt, min(schritt, diff))
++            if abs(self.ziel - self.lage) < 0.05:
++                self.lage = self.ziel
++            self.servo.angle = -self.lage if self.invertiert else self.lage
++            self.zuletzt = jetzt
++            self.aktiv = True
+         if self.aktiv and SERVO_LOSLASSEN and jetzt - self.zuletzt > SERVO_LOSLASSEN:
+             self.servo.detach()
+             self.aktiv = False
+@@ -3113,12 +3254,17 @@ class Steuerung:
+             self._soll_setzen()
+             self.protokoll.schreiben(f"Tempo {int(round(self.tempo * 100))} %", self, client)
+ 
+-    def kamera_setzen(self, schwenken, neigen, ende, client):
++    def kamera_setzen(self, schwenken, neigen, ende, client, schwenken_tempo=None, neigen_tempo=None):
+         with self.lock:
+             if schwenken is not None:
+                 self.schwenken.setzen(schwenken)
+             if neigen is not None:
+                 self.neigen.setzen(neigen)
++            # Kamera-Joystick: Geschwindigkeit statt Winkel
++            if schwenken_tempo is not None:
++                self.schwenken.tempo_setzen(schwenken_tempo)
++            if neigen_tempo is not None:
++                self.neigen.tempo_setzen(neigen_tempo)
+             if ende:
+                 self.protokoll.schreiben("Kamera", self, client)
+ 
+@@ -3560,8 +3706,8 @@ class Steuerung:
+             self.links.takt(dt, jetzt)
+             self.rechts.takt(dt, jetzt)
+             self._spur_takt(dt)
+-            self.schwenken.takt(jetzt)
+-            self.neigen.takt(jetzt)
++            self.schwenken.takt(jetzt, dt)
++            self.neigen.takt(jetzt, dt)
+             if self.lidar.mittel is not None and (self.links.signal or self.rechts.signal):
+                 self.lidar.mittel_abbrechen("Fahrzeug hat sich bewegt")
+             if self.links.signal or self.rechts.signal:
+@@ -3603,6 +3749,7 @@ class Steuerung:
+                 "schwenken": self.schwenken.winkel,
+                 "neigen": self.neigen.winkel,
+                 "schwenken_grenzen": self.schwenken.grenzen,
++                "kamera_tempo": True,      # App darf den Kamera-Joystick mit Geschwindigkeit senden
+                 "neigen_grenzen": self.neigen.grenzen,
+                 "einsatz": einsaetze.stand(),
+                 "gesamtkarte": self.gesamtkarte.stand(),
+@@ -3852,6 +3999,7 @@ def handler_erstellen(steuerung):
+                     "Regler A2 rechts": f"GPIO{PIN_REGLER_RECHTS} (Pin 18)",
+                     "Servo schwenken": f"GPIO{PIN_SERVO_SCHWENKEN} (Pin 12)",
+                     "Servo neigen": f"GPIO{PIN_SERVO_NEIGEN} (Pin 35)",
++                    "Servo Ansteuerung": steuerung.schwenken.pwm_art,
+                     "Rechte Seite invertiert": "ja" if INVERTIERT_RECHTS else "nein",
+                     "Doppeltipp": "ein" if DOPPELTIPP else "aus",
+                     "Watchdog": f"{SIGNAL_TIMEOUT:g} s".replace(".", ","),
+@@ -4004,7 +4152,8 @@ def handler_erstellen(steuerung):
+                     steuerung.tempo_setzen(daten.get("tempo", TEMPO_START), client)
+                 elif pfad == "/api/kamera":
+                     steuerung.kamera_setzen(daten.get("schwenken"), daten.get("neigen"),
+-                                            bool(daten.get("ende")), client)
++                                            bool(daten.get("ende")), client,
++                                            daten.get("schwenken_tempo"), daten.get("neigen_tempo"))
+                 elif pfad == "/api/freigabe":
+                     steuerung.freigeben(client, bool(daten.get("ohne_schutz")))
+                 elif pfad == "/api/karte":
+@@ -4368,6 +4517,7 @@ def main():
+         print("FAHREN GESPERRT.", steuerung.antrieb_fehler)
+     if steuerung.servo_fehler and not steuerung.antrieb_fehler:
+         print(steuerung.servo_fehler)
++    print("Kameraservos:", steuerung.schwenken.pwm_art)
+     if steuerung.protokoll.fehler:
+         print(steuerung.protokoll.fehler)
+     print("Beenden: zuerst die Schalter beider Regler aus, dann Ctrl+C.")
