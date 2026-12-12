@@ -3,7 +3,7 @@
 Auf dem Pi (Remote Shell) tippen:
 
     cd ~
-    curl -fsSLO https://raw.githubusercontent.com/filiking-7/idpa-bedieneinheit/main/pi/einspielen.sh
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/einspielen.sh
     bash einspielen.sh
 
 Das Skript legt eine Sicherung `~/sicherung_<Datum>_kamjoy` an, prüft zuerst, ob der Patch passt,

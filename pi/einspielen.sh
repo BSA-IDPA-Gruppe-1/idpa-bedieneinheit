@@ -3,7 +3,7 @@
 # Aufruf auf dem Pi:  bash einspielen.sh
 # Macht zuerst eine Sicherung. Ändert nichts, wenn der Patch nicht sauber passt.
 set -u
-QUELLE="https://raw.githubusercontent.com/filiking-7/idpa-bedieneinheit/main/pi"
+QUELLE="https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi"
 cd /home/niklas || exit 1
 NEU=$(mktemp -d)
 echo "Lade Dateien ..."
