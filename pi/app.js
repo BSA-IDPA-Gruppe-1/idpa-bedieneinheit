@@ -169,6 +169,8 @@ function zustandText(s) {
   if (s.anderes_geraet) return "anderes Gerät steuert";
   if (s.signalverlust) return "Signalverlust";
   if (!s.freigegeben) return "bereit";
+  if (s.zustand === "Rückkehr") return "Rückkehr";
+  if (s.zustand === "Erkundung") return "Erkundung";
   return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
 }
 
@@ -226,7 +228,7 @@ function ptzZeigen() {
 function schieberAnzeigen(s) {
   const frei = s.freigegeben && !s.anderes_geraet;
   const fahrt = s.zustand && s.zustand !== "Stillstand";
-  const etikett = s.signalverlust ? "Signalverlust" : fahrt ? "fährt" : "freigegeben";
+  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" || s.zustand === "Erkundung" ? s.zustand : fahrt ? "fährt" : "freigegeben";
   document.querySelectorAll(".schieber").forEach(el => {
     el.hidden = !!frei;
     el.classList.toggle("gesperrt", !!s.anderes_geraet);
@@ -249,7 +251,46 @@ function statusleiste(s) {
   }
   const auf = s.video.laeuft ? "● Video " + uhr(s.video.sekunden) : s.lidar_aufzeichnung ? "● LiDAR Aufzeichnung" : "";
   stufe("st-auf", auf || "Keine Aufnahme", auf ? "rot" : "leise");
-  stufe("st-akku", s.akku_volt === null ? "Akku nicht verfügbar" : komma(s.akku_volt) + " V", "leise");
+  akkuZeigen(s.akku);
+}
+
+// ---------- Akku-Schätzung ----------
+// Kein Messwert: Der Pi rechnet den Verbrauch aus Grundlast und Gas hoch (System > Akku).
+const dauer = min => min >= 60 ? Math.floor(min / 60) + " h " + String(min % 60).padStart(2, "0") + " min" : min + " min";
+let akkuStufe = null;
+function akkuZeigen(a) {
+  if (!a) { stufe("st-akku", "Akku nicht verfügbar", "leise"); return; }
+  const klasse = a.prozent <= 10 ? "fehl" : a.prozent <= 20 ? "warn" : "";
+  stufe("st-akku", "Akku ~" + a.prozent + " % · " + dauer(a.rest_min), klasse);
+  $("st-akku").title = "Geschätzt aus dem Verbrauch seit «Akku geladen», kein Messwert";
+  if ($("akku")) $("akku").textContent = "~" + a.prozent + " % · " + dauer(a.rest_min);
+  if ($("akkuinfo")) akkuInfo(a);
+  const neu = a.prozent <= 10 ? 10 : a.prozent <= 20 ? 20 : 100;
+  if (akkuStufe !== null && neu < akkuStufe)
+    hinweis(neu === 10 ? "Akku fast leer (geschätzt ~" + a.prozent + " %). Jetzt zurückfahren und laden."
+                       : "Akku geschätzt ~" + a.prozent + " %. Bald zurückfahren.");
+  akkuStufe = neu;
+}
+function akkuInfo(a) {
+  const geladen = a.geladen_am ? new Date(a.geladen_am).toLocaleString("de-CH", {dateStyle: "short", timeStyle: "short"}) : "noch nie gedrückt";
+  $("akkuinfo").textContent = "Geschätzt ~" + a.prozent + " % (" + komma(a.verbraucht_wh) + " von " + komma(a.nutzbar_wh) + " Wh verbraucht). "
+    + "Restzeit bei der Fahrweise der letzten Minuten " + dauer(a.rest_min) + " (" + komma(a.leistung_w) + " W), "
+    + "nur stehen " + dauer(a.rest_stand_min) + ", Dauerfahrt mit dem aktuellen Tempo " + dauer(a.rest_fahrt_min) + ". "
+    + "Zuletzt geladen: " + geladen + "." + (a.fehler ? " " + a.fehler : "");
+}
+function akkuKarte(karte) {
+  const p = document.createElement("p"); p.className = "klein"; p.id = "akkuinfo";
+  p.textContent = "Kein Messwert: Geschätzt aus Grundlast und Gas der Regler seit «Akku geladen».";
+  const pillen = document.createElement("div"); pillen.className = "pillen";
+  const b = document.createElement("button"); b.className = "pille"; b.id = "akkugeladen"; b.textContent = "Akku geladen (100 %)";
+  b.onclick = async () => {
+    if (!await bestaetigen("Akku geladen?", "Nur drücken, wenn der Akku eben voll geladen wurde. Die Schätzung beginnt wieder bei 100 %.", "Auf 100 % setzen")) return;
+    const j = await senden("/api/akku", {aktion: "geladen"});
+    if (j && j.akku) { akkuStufe = null; akkuZeigen(j.akku); hinweis("Akku auf 100 % gesetzt."); }
+  };
+  pillen.append(b);
+  karte.append(p, pillen);
+  if (status && status.akku) akkuInfo(status.akku);
 }
 
 // Diese Meldungen zeigt schon ein Banner, ein Etikett oder die Aufnahmeanzeige
@@ -294,7 +335,7 @@ function anzeigen(n) {
   $("ftempominus").disabled = s.tempo <= s.tempo_min || s.anderes_geraet;
   $("ftempoplus").disabled = s.tempo >= s.tempo_max || s.anderes_geraet;
   $("cpu").textContent = s.cpu === "" ? "–" : s.cpu + " °C";
-  $("rueckkehr").textContent = s.rueckkehr_aktiv ? s.fahrtenbuch_s + " s Weg gespeichert" : "ausgeschaltet";
+  rueckkehrAnzeigen(s);
   if (!kameraAktiv) {
     $("schwenken").min = s.schwenken_grenzen[0]; $("schwenken").max = s.schwenken_grenzen[1];
     $("neigen").min = s.neigen_grenzen[0]; $("neigen").max = s.neigen_grenzen[1];
@@ -328,6 +369,7 @@ function anzeigen(n) {
   geradeAnzeigen();
   einsatzAnzeigen(s);
   gesamtAnzeigen(s);
+  erkundungAnzeigen(s);
   statusleiste(s);
   speicherAnzeigen(s);
   lidarAnzeigen(s);
@@ -543,7 +585,36 @@ function statusDetail() {
 $("statusleiste").onclick = statusDetail;
 $("statusleiste").addEventListener("keydown", e => { if (e.key === "Enter") statusDetail(); });
 $("fhindernis").onclick = () => senden("/api/hindernismodus", {an: status.kollision.zustand !== "hindernismodus"});
-$("ausgangsort").onclick = () => senden("/api/ausgangsort", {});
+// Rückkehr zum Startpunkt (F02)
+function rueckkehrAnzeigen(s) {
+  const weg = s.rueckweg_m === undefined ? null : s.rueckweg_m;
+  const laeuft = s.zustand === "Rückkehr";
+  const frei = s.freigegeben && !s.anderes_geraet;
+  $("rueckkehr").textContent = (weg === null ? "–" : "Weg " + komma(weg) + " m gespeichert") +
+    " · bei Signalverlust " + (s.rueckkehr_aktiv ? "an" : "aus");
+  $("fzurueck").disabled = !frei || (!laeuft && !(weg > 0));
+  $("fzurueck").classList.toggle("warn", laeuft);
+  $("fzurueck").setAttribute("aria-pressed", laeuft);
+  const text = laeuft ? "Rückkehr stoppen" : "Zurück zum Startpunkt" + (weg ? " (" + komma(weg) + " m)" : "");
+  $("fzurueck").setAttribute("aria-label", text); $("fzurueck").title = text;
+  $("fstart").disabled = !!s.anderes_geraet || laeuft;
+  $("ausgangsort").disabled = !!s.anderes_geraet || laeuft;
+}
+async function startpunktSetzen() {
+  if (status && status.rueckweg_m > 0.2 &&
+      !await bestaetigen("Neuer Startpunkt", "Das Fahrzeug steht jetzt am Startpunkt. Der bisher gespeicherte Weg (" +
+                         komma(status.rueckweg_m) + " m) wird gelöscht.", "Startpunkt setzen")) return;
+  await senden("/api/ausgangsort", {});
+}
+$("ausgangsort").onclick = $("fstart").onclick = startpunktSetzen;
+$("fzurueck").onclick = async () => {
+  if (!status) return;
+  if (status.zustand === "Rückkehr") { senden("/api/rueckkehr", {aktion: "stopp"}); return; }
+  if (!await bestaetigen("Zurück zum Startpunkt",
+      "Das Fahrzeug fährt den gespeicherten Weg (" + komma(status.rueckweg_m || 0) + " m) selbst zurück und weicht " +
+      "Hindernissen aus. Joystick, Not-Stopp oder dieser Knopf brechen sofort ab.", "Losfahren")) return;
+  await senden("/api/rueckkehr", {aktion: "start"});
+};
 function tempoAendern(d) { if (status) senden("/api/tempo", {tempo: (status.tempo + d) / 100}); }
 $("ftempominus").onclick = () => tempoAendern(-5);
 $("ftempoplus").onclick = () => tempoAendern(5);
@@ -924,7 +995,7 @@ function wertKnopf(f, zeigen, uebernehmen) {
   return k;
 }
 function feldEinfach(f, ziel) {
-  const fmt = ANZEIGE[f.einheit];
+  const fmt = ANZEIGE[f.einheit] || (w => String(+w).replace(".", ",") + " " + f.einheit);
   const zeile = document.createElement("div"); zeile.className = "feldkopf";
   const t = document.createElement("label"); t.htmlFor = "kf-" + f.name; t.textContent = f.titel;
   const h = document.createElement("div"); h.className = "regler";
@@ -1032,6 +1103,7 @@ async function konfigFelder() {
     }
     feldEinfach(f, karte);
   }
+  if (karten.Akku) akkuKarte(karten.Akku);
 }
 $("konfigreset").onclick = async () => {
   if (await bestaetigen("Einstellungen zurücksetzen", "Alle Werte, auch Trimm, Kameragrenzen und LiDAR Ausrichtung, gehen auf den Standard zurück.", "Zurücksetzen")) {
@@ -1520,8 +1592,8 @@ function gesamtAnzeigen(s) {
   if (g.version !== gesamtVersion) { gesamtVersion = g.version; gesamtHolen(); }
   $("gkstandorte").textContent = g.standorte;
   const karte = !!s.lidar_karte;
-  $("gkhinzu").disabled = !karte || g.laeuft || !!g.vorschlag;
-  $("gkneu").disabled = g.standorte === 0 && !g.vorschlag;
+  $("gkhinzu").disabled = !karte || g.laeuft || !!g.vorschlag || !!s.erkundung;
+  $("gkneu").disabled = (g.standorte === 0 && !g.vorschlag) || !!s.erkundung;
   $("gkhinzu").textContent = g.laeuft ? "Abgleich läuft" : g.standorte ? "Standort hinzufügen" : "Als Ausgangsort setzen";
   $("gkhilfe").textContent = g.standorte
     ? "Fahrzeug umstellen, stehen bleiben, Karte messen und hinzufügen. Die Karten müssen sich überlappen."
@@ -1536,6 +1608,31 @@ function gesamtAnzeigen(s) {
   }
 }
 $("gkhinzu").onclick = () => apiFehler("/api/karte", {aktion: "hinzufuegen"});
+// Raum selbst erfassen (Erkundung)
+function erkundungAnzeigen(s) {
+  const e = s.erkundung, frei = s.freigegeben && !s.anderes_geraet;
+  $("ekstart").disabled = $("ferkunden").disabled = !frei || (!e && s.zustand === "Rückkehr");
+  $("ferkunden").classList.toggle("warn", !!e);
+  $("ferkunden").setAttribute("aria-pressed", !!e);
+  const titel = e ? "Erkundung stoppen" : "Raum selbst erfassen";
+  $("ferkunden").setAttribute("aria-label", titel); $("ferkunden").title = titel;
+  $("ekstart").textContent = e ? "Erkundung stoppen" : "Raum selbst erfassen";
+  $("ekstart").classList.toggle("warn", !!e);
+  $("ekstart").classList.toggle("weiss", !e);
+  $("ekstand").textContent = e ? e.text + " · " + e.eingefuegt + " eingefügt" :
+    s.zustand === "Rückkehr" ? "fährt zurück" : frei ? "bereit" : "nur mit Freigabe";
+}
+$("ekstart").onclick = $("ferkunden").onclick = async () => {
+  if (!status) return;
+  if (status.erkundung) { senden("/api/erkunden", {aktion: "stopp"}); return; }
+  const g = status.gesamtkarte;
+  if (!await bestaetigen("Raum selbst erfassen",
+      "Das Fahrzeug fährt selbst durch den Raum, misst ihn aus und kommt danach hierher zurück. " +
+      "Die Karte erscheint in der LiDAR-Ansicht." +
+      (g && g.standorte ? " Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "") +
+      " Stoppen: diesen Knopf, den Joystick oder Not-Stopp.", "Losfahren")) return;
+  apiFehler("/api/erkunden", {aktion: "start"});
+};
 $("gkok").onclick = () => apiFehler("/api/karte", {aktion: "uebernehmen"});
 $("gkverwerfen").onclick = () => apiFehler("/api/karte", {aktion: "verwerfen"});
 $("gkneu").onclick = async () => {

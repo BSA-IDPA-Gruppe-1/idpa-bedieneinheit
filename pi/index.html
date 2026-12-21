@@ -38,6 +38,9 @@
   <symbol id="i-lidar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12l6.400-6.400"/></symbol>
   <symbol id="i-liste" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></symbol>
   <symbol id="i-system" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-start" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 4h11l-2.500 4L17 12H6"/></symbol>
+  <symbol id="i-erkunden" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12 18.400 5.600"/></symbol>
+  <symbol id="i-heim" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/></symbol>
   <symbol id="i-kreuz" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></symbol>
 </svg>
 <div id="app">
@@ -51,7 +54,7 @@
     <span class="st" id="st-cpu">CPU –</span>
     <span class="st st-b" id="st-sp">Speicher –</span>
     <span class="st st-b" id="st-auf">Keine Aufnahme</span>
-    <span class="st st-b" id="st-akku" title="Das Schema hat keinen Messeingang für die Akkuspannung">Akku nicht verfügbar</span>
+    <span class="st st-b" id="st-akku" title="Geschätzt, kein Messwert">Akku –</span>
     <span id="st-mehr">mehr</span>
   </div>
   <div class="rechts">
@@ -130,6 +133,9 @@
             <button class="rund" id="fnacht" aria-label="Nachtmodus" title="Nachtmodus" aria-pressed="false"><svg class="s"><use href="#i-sonne"/></svg></button>
             <button class="rund" id="feinbl" aria-label="Einblendungen" title="Einblendungen" aria-haspopup="true" aria-expanded="false"><svg class="s"><use href="#i-ebenen"/></svg></button>
             <button class="rund" id="fhindernis" aria-label="Hindernismodus" title="Hindernismodus" aria-pressed="false" disabled><svg class="s"><use href="#i-huerde"/></svg></button>
+            <button class="rund" id="fstart" aria-label="Startpunkt setzen" title="Startpunkt setzen"><svg class="s"><use href="#i-start"/></svg></button>
+            <button class="rund" id="fzurueck" aria-label="Zurück zum Startpunkt" title="Zurück zum Startpunkt" aria-pressed="false" disabled><svg class="s"><use href="#i-heim"/></svg></button>
+            <button class="rund" id="ferkunden" aria-label="Raum selbst erfassen" title="Raum selbst erfassen" aria-pressed="false" disabled><svg class="s"><use href="#i-erkunden"/></svg></button>
             <div id="einblmenu" hidden>
               <label class="umschalter" for="ffokus"><span>Fokusrahmen</span><input type="checkbox" class="schalter" id="ffokus"></label>
               <label class="umschalter" for="fgitter"><span>Raster</span><input type="checkbox" class="schalter" id="fgitter"></label>
@@ -165,6 +171,7 @@
         <div class="bspur"><i class="bfuell" id="a2b"></i></div>
         <div class="kv" style="margin-top:14px"><span>Fahrzeit</span><b id="fahrzeit">0<span>:00</span></b></div>
         <div class="kv"><span>Betriebszeit</span><b id="betrieb">–</b></div>
+        <div class="kv"><span>Akku (geschätzt)</span><b id="akku">–</b></div>
       </div>
     </aside>
   </section>
@@ -276,6 +283,9 @@
         <p class="klein" id="gkhilfe"></p>
         <div class="pillen"><button class="pille weiss" id="gkhinzu" disabled>Zur Gesamtkarte hinzufügen</button><button class="pille" id="gkneu" disabled>Neu beginnen</button></div>
         <p class="warnung" id="gkfehler" role="alert" hidden></p>
+        <div class="zeile" style="margin-top:16px"><span>Raum selbst erfassen</span><span id="ekstand">–</span></div>
+        <p class="klein">Das Fahrzeug misst, fügt den Standort ein, fährt bis 80 cm in eine freie, neue Richtung und misst wieder. Am Schluss fährt es zum Startpunkt zurück. Joystick oder Not-Stopp brechen ab. Die App offen lassen.</p>
+        <div class="pillen"><button class="pille weiss" id="ekstart" disabled>Raum selbst erfassen</button></div>
         <div class="ergebniskarte" id="gkvorschlag" hidden>
           <div class="klein">Vorschlag, noch nicht gespeichert</div>
           <div class="zweiwerte"><div><b id="gkueber">–</b><span class="klein">Überlappung</span></div><div><b id="gkrest">–</b><span class="klein">Restfehler</span></div></div>
@@ -344,8 +354,9 @@
       <div class="kopf"><h2>Startcheck</h2><button class="pille" id="checkoeffnen">Startcheck öffnen</button></div>
       <div id="checkinline"></div>
       <p class="klein">Prüft das Fahrzeug vor der Fahrt und fragt nach den Reglerschaltern.</p>
-      <div class="pillen"><button class="pille" id="ausgangsort">Ausgangsort setzen</button></div>
+      <div class="pillen"><button class="pille" id="ausgangsort">Startpunkt setzen</button></div>
       <p class="klein">Rückkehr (F02): <span id="rueckkehr">–</span></p>
+      <p class="klein">«Zurück zum Startpunkt» fährt den gespeicherten Weg rückwärts ab und weicht Hindernissen mit dem LiDAR aus. Die Position ist aus den Reglersignalen geschätzt (kein Radsensor), darum stimmt der Endpunkt nur ungefähr. Bei Signalverlust nur, wenn unter Einstellungen «Rückkehr bei Signalverlust» eingeschaltet ist.</p>
     </div>
     <div class="tile">
       <div class="kopf"><h2>Sicherheit</h2></div>

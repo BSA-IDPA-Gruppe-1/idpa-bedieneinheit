@@ -1,10 +1,15 @@
 diff --git a/fahrzeug.py b/fahrzeug.py
-index 5707180..48fc8d2 100644
+index 5707180..f370fa5 100644
 --- a/fahrzeug.py
 +++ b/fahrzeug.py
-@@ -149,6 +149,16 @@ NEIGEN_GRENZEN = (-30, 30)
- SCHWENKEN_INVERTIERT = False
- NEIGEN_INVERTIERT = False
+@@ -146,9 +146,19 @@ FAHRTENBUCH_MAX = 2000     # gespeicherte Fahrabschnitte
+ # den Anschlag oder die Halterung laufen (HARDWARETEST.md, Teil 6)
+ SCHWENKEN_GRENZEN = (-60, 60)
+ NEIGEN_GRENZEN = (-30, 30)
+-SCHWENKEN_INVERTIERT = False
+-NEIGEN_INVERTIERT = False
++SCHWENKEN_INVERTIERT = True    # am Fahrzeug getestet 12.12.2026
++NEIGEN_INVERTIERT = True       # am Fahrzeug getestet 12.12.2026
  SERVO_LOSLASSEN = 0.6        # s nach der letzten Bewegung Signal abschalten (kein Zittern)
 +# Gleichmässiges Ausrichten: Die Servos fahren nie in Sprüngen, sondern mit begrenzter
 +# Geschwindigkeit zum Ziel. Der Kamera-Joystick gibt eine Geschwindigkeit vor.
