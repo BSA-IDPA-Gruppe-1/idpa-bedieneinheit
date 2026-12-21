@@ -101,3 +101,24 @@ für einen noch eingeschalteten Regler schon «Gas». Darum:
 4. **Regler wieder einschalten** (3 kurze Piepser für 3S LiPo, dann ein langer), aufgebockt testen.
 
 Am Fahrzeug (21.12.): mit lgpio im Stillstand 1506/1507 us; Geschwindigkeitsstufen geradeaus funktionieren.
+
+# Flüssiger fahren (21.12.2026, noch nicht am Fahrzeug getestet)
+
+1. **Signalverlust im Fernmodus:** Die App schickte den nächsten Fahrbefehl erst nach der Antwort auf den
+   letzten (oder nach 800 ms). Dauerte das länger als 0,5 s, hielt der Watchdog an. Neu sendet sie im festen
+   Takt. Im Browser mit nachgebildetem langsamem Internet, 25 s Fahrt: vorher 12 Signalverluste, neu 0.
+   Ein echter Unterbruch über 0,5 s hält das Fahrzeug weiterhin an.
+2. **Doppeltipp aus:** Beide Regler sind auf F/R gesteckt (Foto IMG_5919). Der Bremsimpuls entfällt, beide
+   Seiten fahren gleichzeitig an. Einschaltbar unter Einstellungen → Fahren.
+3. **Bremsrampe:** Beim Loslassen läuft das Gas in rund 0,2 s aus. Not-Stopp, Stopp-Taste, Signalverlust,
+   Kollisionsschutz, Testfahrt, Rückkehr und Erkundung halten weiterhin sofort an.
+4. **LiDAR:** rund 10 statt 5 Bilder pro Sekunde.
+
+Einspielen (Fahrzeug aufgebockt, beide Regler ausgeschaltet):
+
+    cd ~
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/fluessig/pi/fluessig.sh
+    bash fluessig.sh
+
+Das Skript baut fehlende frühere Teile aus `fahren_einspielen.py` mit ein, legt eine Sicherung an und startet
+`fahrzeug.py` neu. Fernmodus zum Testen: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/neu/

@@ -9,7 +9,11 @@ let joyX = 0, joyY = 0;       // Joystick, je -1 bis 1, y vorwärts positiv
 let neuOffen = false;         // neuer Druck ist beim Pi noch nicht bestätigt
 let seq = Date.now();         // Laufnummer der Fahrbefehle, steigt auch über ein Neuladen
 let pinOk = false;            // Status und Daten erst nach der PIN
-let unterwegs = false;
+let befehleOffen = 0;         // Fahrbefehle und Herzschläge ohne Antwort
+let druckNr = 0;              // zählt jeden neuen Druck
+// Im WLAN höchstens 2 offene Anfragen, damit für den Not-Stopp immer eine Verbindung frei bleibt.
+// Übers Internet läuft alles über einen Kanal, dort dürfen es mehr sein (Antwort dauert länger).
+const MAX_OFFEN = window.FERN_LAEUFT ? 8 : 2;
 let letzteAntwort = 0;
 let status = null;
 let tab = "fahren";
@@ -46,8 +50,8 @@ function fahrbefehl(eingabe) {
   daten.seq = ++seq;
   daten.neu = neuOffen;
   // Beim Joystick gilt der Druck erst als bestätigt, wenn er die Totzone verlassen hat
-  const wirkt = eingabe !== "joy" || Math.abs(daten.x) > 0.08 || Math.abs(daten.y) > 0.08;
-  return senden("/api/fahren", daten).then(j => { if (j && wirkt && eingabe === gehalten) neuOffen = false; return j; });
+  const wirkt = eingabe !== "joy" || Math.abs(daten.x) > 0.08 || Math.abs(daten.y) > 0.08, druck = druckNr;
+  return senden("/api/fahren", daten).then(j => { if (j && wirkt && eingabe === gehalten && druck === druckNr) neuOffen = false; return j; });
 }
 
 // Alle 100 ms: Fahrbefehl wiederholen. Sonst alle 200 ms ein Herzschlag per POST für den Watchdog.
@@ -66,12 +70,15 @@ async function herzschlag() {
 setInterval(async () => {
   verbindung(Date.now() - letzteAntwort < 800);
   takt++;
-  if (unterwegs || (!gehalten && takt % 2)) return;
-  unterwegs = true;
-  if (gehalten) await fahrbefehl(gehalten);
-  else if (pinOk && Date.now() - letzterStrom > 1500) await senden("/api/status");
-  else await herzschlag();
-  unterwegs = false;
+  // Fester Takt, nicht auf die Antwort warten: Eine langsame Antwort darf den Watchdog (0,5 s) nicht auslösen.
+  // Überholt ein Befehl einen anderen, verwirft der Pi den älteren (Laufnummer seq).
+  if (befehleOffen >= MAX_OFFEN || (!gehalten && takt % 2)) return;
+  befehleOffen++;
+  try {
+    if (gehalten) await fahrbefehl(gehalten);
+    else if (pinOk && Date.now() - letzterStrom > 1500) await senden("/api/status");
+    else await herzschlag();
+  } finally { befehleOffen--; }
 }, 100);
 
 // ---------- Ereignisstrom (Server-Sent Events) ----------
@@ -391,7 +398,7 @@ function markieren(r) {
 }
 function druecken(r) {
   gehalten = r;
-  neuOffen = true;
+  neuOffen = true; druckNr++;
   markieren(r);
   fahrbefehl(r);
 }
@@ -411,7 +418,7 @@ function loslassen() {
   allesLoesen();
   fahrbefehl("stopp");
 }
-function stoppen() { allesLoesen(); fahrbefehl("stopp"); }
+function stoppen() { allesLoesen(); senden("/api/fahren", {richtung: "stopp", sofort: true, seq: ++seq}); }   // ohne Bremsrampe
 
 document.querySelectorAll("[data-r]").forEach(b => {
   b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); druecken(b.dataset.r); });
@@ -443,7 +450,7 @@ joy.addEventListener("pointerdown", e => {
   joy.setPointerCapture(e.pointerId);
   joy.classList.add("an");
   joyBewegen(e);
-  gehalten = "joy"; neuOffen = true;
+  gehalten = "joy"; neuOffen = true; druckNr++;
   fahrbefehl("joy");
 });
 joy.addEventListener("pointermove", e => { if (e.pointerId === joyFinger && gehalten === "joy") joyBewegen(e); });
@@ -1767,14 +1774,14 @@ document.querySelectorAll(".bereich button").forEach(b => b.onclick = () => {
   radarZeichnen();
 });
 
-// Zeichnen höchstens alle 100 ms, auch wenn der Sensor schneller liefert
+// Zeichnen höchstens alle 60 ms, auch wenn der Sensor schneller liefert (er misst rund alle 100 ms)
 let lidarGezeichnet = 0;
 function lidarDaten(j) {
   lidarNr = j.nr; lidarPunkte = j.p;
   lidarKontur = j.p.slice().sort((a, b) => a[0] - b[0]);
   $("punktzahl").textContent = j.p.length + " gültig";
   const jetzt = Date.now();
-  if (jetzt - lidarGezeichnet >= 100) { lidarGezeichnet = jetzt; naechstesZeigen(); nahStand(); radarZeichnen(); }
+  if (jetzt - lidarGezeichnet >= 60) { lidarGezeichnet = jetzt; naechstesZeigen(); nahStand(); radarZeichnen(); }
 }
 // Nächstes Hindernis rundum, aus den Messpunkten der letzten Umdrehung
 function naechstesZeigen() {
