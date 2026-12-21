@@ -16,10 +16,10 @@
  JOYSTICK_TOTZONE = 0.08    # Ausschlag darunter gilt als Mitte
 +LENK_DAEMPFUNG = 0.80      # Lenkanteil beim Fahren dämpfen: 0 = wie bisher, 0.8 = bei vollem
 +                           # Vorwärtsausschlag wirkt nur noch 20 % der Lenkung. Drehen auf der Stelle bleibt voll.
-+ANLAUF = 0.05              # Regler-Kennlinie: kleinster Reglerwert, bei dem die Motoren drehen (5 % = 1525 us)
-+REGLER_VOLL = 0.25         # Reglerwert, ab dem die Motoren nicht mehr schneller werden (25 % = 1625 us).
-+                           # Gemessen 21.12.2026: 25 % und 60 % waren gleich schnell.
++ANLAUF = 0.00              # Regler-Kennlinie: kleinster Reglerwert, bei dem die Motoren drehen (5 % = 1525 us)
++REGLER_VOLL = 1.00         # Reglerwert, ab dem die Motoren nicht mehr schneller werden (1.00 = 2000 us).
 +                           # Tempo und Joystick werden auf ANLAUF bis REGLER_VOLL verteilt.
++                           # Standard 0 und 1: keine Umrechnung. Am Fahrzeug in der App einstellen.
  
  # Kollisionsschutz (nur vorwärts, rückwärts und drehen bleiben immer möglich)
  KOLLISION_WARNUNG_MM = 300   # gelbe Warnung
@@ -64,7 +64,90 @@
      return max(-1.0, min(1.0, y + x)), max(-1.0, min(1.0, y - x))
  
  
-@@ -1613,6 +1630,11 @@
+@@ -1567,6 +1584,72 @@
+     return f"{e.__class__.__name__}: {e}" if str(e) else e.__class__.__name__
+ 
+ 
++class LgpioRegler:
++    """Reglersignal direkt mit lgpio.tx_pwm (50 Hz, Pulslänge auf Bruchteile von µs).
++
++    Gemessen am 21.12.2026 auf dem Pi: gpiozero gab statt 1500 us rund 1400 us aus und
++    rundete die Pulslänge auf ganze Prozent der 20 ms Periode (200 us Stufen). Der Regler
++    kannte dadurch nur Neutral, voll vorwärts und voll rückwärts. lgpio.tx_pwm mit
++    Kommawert lieferte 1498,6 us bei 1,7 us Streuung. Schnittstelle wie gpiozero.Servo."""
++    FREQUENZ = 50
++
++    def __init__(self, pin):
++        import lgpio
++        self.lgpio, self.pin, self.h = lgpio, pin, None
++        fehler = None
++        for chip in (0, 4):                 # Pi 5: gpiochip0 (neuere Kernel) oder gpiochip4
++            try:
++                h = lgpio.gpiochip_open(chip)
++            except Exception as e:
++                fehler = e
++                continue
++            try:
++                lgpio.gpio_claim_output(h, pin, 0)
++                self.h = h
++                break
++            except Exception as e:
++                fehler = e
++                lgpio.gpiochip_close(h)
++        if self.h is None:
++            raise RuntimeError(f"GPIO{pin} nicht verfügbar: {fehler}")
++        self._wert = None
++        self.value = 0.0
++
++    @property
++    def value(self):
++        return self._wert
++
++    @value.setter
++    def value(self, wert):
++        wert = max(-1.0, min(1.0, float(wert)))
++        puls_us = 1500.0 + wert * 500.0
++        self.lgpio.tx_pwm(self.h, self.pin, self.FREQUENZ, puls_us * self.FREQUENZ / 10000.0)
++        self._wert = wert
++
++    def close(self):
++        if self.h is None:
++            return
++        try:
++            self.lgpio.tx_pwm(self.h, self.pin, self.FREQUENZ, 0)
++            self.lgpio.gpio_free(self.h, self.pin)
++            self.lgpio.gpiochip_close(self.h)
++        except Exception:
++            pass
++        self.h = None
++
++
++def regler_pwm_erzeugen(pin, servo_klasse):
++    """lgpio direkt, sonst gpiozero (grob, 200 us Stufen) oder die Simulation."""
++    if servo_klasse is SimPWM:
++        return SimPWM(pin, initial_value=0), "Simulation"
++    try:
++        return LgpioRegler(pin), "lgpio tx_pwm"
++    except Exception as e:
++        print(f"Regler GPIO{pin}: lgpio nicht nutzbar ({verstaendlich(e)}), gpiozero als Ersatz")
++        return servo_klasse(pin, initial_value=0, min_pulse_width=0.001,
++                            max_pulse_width=0.002, frame_width=0.02), "gpiozero (grob)"
++
++
+ class Regler:
+     """Ein Fahrtregler QuicRun 1060.
+ 
+@@ -1579,8 +1662,7 @@
+         self.name = name
+         self.invertiert = invertiert
+         self.trimm = trimm
+-        self.pwm = servo_klasse(pin, initial_value=0, min_pulse_width=0.001,
+-                                max_pulse_width=0.002, frame_width=0.02)
++        self.pwm, self.pwm_art = regler_pwm_erzeugen(pin, servo_klasse)
+         self.soll = 0.0
+         self.ist = 0.0
+         self.signal = 0.0
+@@ -1613,6 +1695,11 @@
              self.ist += max(-schritt, min(schritt, diff))
  
          signal = self.ist * self.trimm * (-1.0 if self.invertiert else 1.0)
@@ -76,7 +159,7 @@
  
          if not DOPPELTIPP or signal >= -TOTBEREICH:
              self.tipp_phase = None
-@@ -1641,7 +1663,8 @@
+@@ -1641,7 +1728,8 @@
  
      def prozent(self):
          """Anteil aus Sicht des Fahrzeugs: positiv vorwärts, auch auf der invertierten Seite."""
@@ -86,7 +169,7 @@
  
      def schliessen(self):
          self._ausgeben(0.0)
-@@ -3690,6 +3713,17 @@
+@@ -3690,6 +3778,17 @@
                  self.meldung = "Rückkehr zum Ausgangsort läuft."
                  self.protokoll.schreiben("Rückkehr gestartet", self)
  

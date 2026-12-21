@@ -3,16 +3,19 @@
 """Feiner fahren: Regler-Kennlinie, Lenkdämpfung, Freigabe nach Signalverlust
 IDPA Gruppe 1, 21.12.2026
 
-1. Regler-Kennlinie: Am Fahrzeug waren 25 % und 60 % Tempo gleich schnell, der Regler
-   (QuicRun 1060) erreicht sein Vollgas also schon bei rund 25 % des RC-Signals.
-   Neu verteilt fahrzeug.py Tempo und Joystick auf den echten Bereich des Reglers:
-   von «Anlaufwert» (Motor dreht gerade) bis «Regler voll bei» (schneller wird er nicht).
+1. Regler-Kennlinie: fahrzeug.py kann Tempo und Joystick auf den Bereich verteilen, in dem der
+   Regler wirklich steuert: von «Anlaufwert» (Motor dreht gerade) bis «Regler voll bei»
+   (schneller wird er nicht). Standard 0 % und 100 %, also keine Umrechnung.
    Beide Werte in der App unter Einstellungen → Fahren. Die Neutralschwelle sinkt von 4 % auf 1 %,
    damit auch kleine Joystick-Ausschläge ankommen.
 2. Lenkdämpfung: Je weiter der Joystick nach vorne zeigt, desto schwächer lenkt er.
    Ganz seitlich dreht er weiterhin voll auf der Stelle.
 3. Freigabe nach Signalverlust: Ist das Steuergerät länger als 10 s weg, wird die
    Freigabe aufgehoben, damit ein anderes Gerät neu freigeben kann.
+4. Regler über lgpio: gpiozero gab statt 1500 us rund 1400 us aus und rundete auf
+   200-us-Stufen (gemessen 21.12.2026). Neu steuert lgpio.tx_pwm die Regler direkt.
+   WICHTIG: Danach lernen die Regler Neutral neu. Vor dem Neustart von fahrzeug.py
+   beide Regler AUSschalten, erst danach wieder ein.
 
 Aufruf:  python3 fahren_einspielen.py            einbauen (mit Sicherung)
          python3 fahren_einspielen.py --pruefen  nur prüfen, nichts ändern
@@ -49,10 +52,10 @@ TEIL_FAHREN = [
 """, """JOYSTICK_TOTZONE = 0.08    # Ausschlag darunter gilt als Mitte
 LENK_DAEMPFUNG = 0.80      # Lenkanteil beim Fahren dämpfen: 0 = wie bisher, 0.8 = bei vollem
                            # Vorwärtsausschlag wirkt nur noch 20 % der Lenkung. Drehen auf der Stelle bleibt voll.
-ANLAUF = 0.05              # Regler-Kennlinie: kleinster Reglerwert, bei dem die Motoren drehen (5 % = 1525 us)
-REGLER_VOLL = 0.25         # Reglerwert, ab dem die Motoren nicht mehr schneller werden (25 % = 1625 us).
-                           # Gemessen 21.12.2026: 25 % und 60 % waren gleich schnell.
+ANLAUF = 0.00              # Regler-Kennlinie: kleinster Reglerwert, bei dem die Motoren drehen (5 % = 1525 us)
+REGLER_VOLL = 1.00         # Reglerwert, ab dem die Motoren nicht mehr schneller werden (1.00 = 2000 us).
                            # Tempo und Joystick werden auf ANLAUF bis REGLER_VOLL verteilt.
+                           # Standard 0 und 1: keine Umrechnung. Am Fahrzeug in der App einstellen.
 """),
 ("Einstellungen",
 """    "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
@@ -119,6 +122,84 @@ TEIL_FREIGABE = [
 """),
 ]
 
+TEIL_PWM = [
+("Regler über lgpio",
+"""        self.pwm = servo_klasse(pin, initial_value=0, min_pulse_width=0.001,
+                                max_pulse_width=0.002, frame_width=0.02)
+""", """        self.pwm, self.pwm_art = regler_pwm_erzeugen(pin, servo_klasse)
+"""),
+("Klasse LgpioRegler",
+"""class Regler:
+""", """class LgpioRegler:
+    \"\"\"Reglersignal direkt mit lgpio.tx_pwm (50 Hz, Pulslänge auf Bruchteile von µs).
+
+    Gemessen am 21.12.2026 auf dem Pi: gpiozero gab statt 1500 us rund 1400 us aus und
+    rundete die Pulslänge auf ganze Prozent der 20 ms Periode (200 us Stufen). Der Regler
+    kannte dadurch nur Neutral, voll vorwärts und voll rückwärts. lgpio.tx_pwm mit
+    Kommawert lieferte 1498,6 us bei 1,7 us Streuung. Schnittstelle wie gpiozero.Servo.\"\"\"
+    FREQUENZ = 50
+
+    def __init__(self, pin):
+        import lgpio
+        self.lgpio, self.pin, self.h = lgpio, pin, None
+        fehler = None
+        for chip in (0, 4):                 # Pi 5: gpiochip0 (neuere Kernel) oder gpiochip4
+            try:
+                h = lgpio.gpiochip_open(chip)
+            except Exception as e:
+                fehler = e
+                continue
+            try:
+                lgpio.gpio_claim_output(h, pin, 0)
+                self.h = h
+                break
+            except Exception as e:
+                fehler = e
+                lgpio.gpiochip_close(h)
+        if self.h is None:
+            raise RuntimeError(f"GPIO{pin} nicht verfügbar: {fehler}")
+        self._wert = None
+        self.value = 0.0
+
+    @property
+    def value(self):
+        return self._wert
+
+    @value.setter
+    def value(self, wert):
+        wert = max(-1.0, min(1.0, float(wert)))
+        puls_us = 1500.0 + wert * 500.0
+        self.lgpio.tx_pwm(self.h, self.pin, self.FREQUENZ, puls_us * self.FREQUENZ / 10000.0)
+        self._wert = wert
+
+    def close(self):
+        if self.h is None:
+            return
+        try:
+            self.lgpio.tx_pwm(self.h, self.pin, self.FREQUENZ, 0)
+            self.lgpio.gpio_free(self.h, self.pin)
+            self.lgpio.gpiochip_close(self.h)
+        except Exception:
+            pass
+        self.h = None
+
+
+def regler_pwm_erzeugen(pin, servo_klasse):
+    \"\"\"lgpio direkt, sonst gpiozero (grob, 200 us Stufen) oder die Simulation.\"\"\"
+    if servo_klasse is SimPWM:
+        return SimPWM(pin, initial_value=0), "Simulation"
+    try:
+        return LgpioRegler(pin), "lgpio tx_pwm"
+    except Exception as e:
+        print(f"Regler GPIO{pin}: lgpio nicht nutzbar ({verstaendlich(e)}), gpiozero als Ersatz")
+        return servo_klasse(pin, initial_value=0, min_pulse_width=0.001,
+                            max_pulse_width=0.002, frame_width=0.02), "gpiozero (grob)"
+
+
+class Regler:
+"""),
+]
+
 teile = []
 if "regler_voll" in text:
     print("Regler-Kennlinie und Lenkdämpfung: schon drin.")
@@ -128,6 +209,10 @@ if "Steuergerät getrennt" in text:
     print("Freigabe nach Signalverlust: schon drin.")
 else:
     teile += TEIL_FREIGABE
+if "class LgpioRegler" in text:
+    print("Regler über lgpio: schon drin.")
+else:
+    teile += TEIL_PWM
 if not teile:
     sys.exit(f"{datei} enthält alle Änderungen schon. Nichts gemacht.")
 
