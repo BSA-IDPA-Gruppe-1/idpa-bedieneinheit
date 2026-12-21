@@ -261,7 +261,8 @@
         </div>
         <div class="label" style="margin:12px 0 8px">Reichweite</div>
         <div class="wahl bereich"><button data-m="1000">1 m</button><button data-m="2000">2 m</button><button data-m="5000" class="aktiv">5 m</button><button data-m="12000">12 m</button></div>
-        <div class="pillen"><button class="pille" id="messen" aria-pressed="false">Abstand messen</button></div>
+        <div class="pillen"><button class="pille" id="messen" aria-pressed="false">Abstand messen</button><button class="pille" id="hinfahren" aria-pressed="false">Hinfahren</button></div>
+        <p class="klein" id="hinhilfe" hidden>Punkt in der Karte antippen. Das Fahrzeug muss stehen und freigegeben sein.</p>
         <div id="messfeld" hidden>
           <p class="klein" id="messhilfe">Zwei Punkte in der Karte antippen.</p>
           <div class="big" id="messwert">–</div>
@@ -322,6 +323,29 @@
         <div class="kopf"><h2>Fertige Funktionen</h2></div>
         <div class="check"><div>Raum selbst erfassen<div class="klein">Fährt durch den Raum, misst an mehreren Standorten und setzt die Gesamtkarte zusammen.</div></div><button class="pille" id="auerkunden">Starten</button></div>
         <div class="check"><div>Zurück zum Startpunkt<div class="klein">Fährt den gespeicherten Weg zurück und weicht Hindernissen aus.</div></div><button class="pille" id="auzurueck">Starten</button></div>
+      </div>
+      <div class="tile" id="austreckenkarte">
+        <div class="kopf"><h2>Strecken</h2></div>
+        <p class="klein">Einmal von Hand fahren, danach fährt es die Strecke allein nach. Neue Hindernisse umfährt es. Zum Abspielen muss es dort stehen, wo die Aufnahme begonnen hat.</p>
+        <div id="austrecken"></div>
+        <div id="auaufnahmeneu">
+          <label for="austreckenname">Name der neuen Strecke</label>
+          <input class="eingabe" id="austreckenname" maxlength="40" autocomplete="off" placeholder="Strecke 1">
+          <div class="pillen"><button class="pille weiss" id="auaufnahme">Aufnahme starten</button></div>
+        </div>
+      </div>
+      <div class="tile">
+        <div class="kopf"><h2>Punkt anfahren</h2></div>
+        <p class="klein">In der LiDAR-Karte einen Punkt antippen. Das Fahrzeug sucht selbst den Weg dorthin und weicht Hindernissen aus.</p>
+        <div class="pillen"><button class="pille" id="auhinfahren">Karte öffnen</button></div>
+      </div>
+      <div class="tile">
+        <div class="kopf"><h2>Von selbst zurückkommen</h2></div>
+        <label class="umschalter" for="auheimakku"><span>Bei tiefem Akku</span><input type="checkbox" class="schalter" id="auheimakku"></label>
+        <div class="aufeld"><label for="auheimprozent">Akku unter %</label><input class="eingabe" type="number" inputmode="numeric" id="auheimprozent" min="5" max="50" step="5"></div>
+        <label class="umschalter" for="auheimwlan"><span>Bei schwachem WLAN</span><input type="checkbox" class="schalter" id="auheimwlan"></label>
+        <div class="aufeld"><label for="auheimdbm">WLAN unter dBm</label><input class="eingabe" type="number" id="auheimdbm" min="-90" max="-50"></div>
+        <p class="klein">Warnt 10 s vorher und fährt dann den gespeicherten Weg zum Startpunkt zurück, auch wenn die Verbindung dabei abreisst. Der Akkustand ist geschätzt.</p>
       </div>
       <div class="tile">
         <div class="kopf"><h2>Vorlagen</h2></div>
@@ -458,6 +482,8 @@
 </main>
 </div>
 <div id="hinweis" role="status" hidden></div>
+<div id="heimleiste" role="alert" hidden><span id="heimtext">–</span><button class="pille" id="heimnein">Hier bleiben</button></div>
+<div id="aufnahmeleiste" role="status" hidden><span id="aufnahmetext">–</span><button class="pille" id="aufnahmeweg">Verwerfen</button><button class="pille weiss" id="aufnahmestopp">Speichern</button></div>
 <div id="etikettfeld" role="tooltip" hidden></div>
 <div class="schleier" id="markdialog" role="dialog" aria-modal="true" aria-label="Markierung" hidden>
   <div class="dialog">

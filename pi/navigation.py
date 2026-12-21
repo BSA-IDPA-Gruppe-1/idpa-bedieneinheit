@@ -1,0 +1,359 @@
+# -*- coding: utf-8 -*-
+"""Navigation für die Automationen: der Wand entlang, Wegsuche, Lage aus dem LiDAR (IDPA Gruppe 1, mit KI-Unterstützung).
+
+Lagen sind (x, y in mm, Winkel rad im Uhrzeigersinn ab +y), Punkte (x, y) mit x rechts und y vorne.
+Eine Lage in der Karte ist immer: Ursprung + Fahrspur. Die Fahrspur ist nur geschätzt (keine Radsensoren),
+der Vergleich des Scans mit der Karte verschiebt darum laufend den Ursprung.
+"""
+import heapq
+import math
+import threading
+import time
+
+try:
+    import numpy as np
+except ImportError:             # Meldung erst beim Start einer Funktion
+    np = None
+
+ZELLE_MM = 50                   # Raster der Wegsuche
+HART_MM = 200                   # so nah am Hindernis führt kein Weg durch (halbe Breite plus Rand)
+WEICH_MM = 350                  # näher ist erlaubt, aber teurer
+STRECKE_FREI_MM = 160           # aufgenommene Strecke gilt näher als versperrt
+RASTER_MAX = 240                # höchstens 12 x 12 m
+KOERPER_MM = 100                # nähere Punkte gehören zum Fahrzeug selbst
+ORTEN_WEG_MM = 300              # nach so viel Weg oder Drehung den Scan neu vergleichen
+ORTEN_WINKEL = math.radians(15)
+BILD_ABSTAND_MM = 700           # so weit vom letzten Bild: Scan in die Karte aufnehmen
+SICHT_MM = 4000                 # weiter entfernte Punkte sind für die Karte zu ungenau
+START_MM = 500                  # so weit neben dem Anfang einer Strecke darf das Fahrzeug stehen
+START_WINKEL = math.radians(35)
+START_TREFFER = 0.62            # so viel des Scans muss am Anfang auf der Karte liegen (falsche Lagen: unter 0,6)
+PUNKT_MM = 50                   # Abstand der Punkte einer aufgenommenen Strecke
+
+
+def rund(winkel):
+    """Winkel auf -180 bis 180 Grad (rad)."""
+    return (winkel + math.pi) % (2 * math.pi) - math.pi
+
+
+def plus(ursprung, lage):
+    """Lage, die vom Ursprung aus gesehen bei lage liegt."""
+    x, y, a = ursprung
+    c, s = math.cos(a), math.sin(a)
+    return (x + lage[0] * c + lage[1] * s, y - lage[0] * s + lage[1] * c, a + lage[2])
+
+
+def ursprung_aus(karte, spur):
+    """Ursprung, mit dem plus(ursprung, spur) die Lage karte ergibt."""
+    a = karte[2] - spur[2]
+    c, s = math.cos(a), math.sin(a)
+    return (karte[0] - spur[0] * c - spur[1] * s, karte[1] + spur[0] * s - spur[1] * c, a)
+
+
+def in_karte(lage, punkte):
+    """Punkte im Fahrzeug -> Punkte in der Karte."""
+    p = np.asarray(punkte, float).reshape(-1, 2)
+    c, s = math.cos(lage[2]), math.sin(lage[2])
+    return np.column_stack((lage[0] + p[:, 0] * c + p[:, 1] * s, lage[1] - p[:, 0] * s + p[:, 1] * c))
+
+
+def ausduennen(punkte, mm=40):
+    """Höchstens ein Punkt pro Zelle."""
+    p = np.asarray(punkte, float).reshape(-1, 2)
+    _, i = np.unique(np.round(p / mm).astype(int), axis=0, return_index=True)
+    return p[np.sort(i)]
+
+
+def _ohne_koerper(punkte):
+    p = np.asarray(punkte, float).reshape(-1, 2)
+    return p[np.hypot(p[:, 0], p[:, 1]) > KOERPER_MM]
+
+
+# ---------- Der Wand entlang ----------
+
+def wand_messen(punkte, seite, abstand):
+    """Gerade durch die Wand auf einer Seite (1 rechts, -1 links). Gibt (Abstand mm, Winkel rad der Wand
+    zur Fahrtrichtung, plus = Wand läuft nach rechts) zurück oder None, wenn dort keine gerade Wand ist."""
+    p = _ohne_koerper(punkte)
+    w = np.degrees(np.arctan2(p[:, 0] * seite, p[:, 1]))
+    p = p[(w > 35) & (w < 115) & (p[:, 0] * seite < abstand + 500)]
+    if len(p) < 12:
+        return None
+    for grenze in (120, 50, 30):
+        x, y = p[:, 0], p[:, 1]
+        if len(p) < 12 or y.max() - y.min() < 200:
+            return None
+        steigung, achse = np.polyfit(y, x, 1)
+        p = p[np.abs(x - (steigung * y + achse)) < grenze]
+    if len(p) < 12 or p[:, 1].max() < 80 or abs(steigung) > 1:
+        return None
+    return abs(achse) / math.hypot(1, steigung), math.atan(steigung)
+
+
+def wand_richtung(punkte, seite, halbbreite, weit):
+    """Ohne gerade Wand (Ecken): die Richtung am nächsten bei der Wandseite, in der ein Streifen frei ist.
+    Grad, plus = rechts, oder None."""
+    p = _ohne_koerper(punkte)
+    grade = np.arange(100, -181, -5) * seite
+    r = np.radians(grade)
+    vor = np.outer(np.sin(r), p[:, 0]) + np.outer(np.cos(r), p[:, 1])
+    quer = np.abs(np.outer(np.cos(r), p[:, 0]) - np.outer(np.sin(r), p[:, 1]))
+    frei = ((vor > 0) & (vor < weit) & (quer < halbbreite)).sum(axis=1) < 2
+    return float(grade[np.argmax(frei)]) if frei.any() else None
+
+
+# ---------- Wegsuche (A*) ----------
+
+def weg_suchen(start, ziel, hindernisse):
+    """Weg von start nach ziel um die Hindernisse herum. Punkte alle 5 cm oder None."""
+    h = np.asarray(hindernisse, float).reshape(-1, 2)
+    mitte = (np.array(start[:2], float) + np.array(ziel[:2], float)) / 2
+    spanne = np.abs(np.array(ziel[:2], float) - np.array(start[:2], float)).max() / 2 + 2500
+    n = min(RASTER_MAX, int(2 * spanne / ZELLE_MM))
+    ecke = mitte - n * ZELLE_MM / 2
+
+    def zelle(p):
+        return tuple(((np.array(p[:2], float) - ecke) / ZELLE_MM).astype(int))
+    s, z = zelle(start), zelle(ziel)
+    if not all(0 <= k < n for k in s + z):
+        return None
+    kosten = np.zeros((n, n))
+    c = ((h - ecke) / ZELLE_MM).astype(int)
+    rand = int(WEICH_MM / ZELLE_MM) + 1
+    c = np.unique(c[((c >= -rand) & (c < n + rand)).all(axis=1)], axis=0)
+    r = np.arange(-rand, rand + 1)
+    dx, dy = (q.ravel() for q in np.meshgrid(r, r))
+    d = np.hypot(dx, dy) * ZELLE_MM
+    for grenze, wert in ((WEICH_MM, 1.5), ((HART_MM + WEICH_MM) / 2, 4.0), (HART_MM, np.inf)):
+        m = d <= grenze
+        x, y = (c[:, 0:1] + dx[m]).ravel(), (c[:, 1:2] + dy[m]).ravel()
+        ok = (x >= 0) & (y >= 0) & (x < n) & (y < n)
+        kosten[x[ok], y[ok]] = wert
+    # Steht das Fahrzeug schon nah an einer Wand, darf es von dort wegfahren
+    gx, gy = np.ogrid[:n, :n]
+    nah = np.hypot(gx - s[0], gy - s[1]) * ZELLE_MM <= 300
+    kosten[nah & np.isinf(kosten)] = 12.0
+    if np.isinf(kosten[z]):                 # Ziel zu nah am Hindernis: nächste freie Zelle, höchstens 30 cm
+        frei = np.where(np.isinf(kosten), np.inf, np.hypot(gx - z[0], gy - z[1]))
+        z = tuple(int(k) for k in np.unravel_index(np.argmin(frei), frei.shape))
+        if frei[z] * ZELLE_MM > 300:
+            return None
+        ziel = ecke + (np.array(z) + 0.5) * ZELLE_MM
+    k = kosten.tolist()
+    nachbarn = [(a, b, math.hypot(a, b)) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
+    offen, wert, her = [(0.0, s)], {s: 0.0}, {}
+    zu = set()
+    while offen:
+        _, p = heapq.heappop(offen)
+        if p in zu:
+            continue
+        if p == z:
+            break
+        zu.add(p)
+        for a, b, l in nachbarn:
+            q = (p[0] + a, p[1] + b)
+            if not (0 <= q[0] < n and 0 <= q[1] < n) or q in zu:
+                continue
+            g = wert[p] + l * (1 + k[q[0]][q[1]])
+            if g < wert.get(q, math.inf):
+                wert[q], her[q] = g, p
+                heapq.heappush(offen, (g + math.hypot(q[0] - z[0], q[1] - z[1]), q))
+    else:
+        return None
+    weg = [z]
+    while weg[-1] != s:
+        weg.append(her[weg[-1]])
+    w = ecke + (np.array(weg[::-1], float) + 0.5) * ZELLE_MM
+    w[0], w[-1] = start[:2], ziel[:2]
+    if len(w) > 4:                          # Treppenstufen des Rasters glätten
+        g = w.copy()
+        g[1:-1] = (w[:-2] + w[1:-1] + w[2:]) / 3
+        w = g
+    return [(float(x), float(y)) for x, y in w]
+
+
+def einsehbar(ziel, standorte, karte):
+    """Liegt der Punkt im vermessenen Raum? Von einem Standort aus muss er frei sichtbar sein und dahinter eine Wand kommen."""
+    k = np.asarray(karte, float).reshape(-1, 2)
+    for x, y in standorte:
+        dx, dy = ziel[0] - x, ziel[1] - y
+        weit = math.hypot(dx, dy)
+        if weit < 100:
+            return True
+        ux, uy = dx / weit, dy / weit
+        vor = (k[:, 0] - x) * ux + (k[:, 1] - y) * uy
+        quer = np.abs((k[:, 0] - x) * uy - (k[:, 1] - y) * ux)
+        if not ((vor > KOERPER_MM) & (vor < weit) & (quer < 40)).sum() > 1 and ((vor >= weit) & (quer < 60 + 0.03 * vor)).any():
+            return True
+    return False
+
+
+class Lotse:
+    """Weiss, wo das Fahrzeug in einer Karte steht, und sucht den Weg. Rechnet in einem eigenen Faden,
+    damit der Regeltakt nie wartet.
+
+    ziel:     fährt zu einem Punkt der Karte
+    strecke:  folgt aufgenommenen Punkten und umfährt neue Hindernisse
+    aufnahme: der Bediener fährt, gespeichert werden Weg und Karte"""
+
+    def __init__(self, st, m, karte, ursprung=(0.0, 0.0, 0.0), ziel=None, strecke=None, aufnahme=False):
+        self.st, self.lage_bestimmen = st, m["lage_bestimmen"]
+        self.karte = ausduennen(karte)
+        self.ursprung = tuple(ursprung)
+        self.ziel, self.aufnahme = ziel, aufnahme
+        self.strecke = np.asarray(strecke, float) if strecke is not None else None
+        self.fort = 0                       # so weit auf der Strecke
+        self.umweg = None                   # Stelle der Strecke hinter dem Hindernis
+        self.weg = None                     # [(x, y)] in der Karte, None: kein Weg
+        self.weg_nr = 0
+        self.anfrage = 0                    # Nummer der letzten verlangten Ortung im Stillstand
+        self.antwort = (0, False)           # (Nummer, gelungen)
+        self.fehl = 0                       # misslungene Ortungen nacheinander
+        self.geortet = bool(aufnahme)
+        self.bilder = [self.lage()[:2]]
+        self.letzte_ortung = tuple(st.spur_pose)
+        self.gesehen = []                   # [(Zeit, Punkte)] der letzten Sekunden
+        self.punkte = [(0.0, 0.0)] if aufnahme else []
+        self.roh = []                       # Fahrspur seit der letzten Ortung
+        self.unsicher_mm = 0.0
+        self.fehler = None
+        self.an = True
+        threading.Thread(target=self._lauf, daemon=True).start()
+
+    def stopp(self):
+        self.an = False
+
+    def lage(self):
+        return plus(self.ursprung, self.st.spur_pose)
+
+    def _lauf(self):
+        while self.an:
+            try:
+                self._runde()
+            except Exception as e:
+                self.fehler = str(e) or type(e).__name__
+                self.weg = None
+            time.sleep(0.1)
+
+    def _runde(self):
+        st = self.st
+        with st.lock:
+            anfrage, spur = self.anfrage, tuple(st.spur_pose)
+            scan = st.lidar.scan_punkte()
+            ruhig = abs(st.links.ist - st.rechts.ist) < 0.12     # beim Drehen ist der Scan verzerrt
+            if self.aufnahme and (not self.roh or math.hypot(spur[0] - self.roh[-1][0], spur[1] - self.roh[-1][1]) >= 20):
+                self.roh.append(spur)
+        scan = _ohne_koerper(scan)
+        alt = self.letzte_ortung
+        weit = math.hypot(spur[0] - alt[0], spur[1] - alt[1]) >= ORTEN_WEG_MM or abs(spur[2] - alt[2]) >= ORTEN_WINKEL
+        if anfrage != self.antwort[0] or (ruhig and weit):
+            ok = self._orten(scan, spur)
+            self.antwort = (anfrage, ok)
+        if self.aufnahme:
+            return
+        if self.geortet:
+            self._planen(scan, plus(self.ursprung, spur))
+
+    # ---------- Wo steht das Fahrzeug? ----------
+
+    def _orten(self, scan, spur):
+        schaetzung = plus(self.ursprung, spur)
+        gedreht = spur[2] - self.letzte_ortung[2]
+        nah = self.karte[np.hypot(self.karte[:, 0] - schaetzung[0], self.karte[:, 1] - schaetzung[1]) < 6000]
+        lage = None
+        # Beim Drehen rutscht das Fahrzeug: nach grossen Drehungen auch kleinere Winkel versuchen
+        for anteil in (0.0, -0.3, 0.25) if abs(gedreht) > math.radians(40) else (0.0,):
+            versuch = (schaetzung[0], schaetzung[1], schaetzung[2] + anteil * gedreht)
+            lage = self.lage_bestimmen(scan, nah, versuch) if len(nah) else None
+            if lage and not self.geortet and not self._start_sicher(lage, schaetzung, scan, nah):
+                lage = None
+            if lage:
+                break
+        with self.st.lock:
+            alt = self.ursprung
+            if lage:
+                self.ursprung = ursprung_aus(lage, spur)
+                self.fehl = 0
+                self.geortet = True
+            else:
+                self.fehl += 1
+                if self.aufnahme:
+                    self.unsicher_mm += math.hypot(spur[0] - self.letzte_ortung[0], spur[1] - self.letzte_ortung[1])
+            self.letzte_ortung = spur
+            if self.aufnahme:
+                self._ablegen(alt)
+        if lage and min(math.hypot(lage[0] - x, lage[1] - y) for x, y in self.bilder) > BILD_ABSTAND_MM:
+            self.bilder.append(lage[:2])
+            self.karte = ausduennen(np.vstack((self.karte, in_karte(lage, scan[np.hypot(scan[:, 0], scan[:, 1]) < SICHT_MM]))))
+        return lage is not None
+
+    def _start_sicher(self, lage, schaetzung, scan, karte):
+        """Vor dem Losfahren strenger: Rechteckige Räume sehen von mehreren Orten ähnlich aus."""
+        if self.strecke is not None and (math.hypot(lage[0] - schaetzung[0], lage[1] - schaetzung[1]) > START_MM
+                                         or abs(rund(lage[2] - schaetzung[2])) > START_WINKEL):
+            return False
+        return float((_abstand(in_karte(lage, scan), karte) < 80).mean()) >= START_TREFFER
+
+    def _ablegen(self, alt):
+        """Weg seit der letzten Ortung speichern, die Korrektur gleichmässig verteilt."""
+        n = len(self.roh)
+        for i, s in enumerate(self.roh):
+            a, b, t = plus(alt, s), plus(self.ursprung, s), (i + 1) / n
+            p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            if math.hypot(p[0] - self.punkte[-1][0], p[1] - self.punkte[-1][1]) >= PUNKT_MM:
+                self.punkte.append(p)
+        self.roh = []
+
+    def neuer_ursprung(self):
+        """Die Fahrspur beginnt gleich neu bei null (Aufruf vorher, mit gesperrtem st.lock)."""
+        if self.aufnahme:
+            self._ablegen(self.ursprung)
+        self.ursprung = self.lage()
+        self.letzte_ortung = (0.0, 0.0, 0.0)
+
+    # ---------- Wohin? ----------
+
+    def _planen(self, scan, lage):
+        jetzt = time.monotonic()
+        sicht = in_karte(lage, scan)
+        if not self.gesehen or jetzt - self.gesehen[-1][0] > 1.0:
+            self.gesehen = [g for g in self.gesehen if jetzt - g[0] < 8.0] + [(jetzt, sicht)]
+        nah = np.vstack([sicht] + [g[1] for g in self.gesehen])
+        if self.strecke is None:
+            weg = weg_suchen(lage, self.ziel, np.vstack((self.karte, nah)))
+        else:
+            weg = self._strecke_planen(lage, sicht, nah)
+        self.weg = weg
+        self.weg_nr += 1
+
+    def _strecke_planen(self, lage, sicht, nah):
+        s = self.strecke
+        if self.umweg is not None and math.hypot(*(s[self.umweg] - lage[:2])) < 200:
+            self.fort, self.umweg = self.umweg, None
+        if self.umweg is None:
+            fenster = s[self.fort:self.fort + 12]
+            self.fort += int(np.argmin(np.hypot(fenster[:, 0] - lage[0], fenster[:, 1] - lage[1])))
+            vor = s[self.fort + 1:self.fort + 24]
+            if not len(vor) or _abstand(vor, sicht).min() >= STRECKE_FREI_MM:
+                return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
+        # Hindernis auf der Strecke: dahinter wieder einsteigen
+        ab = self.fort + 1
+        d = _abstand(s[ab:ab + 80], nah)
+        zu = np.flatnonzero(d < STRECKE_FREI_MM)
+        if not len(zu):
+            self.umweg = None
+            return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
+        for j in range(int(zu[0]) + 1, len(d)):
+            if d[j:j + 4].min() >= HART_MM + ZELLE_MM:
+                weg = weg_suchen(lage, s[ab + j], nah)
+                if weg:
+                    self.umweg = ab + j
+                    return weg + [tuple(p) for p in s[ab + j + 1:ab + j + 10].tolist()]
+        return None
+
+
+def _abstand(a, b):
+    """Kleinster Abstand jedes Punkts aus a zu den Punkten b."""
+    if not len(b):
+        return np.full(len(a), np.inf)
+    return np.sqrt(((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=2)).min(axis=1)

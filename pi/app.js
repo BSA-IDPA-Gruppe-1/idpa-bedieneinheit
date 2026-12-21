@@ -1300,6 +1300,8 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => tabWechse
 const AU_ARTEN = {
   fahren: ["Fahren", [["cm", "Strecke (minus = rückwärts)", "cm", -500, 500, 50, 10]]],
   bis_hindernis: ["Fahren bis Hindernis", [["abstand_cm", "Abstand", "cm", 15, 200, 40, 5]]],
+  wand: ["Der Wand entlang", [["seite", "Seite", "wahl", () => [["rechts", "rechts"], ["links", "links"]]], ["abstand_cm", "Abstand", "cm", 20, 100, 30, 5], ["cm", "Strecke", "cm", 50, 2000, 300, 50]]],
+  strecke: ["Strecke abfahren", [["strecke", "Strecke", "wahl", () => (auDaten && auDaten.strecken || []).map(s => [s.id, s.name])]]],
   drehen: ["Drehen", [["grad", "Winkel (minus = links)", "°", -360, 360, 90, 15]]],
   warten: ["Warten", [["s", "Dauer", "s", 1, 300, 3, 1]]],
   kamera: ["Kamera ausrichten", [["schwenken", "Schwenken", "°", -90, 90, 0, 5], ["neigen", "Neigen", "°", -45, 45, 0, 5]]],
@@ -1315,6 +1317,8 @@ const AU_VORLAGEN = [
    schritte: [auS("foto"), auS("drehen", {grad: 60})]},
   {name: "Hohlraum prüfen", info: "Fährt bis zum nächsten Hindernis, fotografiert, misst die Karte und kommt zurück.", tempo: 20, wiederholen: 1, hindernis: "warten",
    schritte: [auS("video_start"), auS("bis_hindernis", {abstand_cm: 40}), auS("video_stopp"), auS("foto"), auS("karte"), auS("rueckkehr")]},
+  {name: "Gang abfahren", info: "Folgt 3 m der rechten Wand, fotografiert, misst die Karte und kommt zurück.", tempo: 25, wiederholen: 1, hindernis: "warten",
+   schritte: [auS("wand", {seite: "rechts", abstand_cm: 30, cm: 300}), auS("foto"), auS("karte"), auS("rueckkehr")]},
   {name: "Patrouille", info: "Fährt 1 m hin und her und schaut an beiden Enden um sich.", tempo: 25, wiederholen: 3, hindernis: "warten",
    schritte: [auS("fahren", {cm: 100}), auS("kamera", {schwenken: -45, neigen: 0}), auS("foto"), auS("kamera", {schwenken: 45, neigen: 0}), auS("foto"),
               auS("kamera", {schwenken: 0, neigen: 0}), auS("drehen", {grad: 180}), auS("fahren", {cm: 100}), auS("drehen", {grad: 180})]},
@@ -1332,6 +1336,8 @@ function auSchrittText(s) {
   const [titel, felder] = AU_ARTEN[s.art] || [s.art, []];
   if (s.art === "fahren") return Math.abs(s.cm) + " cm " + (s.cm < 0 ? "zurück" : "vor");
   if (s.art === "drehen") return Math.abs(s.grad) + "° " + (s.grad < 0 ? "links" : "rechts");
+  if (s.art === "wand") return "Wand " + s.seite + " " + komma(s.cm / 100) + " m";
+  if (s.art === "strecke") { const w = felder[0][3]().find(o => o[0] === s.strecke); return "Strecke " + (w ? w[1] : "fehlt"); }
   return titel + (felder.length === 1 ? " " + s[felder[0][0]] + " " + felder[0][2] : "");
 }
 function auKurz(a) {
@@ -1366,6 +1372,26 @@ function auMalen() {
     p.append(start, aendern, weg);
     z.append(auEl("b", "", a.name), auEl("p", "klein", auKurz(a)), p); ziel.append(z);
   }
+  const st = $("austrecken"); st.textContent = "";
+  for (const s of auDaten && auDaten.strecken || []) {
+    const z = auEl("div", "auzeile"), p = auEl("div", "pillen");
+    const los = auEl("button", "pille weiss austart", "Abspielen"), weg = auEl("button", "pille", "Löschen");
+    los.onclick = async () => {
+      if (await bestaetigen("«" + s.name + "» abspielen", "Das Fahrzeug muss am Anfang der Strecke stehen, in der gleichen Richtung wie bei der Aufnahme. Es fährt " +
+          komma(s.laenge_m) + " m selbst. App offen lassen. Stoppen: Knopf, Joystick oder Not-Stopp.", "Losfahren")) apiFehler("/api/automation", {aktion: "strecke_start", id: s.id});
+    };
+    weg.onclick = async () => {
+      if (await bestaetigen("Strecke löschen", "«" + s.name + "» wird gelöscht.", "Löschen") && await apiFehler("/api/automation", {aktion: "strecke_loeschen", id: s.id})) auHolen();
+    };
+    p.append(los, weg); z.append(auEl("b", "", s.name), auEl("p", "klein", komma(s.laenge_m) + " m"), p); st.append(z);
+  }
+  const heim = auDaten && auDaten.heim;
+  for (const i of ["auheimakku", "auheimwlan", "auheimprozent", "auheimdbm"]) $(i).disabled = !heim;
+  if (heim) {
+    $("auheimakku").checked = heim.heim_akku; $("auheimwlan").checked = heim.heim_wlan;
+    for (const [i, n] of [["auheimprozent", "heim_akku_prozent"], ["auheimdbm", "heim_wlan_dbm"]])
+      if (document.activeElement !== $(i)) $(i).value = heim[n];      // nicht überschreiben, während jemand tippt
+  }
   const v = $("auvorlagen"); v.textContent = "";
   for (const a of AU_VORLAGEN) {
     const z = auEl("div", "check"), t = auEl("div", "", a.name), b = auEl("button", "pille", "Öffnen");
@@ -1377,7 +1403,7 @@ function auMalen() {
 }
 async function auStarten(a) {
   const heim = a.schritte[a.schritte.length - 1].art === "rueckkehr", raum = a.schritte[a.schritte.length - 1].art === "erkunden";
-  const bewegt = a.schritte.some(s => ["fahren", "bis_hindernis", "drehen", "rueckkehr", "erkunden"].includes(s.art));
+  const bewegt = a.schritte.some(s => ["fahren", "bis_hindernis", "wand", "strecke", "drehen", "rueckkehr", "erkunden"].includes(s.art));
   if (!await bestaetigen("«" + a.name + "» starten",
       (bewegt ? "Das Fahrzeug fährt jetzt selbst. " : "") + (heim ? "Der Startpunkt für die Rückkehr wird hier neu gesetzt. " : "") +
       (raum ? "Die bisherige Gesamtkarte wird am Schluss ersetzt. " : "") +
@@ -1391,6 +1417,15 @@ function automationAnzeigen(s) {
   $("auerkunden").textContent = s.erkundung ? "Stoppen" : "Starten";
   $("auzurueck").disabled = $("fzurueck").disabled || !!l;
   $("auzurueck").textContent = s.zustand === "Rückkehr" ? "Stoppen" : "Starten";
+  const neben = s.automation_neben || {}, auf = neben.aufnahme, h = neben.heim;
+  $("auaufnahme").disabled = !frei || belegt || !!auf || !s.automation_neben;
+  $("aufnahmeleiste").hidden = !auf || !!h;
+  if (auf) $("aufnahmetext").textContent = "Aufnahme " + komma(auf.laenge_m) + " m" + (auf.unsicher ? ", Ort unsicher" : "");
+  $("aufnahmestopp").disabled = $("aufnahmeweg").disabled = !!s.anderes_geraet;
+  $("heimleiste").hidden = !h;
+  if (h) $("heimtext").textContent = h.text + ". Fährt in " + h.rest_s + " s zurück";
+  $("heimnein").disabled = !!s.anderes_geraet;
+  $("hinfahren").disabled = !s.automation_neben;
   $("aulauf").hidden = !l;
   if (!l) return;
   $("aulaufname").textContent = l.name;
@@ -1401,6 +1436,67 @@ function automationAnzeigen(s) {
   $("aulaufstopp").disabled = !!s.anderes_geraet;
 }
 $("aulaufstopp").onclick = () => senden("/api/automation", {aktion: "stopp"});
+$("auaufnahme").onclick = async () => {
+  const name = $("austreckenname").value;
+  if (await apiFehler("/api/automation", {aktion: "aufnahme_start", name})) { $("austreckenname").value = ""; tabWechseln("fahren"); hinweis("Aufnahme läuft. Jetzt die Strecke fahren."); }
+};
+$("aufnahmestopp").onclick = async () => { if (await apiFehler("/api/automation", {aktion: "aufnahme_stopp"})) auHolen(); };
+$("aufnahmeweg").onclick = async () => {
+  if (await bestaetigen("Aufnahme verwerfen", "Die Strecke wird nicht gespeichert.", "Verwerfen")) apiFehler("/api/automation", {aktion: "aufnahme_verwerfen"});
+};
+$("heimnein").onclick = () => apiFehler("/api/automation", {aktion: "heim_nein"});
+for (const [id, name] of [["auheimakku", "heim_akku"], ["auheimwlan", "heim_wlan"], ["auheimprozent", "heim_akku_prozent"], ["auheimdbm", "heim_wlan_dbm"]]) {
+  $(id).onchange = async () => {
+    const e = $(id), wert = e.type === "checkbox" ? e.checked : Number(e.value);
+    if (await konfigSenden({werte: {[name]: wert}}) && konfigDaten) konfigDaten.werte[name] = wert;
+    auHolen();
+  };
+}
+
+// Hinfahren: Punkt in der LiDAR-Karte antippen
+let hinAn = false, hinZiel = null;          // hinZiel: [x, y] mm in der sichtbaren Karte
+function hinSetzen(an) {
+  hinAn = an; hinZiel = null;
+  if (an && mess.an) $("messen").click();
+  if (an && darst3d) darstellungSetzen(false);
+  $("hinfahren").classList.toggle("weiss", an); $("hinfahren").setAttribute("aria-pressed", an);
+  $("hinhilfe").hidden = !an; $("grossradar").classList.toggle("messen", an);
+  radarZeichnen();
+}
+$("hinfahren").onclick = () => hinSetzen(!hinAn);
+$("auhinfahren").onclick = () => { tabWechseln("lidar"); hinSetzen(true); $("grossradar").scrollIntoView({block: "nearest"}); };
+async function hinPunkt([cx, cy]) {
+  if (!wandler) return;
+  const x = Math.round((cx - wandler.ox) / wandler.s), y = Math.round((wandler.oy - cy) / wandler.s), karte = kartenmodus;
+  hinZiel = [x, y]; radarZeichnen();
+  const weit = karte === "live" ? " Der Punkt ist " + komma(Math.hypot(x, y) / 1000) + " m entfernt." : "";
+  const ja = await bestaetigen("Hierhin fahren", "Das Fahrzeug fährt selbst zum markierten Punkt und weicht Hindernissen aus." + weit +
+    " App offen lassen. Stoppen: Joystick oder Not-Stopp.", "Losfahren");
+  const ok = ja && await apiFehler("/api/automation", {aktion: "ziel", x, y, karte});
+  if (ok) hinSetzen(false); else { hinZiel = null; radarZeichnen(); }
+}
+// Geplanter Weg, Ziel und in der Gesamtkarte auch das Fahrzeug
+function wegMalen(c, t) {
+  const rc = c.getContext("2d"), f = c.width / 600;
+  const ort = p => [t.ox + p[0] * t.s, t.oy - p[1] * t.s];
+  const kreis = p => { const [x, y] = ort(p); rc.lineWidth = 3 * f; rc.strokeStyle = "#F5B400"; rc.beginPath(); rc.arc(x, y, 9 * f, 0, 2 * Math.PI); rc.stroke(); };
+  if (hinZiel) kreis(hinZiel);
+  const w = status && status.automation && status.automation.weg;
+  if (!w || (kartenmodus === "gesamt" && w.rahmen !== "gesamt")) return;
+  const [px, py, grad] = w.lage, a = grad * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+  let punkte = w.punkte;
+  if (kartenmodus === "live") punkte = punkte.map(([x, y]) => [(x - px) * co - (y - py) * si, (x - px) * si + (y - py) * co]);
+  else {
+    const [x, y] = ort([px, py]), k = 10 * f;
+    rc.save(); rc.translate(x, y); rc.rotate(a); rc.fillStyle = "#fff"; rc.beginPath();
+    rc.moveTo(0, -k * 1.3); rc.lineTo(k * 0.8, k); rc.lineTo(0, k * 0.5); rc.lineTo(-k * 0.8, k); rc.closePath(); rc.fill(); rc.restore();
+  }
+  if (!punkte.length) return;
+  rc.strokeStyle = "#F5B400"; rc.lineWidth = 3 * f; rc.setLineDash([8 * f, 6 * f]); rc.beginPath();
+  punkte.forEach((p, i) => { const [x, y] = ort(p); if (i) rc.lineTo(x, y); else rc.moveTo(x, y); });
+  rc.stroke(); rc.setLineDash([]);
+  kreis(punkte[punkte.length - 1]);
+}
 $("auerkunden").onclick = () => $("ferkunden").click();
 $("auzurueck").onclick = () => $("fzurueck").click();
 $("auneu").onclick = () => auOeffnen({id: null, name: "", tempo: 25, wiederholen: 1, hindernis: "warten", schritte: []});
@@ -1424,6 +1520,13 @@ function auSchritteMalen() {
   ss.forEach((s, i) => {
     const li = auEl("li"), was = auEl("div", "was", AU_ARTEN[s.art][0]), werte = auEl("div", "werte");
     for (const [feld, text, einheit, min, max, standard, schritt] of AU_ARTEN[s.art][1]) {
+      if (einheit === "wahl") {
+        const l = auEl("label", "", text), w = document.createElement("select");
+        for (const [wert, name] of min()) { const o = auEl("option", "", name); o.value = wert; w.append(o); }
+        w.value = s[feld]; w.onchange = () => { s[feld] = w.value; };
+        l.append(w); werte.append(l);
+        continue;
+      }
       const l = auEl("label", "", text), e = document.createElement("input");
       e.type = "number"; e.min = min; e.max = max; e.step = schritt; e.value = s[feld];
       e.oninput = () => { s[feld] = e.value === "" ? null : Number(e.value); };
@@ -1441,9 +1544,9 @@ function auSchritteMalen() {
   const p = $("aupalette"); p.textContent = "";
   for (const [art, [titel, felder]] of Object.entries(AU_ARTEN)) {
     const b = auEl("button", "pille", titel);
-    b.disabled = ss.length >= 30 || (AU_SCHLUSS.includes(art) && ss.some(s => AU_SCHLUSS.includes(s.art)));
+    b.disabled = ss.length >= 30 || (art === "strecke" && !felder[0][3]().length) || (AU_SCHLUSS.includes(art) && ss.some(s => AU_SCHLUSS.includes(s.art)));
     b.onclick = () => {
-      const neu = auS(art, Object.fromEntries(felder.map(f => [f[0], f[5]])));
+      const neu = auS(art, Object.fromEntries(felder.map(f => [f[0], f[2] === "wahl" ? f[3]()[0][0] : f[5]])));
       const letzter = ss[ss.length - 1];
       if (letzter && AU_SCHLUSS.includes(letzter.art)) ss.splice(ss.length - 1, 0, neu); else ss.push(neu);   // Rückkehr und Erkundung bleiben am Schluss
       auSchritteMalen();
@@ -1651,6 +1754,7 @@ function radarZeichnen() {
     const c = $("grossradar");
     wandler = kartenmodus === "gesamt" ? gesamtMalen(c, ansicht) : radarMalen(c, bereich, false, ansicht);
     messMalen(c, wandler);
+    wegMalen(c, wandler);
   }
   if (tab === "fahren") { radarMalen($("miniradar"), 3000, true); bogenMalen(); }
   if (assistArt === "lidar") radarMalen($("assistradar"), ASSIST_BEREICH);
@@ -1689,6 +1793,7 @@ function radarZeichnen() {
   });
   const ende = e => {
     if (!finger2.delete(e.pointerId) || gezogen > 6) return;
+    if (hinAn) { hinPunkt(canvasPos(e)); return; }
     if (mess.an) { messPunkt(canvasPos(e)); return; }
     const jetzt = Date.now();
     if (jetzt - letzterTipp < 350) { ansicht = {zoom: 1, x: 0, y: 0}; radarZeichnen(); }
@@ -1736,6 +1841,7 @@ function messStand() {
   $("messspeichern").disabled = !fertig;
 }
 $("messen").onclick = () => {
+  if (hinAn) hinSetzen(false);
   mess.an = !mess.an; mess.punkte = [];
   $("messen").classList.toggle("weiss", mess.an);
   $("messen").setAttribute("aria-pressed", mess.an);

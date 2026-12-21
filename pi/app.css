@@ -329,7 +329,12 @@ body.tasten #joy { display:none; }
 #auschritte .werte input { width:76px; min-height:44px; background:var(--f2); color:#fff; border:1px solid var(--rand2); border-radius:12px; padding:0 8px; font:inherit; font-size:16px; text-align:right; -webkit-user-select:text; user-select:text; }
 #auschritte li > button { flex:none; width:44px; height:44px; padding:0; border-radius:50%; background:var(--f2); border:1px solid var(--rand); color:#fff; display:grid; place-items:center; cursor:pointer; }
 #auschritte li > button:disabled { opacity:.3; }
+#auschritte .werte select { min-height:44px; max-width:180px; background:var(--f2); color:#fff; border:1px solid var(--rand2); border-radius:12px; padding:0 8px; font:inherit; font-size:16px; }
 #aupalette { margin-top:8px; }
+#heimleiste, #aufnahmeleiste { position:fixed; left:50%; top:calc(var(--kopf) + 56px); transform:translateX(-50%); z-index:18; display:flex; align-items:center; gap:12px; width:max-content; max-width:calc(100vw - 24px); background:#181818; border:1px solid var(--rand2); border-radius:32px; padding:6px 6px 6px 20px; font-size:14px; }
+#heimleiste { border-color:var(--gelb); z-index:19; }
+#heimleiste[hidden], #aufnahmeleiste[hidden] { display:none; }
+#heimleiste .pille, #aufnahmeleiste .pille { min-height:44px; padding:0 14px; flex:none; }
 
 /* System */
 #v-einstellungen { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); align-content:start; align-items:start; }

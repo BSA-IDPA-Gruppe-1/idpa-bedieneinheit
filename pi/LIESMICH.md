@@ -123,18 +123,25 @@ Einspielen (Fahrzeug aufgebockt, beide Regler ausgeschaltet):
 Das Skript baut fehlende frühere Teile aus `fahren_einspielen.py` mit ein, legt eine Sicherung an und startet
 `fahrzeug.py` neu. Fernmodus zum Testen: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/neu/
 
-# Automation (21.12.2026), nur in der Simulation getestet
+# Automation (21./22.12.2026), nur in der Simulation getestet
 
-Neuer Bereich «Automation» in der App: eigene Abläufe aus Schritten zusammenstellen, speichern und starten.
-Schritte: Fahren, Fahren bis Hindernis, Drehen, Warten, Kamera ausrichten, Foto, Video, LiDAR-Karte, Markierung,
-Wache halten, am Schluss Rückkehr oder Raum selbst erfassen. Vorlagen: Rundumfoto, Hohlraum prüfen, Patrouille, Wache.
+Bereich «Automation» in der App: eigene Abläufe aus Schritten zusammenstellen, speichern und starten.
+Schritte: Fahren, Fahren bis Hindernis, Der Wand entlang, Strecke abfahren, Drehen, Warten, Kamera ausrichten, Foto,
+Video, LiDAR-Karte, Markierung, Wache halten, am Schluss Rückkehr oder Raum selbst erfassen.
 
-**Sicherheit:** nur mit Freigabe und LiDAR. Joystick, Stopp, Not-Stopp und Signalverlust brechen sofort ab.
-App offen und im Vordergrund lassen, sonst stoppt der Watchdog den Ablauf.
+- **Der Wand entlang:** hält 20 bis 100 cm Abstand (ab Fahrzeugseite), fährt um Innen- und Aussenecken.
+- **Punkt anfahren:** LiDAR > Hinfahren, Punkt antippen. Geht in der Live-Ansicht und in der Gesamtkarte.
+- **Strecken:** Aufnahme starten, von Hand fahren, speichern. Zum Abspielen an den Anfang stellen, gleiche Richtung
+  (höchstens 50 cm und 35 Grad daneben), sonst fährt es nicht los. Höchstens 50 m und 15 min.
+- **Von selbst zurückkommen:** bei tiefem Akku oder schwachem WLAN, ab Werk ausgeschaltet. Warnt 10 s vorher.
+  Läuft auch ohne Verbindung weiter, dann wirkt der Not-Stopp in der App nicht! Der Akkustand ist geschätzt.
 
-**Genauigkeit:** kein Radsensor. Nach jeder Fahrt und Drehung vergleicht das Programm den LiDAR-Scan mit dem vorher,
-bessert nach und merkt sich, wie weit das Fahrzeug wirklich fährt und dreht. Das verbessert auch die Rückkehr.
-In langen, glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie nur geschätzt.
+**Sicherheit:** nur mit Freigabe und LiDAR. Joystick, Stopp, Not-Stopp und Signalverlust brechen sofort ab
+(Ausnahme: Rückkehr). App offen und im Vordergrund lassen. Der LiDAR sieht nur eine Ebene: Treppen, Kabel und
+Gegenstände darüber oder darunter erkennt er nicht.
+
+**Genauigkeit:** kein Radsensor. Das Programm vergleicht den LiDAR-Scan mit der Karte und bessert nach. In langen,
+glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie nur geschätzt.
 
 ## Reihenfolge am Fahrzeug
 1. `fluessig.sh` einspielen und testen.
@@ -146,6 +153,9 @@ In langen, glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, do
 
 3. Abstand LiDAR-Mitte bis Kameraspitze und bis Heck messen, in der App unter System > Kollisionsschutz eintragen.
    Danach zählen Sperre und Warnung ab der Front. Die Sperre dann bei 15 cm und die Warnung bei 30 cm lassen.
-4. Aufgebockt starten und jeden Abbruch prüfen (Joystick, Stopp, Not-Stopp). Dann am Boden mit «Fahren 50 cm» beginnen.
+4. Aufgebockt starten und jeden Abbruch prüfen (Joystick, Stopp, Not-Stopp).
+5. Am Boden zuerst einen Ablauf mit «Drehen 90» und «Fahren 50 cm» fahren. Daraus lernt das Fahrzeug, wie stark es
+   rutscht. Ohne das verfehlt die Rückkehr den Startpunkt deutlich.
+6. Danach Wand, Punkt, Strecke. Die Rückkehr von selbst erst einschalten, wenn «Zurück zum Startpunkt» gut läuft.
 
 Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/

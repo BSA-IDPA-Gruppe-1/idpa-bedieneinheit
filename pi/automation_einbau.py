@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Baut den Bereich «Automation» in fahrzeug.py ein (21.12.2026, IDPA Gruppe 1, mit KI-Unterstützung).
 
-Der Ablauf selbst steht in automation.py (liegt neben fahrzeug.py). Hier nur die Anschlüsse:
+Der Ablauf selbst steht in automation.py und navigation.py (liegen neben fahrzeug.py). Hier nur die Anschlüsse:
 Takt, Abbruch, Status, API, dazu die Einstellungen «Abstand LiDAR bis Front» und «bis Heck».
 Mit gemessener Front zählen Kollisionsschutz, Rückkehr, Erkundung und «Abstand vorne» ab der Front.
 
@@ -15,6 +15,10 @@ from pathlib import Path
 PY = [
 ("Schema", '''    "schwenken_min": (SCHWENKEN_GRENZEN[0],''', '''    "lidar_front_mm": (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Front (0 = nicht gemessen)", "mm", "Kollisionsschutz"),
     "lidar_heck_mm": (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Heck (0 = nicht gemessen)", "mm", "Kollisionsschutz"),
+    "heim_akku": (False, None, None, None, "Zurückkommen bei tiefem Akku", "", "Rückkehr von selbst"),
+    "heim_akku_prozent": (20, 5, 50, 5, "Akku tief unter", "%", "Rückkehr von selbst"),
+    "heim_wlan": (False, None, None, None, "Zurückkommen bei schwachem WLAN", "", "Rückkehr von selbst"),
+    "heim_wlan_dbm": (-75, -90, -50, 1, "WLAN schwach unter", "dBm", "Rückkehr von selbst"),
     "schwenken_min": (SCHWENKEN_GRENZEN[0],'''),
 ("Abstand vorne", '''            self.vorne_mm = vorne[min(1, len(vorne) - 1)] if vorne else None
 ''', '''            self.vorne_mm = max(0, vorne[min(1, len(vorne) - 1)] - konfig["lidar_front_mm"]) if vorne else None
@@ -38,6 +42,33 @@ PY = [
 ''', '''        # Faktoren: wirklich gefahren / geschätzt, gelernt in den Automationen aus dem LiDAR
         p[2] += (vl - vr) / SPURBREITE_MM * dt * self.automation.faktor_dreh
         v = (vl + vr) / 2 * self.automation.faktor_weg
+'''),
+("Fahrspur neu", '''        self.spur_pose = [0.0, 0.0, 0.0]   # x mm, y mm, Winkel rad im Uhrzeigersinn ab +y
+''', '''        if hasattr(self, "automation"):
+            self.automation.spur_neu()     # merkt sich, wo das in der Gesamtkarte ist
+        self.spur_pose = [0.0, 0.0, 0.0]   # x mm, y mm, Winkel rad im Uhrzeigersinn ab +y
+'''),
+("Karte neu", '''                self.spur_loeschen()          # Fahrspur beginnt am Ausgangsort, wie die Karte
+''', '''                self.spur_loeschen()          # Fahrspur beginnt am Ausgangsort, wie die Karte
+                self.automation.karte_ursprung = (0.0, 0.0, 0.0)
+'''),
+("Erkundung Ausgangsort", '''            self.spur_loeschen()                # Startpunkt und Ausgangsort der Gesamtkarte sind hier
+''', '''            self.spur_loeschen()                # Startpunkt und Ausgangsort der Gesamtkarte sind hier
+            self.automation.karte_ursprung = (0.0, 0.0, 0.0)
+'''),
+("Erkundung Lage", '''        self.ek = None
+        self._alles_neutral()
+''', '''        if self.ek and self.ek["anker"]:
+            self.automation.lage_uebernehmen(self._erkunden_pose())
+        self.ek = None
+        self._alles_neutral()
+'''),
+("Rückkehr ohne Signal", '''                if self.rueckkehr:
+                    self._rueckkehr_beenden("Rückkehr abgebrochen, Verbindung wieder da", client)
+''', '''                if self.rueckkehr and self.rk.get("heim"):
+                    self._signal_ereignis("Signal wieder da", client)
+                elif self.rueckkehr:
+                    self._rueckkehr_beenden("Rückkehr abgebrochen, Verbindung wieder da", client)
 '''),
 ("Bediener übernimmt", '''        if self.ek:             # Bediener übernimmt wieder
 ''', '''        if self.automation.lauf:
@@ -85,12 +116,21 @@ PY = [
                 self.automation.takt(jetzt)
             else:
 '''),
+("Nebenbei", '''            self._kollision_takt(jetzt)
+
+            if self.rueckkehr:
+''', '''            self._kollision_takt(jetzt)
+            self.automation.nebenbei(jetzt)
+
+            if self.rueckkehr:
+'''),
 ("Hart", '''or self.ek or self.testfahrt_bis)
 ''', '''or self.ek or self.testfahrt_bis or self.automation.lauf)
 '''),
 ("Status", '''                "erkundung": self._erkunden_stand(),
 ''', '''                "erkundung": self._erkunden_stand(),
                 "automation": self.automation.stand(),
+                "automation_neben": self.automation.stand_neben(),
 '''),
 ("API", '''                elif pfad == "/api/foto":
                     antwort["foto"] = steuerung.foto(client)

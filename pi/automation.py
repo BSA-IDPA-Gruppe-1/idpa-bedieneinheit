@@ -9,13 +9,18 @@ Stopp-Taste, Not-Stopp, Sperren und Signalverlust (0,5 s) brechen sofort ab.
 Genauigkeit: Es gibt keine Radsensoren. Strecke und Winkel werden zuerst aus den Reglersignalen
 geschätzt. Nach jeder Fahrt und Drehung vergleicht das Programm den LiDAR-Scan mit dem vorher,
 bessert einmal nach und lernt daraus, wie weit das Fahrzeug wirklich fährt und dreht.
+Zu einem Punkt oder auf einer aufgenommenen Strecke vergleicht es unterwegs laufend (navigation.py).
 """
 import json
 import math
 import os
+import re
 import threading
 import time
 import uuid
+from datetime import datetime
+
+import navigation as nav
 
 MAX_AUTOMATIONEN = 30
 MAX_SCHRITTE = 30
@@ -33,10 +38,27 @@ WACHE_SEKTOR = 5             # Grad
 WACHE_NAEHER_MM = 300        # so viel näher als der Ruhezustand gilt als Bewegung
 WACHE_PAUSE_S = 6.0          # nach einem Alarm
 
+SEITE_MM = 150               # LiDAR-Mitte bis zur Seite des Fahrzeugs (geschätzt)
+MAX_STRECKEN = 20
+STRECKE_MAX_M = 50           # so lang darf eine Aufnahme werden
+AUFNAHME_MAX_S = 900
+STRECKE_MIN_MM = 300
+ZIEL_MM = 60                 # Ziel gilt als erreicht
+VORAUS_MM = 280              # auf diesen Punkt des Wegs zielt das Fahrzeug
+DREHEN_AB = math.radians(35) # grösserer Richtungsfehler: auf der Stelle drehen
+DREH_STUECK = math.radians(60)  # danach stehen bleiben und nachmessen
+ORTEN_FEHL_MAX = 5           # so viele misslungene Vergleiche nacheinander: Abbruch
+RUECKSETZEN_MM = 150
+HEIM_WARTEN_S = 10.0         # Vorwarnung, bevor es selbst zurückfährt
+HEIM_WLAN_S = 8.0            # so lange muss das WLAN schwach sein
+HEIM_AB_MM = 500             # näher am Startpunkt lohnt sich die Rückkehr nicht
+
 # Art: (Titel, {Feld: (Minimum, Maximum, Standard)})
 ARTEN = {
     "fahren": ("Fahren", {"cm": (-500, 500, 50)}),
     "bis_hindernis": ("Fahren bis Hindernis", {"abstand_cm": (15, 200, 40)}),
+    "wand": ("Der Wand entlang", {"seite": ("rechts", "links"), "abstand_cm": (20, 100, 30), "cm": (50, 2000, 300)}),
+    "strecke": ("Strecke abfahren", {"strecke": None}),
     "drehen": ("Drehen", {"grad": (-360, 360, 90)}),
     "warten": ("Warten", {"s": (1, 300, 3)}),
     "kamera": ("Kamera ausrichten", {"schwenken": (-90, 90, 0), "neigen": (-45, 45, 0)}),
@@ -71,8 +93,18 @@ def pruefen(daten):
             raise ValueError(f"Schritt {i + 1}: unbekannte Art")
         titel, felder = ARTEN[s["art"]]
         neu = {"art": s["art"]}
-        for feld, (unten, oben, standard) in felder.items():
-            neu[feld] = _zahl(s.get(feld, standard), unten, oben, f"Schritt {i + 1}, {titel}")
+        for feld, grenzen in felder.items():
+            wert = s.get(feld)
+            if feld == "strecke":
+                if not isinstance(wert, str) or not re.fullmatch(r"[0-9a-f]{8}", wert):
+                    raise ValueError(f"Schritt {i + 1}, {titel}: zuerst eine Strecke aufnehmen und auswählen")
+                neu[feld] = wert
+            elif feld == "seite":
+                if wert not in grenzen:
+                    raise ValueError(f"Schritt {i + 1}, {titel}: rechts oder links wählen")
+                neu[feld] = wert
+            else:
+                neu[feld] = _zahl(s.get(feld, grenzen[2]), *grenzen[:2], f"Schritt {i + 1}, {titel}")
         if s["art"] in ("fahren", "drehen") and next(v for k, v in neu.items() if k != "art") == 0:
             raise ValueError(f"Schritt {i + 1}, {titel}: 0 bewegt nichts")
         if s["art"] in NUR_AM_SCHLUSS and i < len(roh) - 1:
@@ -106,7 +138,16 @@ class Automation:
         self.liste = []
         self.faktor_weg = self.faktor_dreh = 1.0     # wirklich / geschätzt, gelernt
         self.fehler = None
+        self.lotse = None                            # Navigation des laufenden Schritts
+        self.aufnahme = None                         # {"lotse", "name", "start"}
+        self.karte_ursprung = (0.0, 0.0, 0.0)        # Beginn der Fahrspur, gesehen in der Gesamtkarte
+        self.heim = None                             # Vorwarnung: {"art", "text", "bis"}
+        self.heim_ruhe = set()                       # "akku", "wlan": schon gemeldet oder abgelehnt
+        self.wlan_schwach_seit = None
+        self.strecken_ordner = datei.parent / "strecken"
+        self.strecken = {}                           # Kennung: {"id", "name", "zeit", "laenge_m"}
         self._laden()
+        self._strecken_laden()
 
     # ---------- Speichern ----------
 
@@ -147,7 +188,9 @@ class Automation:
     def daten(self):
         with self.st.lock:
             return {"automationen": list(self.liste), "fehler": self.fehler,
+                    "strecken": sorted(self.strecken.values(), key=lambda s: s["zeit"]),
                     "faktor_weg": round(self.faktor_weg, 2), "faktor_dreh": round(self.faktor_dreh, 2),
+                    "heim": {n: self.m["konfig"][n] for n in ("heim_akku", "heim_akku_prozent", "heim_wlan", "heim_wlan_dbm")},
                     "front_gemessen": self.m["konfig"]["lidar_front_mm"] > 0}
 
     # ---------- Befehle aus der App ----------
@@ -186,6 +229,29 @@ class Automation:
                     raise ValueError("Diese Automation gibt es nicht mehr")
                 self._starten(a, client)
             return None
+        if was == "ziel":
+            return self._zu_punkt(daten, client)
+        if was in ("aufnahme_start", "aufnahme_stopp", "aufnahme_verwerfen"):
+            return self._aufnahme_aktion(was, daten, client)
+        if was == "strecke_loeschen":
+            return self._strecke_loeschen(str(daten.get("id")))
+        if was == "strecke_start":
+            with self.st.lock:
+                s = self.strecken.get(str(daten.get("id")))
+                if s is None:
+                    raise ValueError("Diese Strecke gibt es nicht mehr")
+                self._starten({"id": None, "name": s["name"], "wiederholen": 1, "hindernis": "warten",
+                               "tempo": _zahl(daten.get("tempo", 25), 10, 50, "Tempo"),
+                               "schritte": [{"art": "strecke", "strecke": s["id"]}]}, client)
+            return None
+        if was == "heim_nein":
+            with self.st.lock:
+                if self.heim and client == self.st.aktiver_client:
+                    self.heim_ruhe.add(self.heim["art"])
+                    self.heim = None
+                    self.st.meldung = "Rückkehr abgelehnt, das Fahrzeug bleibt hier."
+                    self.st.protokoll.schreiben(self.st.meldung, self.st, client)
+            return None
         if was == "stopp":
             with self.st.lock:
                 if self.lauf and client == self.st.aktiver_client:
@@ -203,6 +269,14 @@ class Automation:
             raise ValueError("Ohne LiDAR erkennt das Fahrzeug keine Hindernisse")
         if st.lidar.mittel is not None or st.gesamtkarte.laeuft:
             raise ValueError("Zuerst die laufende Kartenmessung abwarten")
+        if self.aufnahme:
+            raise ValueError("Zuerst die Aufnahme der Strecke beenden")
+        arten = {s["art"] for s in a["schritte"]}
+        if arten & {"wand", "strecke", "ziel"} and nav.np is None:
+            raise ValueError("Paket python3-numpy fehlt auf dem Fahrzeug")
+        for s in a["schritte"]:
+            if s["art"] == "strecke" and s["strecke"] not in self.strecken:
+                raise ValueError("Die gewählte Strecke gibt es nicht mehr")
         st._alles_neutral()
         if a["schritte"][-1]["art"] == "rueckkehr":
             st.spur_loeschen()                       # der Startpunkt ist hier
@@ -218,6 +292,7 @@ class Automation:
         if lauf is None:
             return
         st = self.st
+        self._lotse_zu()
         st._alles_neutral()
         if lauf["schritt"].get("misst") and st.lidar.mittel is not None:
             st.lidar.mittel_abbrechen("Automation beendet")
@@ -232,7 +307,24 @@ class Automation:
             return None
         return {"id": l["a"]["id"], "name": l["a"]["name"], "schritt": l["i"] + 1, "von": len(l["a"]["schritte"]),
                 "runde": l["runde"], "runden": l["a"]["wiederholen"], "text": l["text"],
-                "dauer_s": int(time.monotonic() - l["start"]), "alarme": l["alarme"]}
+                "dauer_s": int(time.monotonic() - l["start"]), "alarme": l["alarme"], "weg": self._weg_stand()}
+
+    def _weg_stand(self):
+        """Lage, Ziel und Weg für die Karte in der App."""
+        lotse = self.lotse
+        if not lotse or not lotse.geortet:
+            return None
+        weg, lage = lotse.weg or [], lotse.lage()
+        punkte = weg[::max(1, len(weg) // 40)] + weg[-1:]
+        return {"rahmen": self.lauf["a"].get("rahmen", "live"), "lage": [round(lage[0]), round(lage[1]), round(math.degrees(lage[2]), 1)],
+                "punkte": [[round(x), round(y)] for x, y in punkte]}
+
+    def stand_neben(self):
+        """Was neben einem Ablauf läuft: Aufnahme einer Strecke und die Vorwarnung zur Rückkehr."""
+        a, h = self.aufnahme, self.heim
+        return {"aufnahme": a and {"name": a["name"], "laenge_m": round(_laenge(a["lotse"].punkte) / 1000, 1),
+                                   "unsicher": a["lotse"].fehl >= 3},
+                "heim": h and {"text": h["text"], "rest_s": max(0, math.ceil(h["bis"] - time.monotonic()))}}
 
     # ---------- Ablauf ----------
 
@@ -250,6 +342,7 @@ class Automation:
 
     def _weiter(self, jetzt):
         l = self.lauf
+        self._lotse_zu()
         self._halt()
         l["i"] += 1
         if l["i"] >= len(l["a"]["schritte"]):
@@ -365,15 +458,15 @@ class Automation:
         z.setdefault("rest", s["cm"] * 10.0)
         z.setdefault("phase", "beginn")
         self.lauf["text"] = f"fährt {abs(s['cm'])} cm {'vorwärts' if s['cm'] > 0 else 'rückwärts'}"
-        return self._strecke(z, jetzt, None)
+        return self._gerade(z, jetzt, None)
 
     def _bis_hindernis(self, s, z, jetzt):
         self.lauf["text"] = f"fährt bis {s['abstand_cm']} cm vor das Hindernis"
         z.setdefault("phase", "beginn")
         z.setdefault("rest", 5000.0)
-        return self._strecke(z, jetzt, s["abstand_cm"] * 10.0)
+        return self._gerade(z, jetzt, s["abstand_cm"] * 10.0)
 
-    def _strecke(self, z, jetzt, ziel_abstand):
+    def _gerade(self, z, jetzt, ziel_abstand):
         rest, vor = z["rest"], z["rest"] > 0
         if z["phase"] == "beginn":
             if not self._etappe_beginnen(z, jetzt):
@@ -468,6 +561,423 @@ class Automation:
             z["korrigiert"] = z.get("korrigiert", 0) + 1
         z.update(phase="beginn", halt_seit=jetzt)
         return False
+
+    # ---------- Der Wand entlang ----------
+
+    def _wand(self, s, z, jetzt):
+        """Hält mit einer Geraden durch die Wandpunkte den Abstand. An Ecken fährt es in die Richtung, die am
+        nächsten bei der Wand liegt und frei ist: innen dreht es weg, aussen um die Ecke herum."""
+        seite = 1 if s["seite"] == "rechts" else -1
+        soll = s["abstand_cm"] * 10 + SEITE_MM
+        x, y, a = self.st.spur_pose
+        if "alt" not in z:
+            z.update(alt=(x, y, a), weg=0.0, gedreht=0.0, fortschritt=jetzt)
+        ds = math.hypot(x - z["alt"][0], y - z["alt"][1])
+        if not z.get("zurueck"):
+            z["weg"] += ds
+        z["gedreht"] += a - z["alt"][2]
+        if ds > 0 or a != z["alt"][2]:
+            z["fortschritt"] = jetzt
+        z["alt"] = (x, y, a)
+        self.lauf["text"] = f"folgt der Wand {s['seite']}, noch {max(0, (s['cm'] * 10 - z['weg']) / 1000):.1f} m".replace(".", ",")
+        if z["weg"] >= s["cm"] * 10:
+            return True
+        if self._ruecksetzen(z):
+            return False
+        if self.st.lidar.scan_nr != z.get("nr"):
+            z["nr"] = self.st.lidar.scan_nr
+            punkte = self.st.lidar.scan_punkte()
+            z["wand"] = nav.wand_messen(punkte, seite, soll)
+            z["richtung"] = nav.wand_richtung(punkte, seite, max(190, soll - 40), self._rand("lidar_front_mm") + 300)
+            if z["wand"]:
+                z.update(gedreht=0.0, gefunden=True)
+        if not z.get("gefunden") and jetzt - self.lauf["seit"] > 1.0:
+            self.beenden(f"Automation gestoppt: {s['seite']} ist keine Wand in der Nähe.")
+            return False
+        if not z.get("gefunden"):
+            return False
+        if abs(z["gedreht"]) > math.radians(400):
+            self.beenden("Automation gestoppt: Wand verloren.")
+            return False
+        frei = self._frei(True)
+        eng = frei <= max(ABSTAND_MM, soll - self._rand("lidar_front_mm"))
+        if eng or not z["wand"]:
+            z["ecke"] = True
+        elif z["richtung"] is not None and abs(z["richtung"]) < 40 and abs(z["wand"][1]) < math.radians(30):
+            z["ecke"] = False
+        if z["ecke"]:
+            if z["richtung"] is None:
+                return self._blockiert(z, jetzt, "kein freier Weg an der Wand")
+            fehler = math.radians(z["richtung"])
+        else:
+            abstand, winkel = z["wand"]
+            fehler = winkel + seite * max(-0.45, min(0.45, (abstand - soll) / 400))
+        if jetzt - z["fortschritt"] > 3:
+            return self._blockiert(z, jetzt, "kommt nicht weiter")
+        if abs(fehler) > DREHEN_AB or (eng and abs(fehler) > math.radians(5)):
+            return self._stelle_drehen(z, jetzt, fehler)
+        if frei <= ABSTAND_MM:
+            return self._blockiert(z, jetzt, "Hindernis vorne")
+        z.pop("blockiert", None)
+        self._lenken(fehler, frei)
+        return False
+
+    # ---------- Einem Weg folgen (Punkt, Strecke) ----------
+
+    def _lenken(self, fehler, frei):
+        """Vorwärts mit Lenkung. Vor Hindernissen langsamer."""
+        v = self.lauf["a"]["tempo"] / 100
+        v = max(0.1, v * min(1.0, max(0.0, frei - ABSTAND_MM) / 250))
+        s = v * 0.8 * max(-1.0, min(1.0, fehler / DREHEN_AB))
+        self.st._rk_setzen(v + s, v - s)
+
+    def _stelle_drehen(self, z, jetzt, fehler):
+        """Dreht auf der Stelle. Fehlt dafür der Platz, zuerst ein Stück zurück."""
+        if not self._platz_zum_drehen():
+            if z.get("ruecksetzer", 0) < 6 and self._frei(False) > ABSTAND_MM + RUECKSETZEN_MM / 2:
+                z["ruecksetzer"] = z.get("ruecksetzer", 0) + 1
+                z["zurueck"] = tuple(self.st.spur_pose)
+                return False
+            return self._blockiert(z, jetzt, "zu wenig Platz zum Drehen")
+        z.pop("blockiert", None)
+        d = max(self.lauf["a"]["tempo"] / 100, self.m["konfig"]["dreh_tempo_min"]) * (1 if fehler > 0 else -1)
+        self.st._rk_setzen(d, -d)
+        return False
+
+    def _ruecksetzen(self, z):
+        ab = z.get("zurueck")
+        if not ab:
+            return False
+        p = self.st.spur_pose
+        if math.hypot(p[0] - ab[0], p[1] - ab[1]) >= RUECKSETZEN_MM or self._frei(False) <= ABSTAND_MM:
+            z["zurueck"] = None
+            self._halt()
+            return False
+        v = -max(0.1, min(0.2, self.lauf["a"]["tempo"] / 100))
+        self.st._rk_setzen(v, v)
+        return True
+
+    def _lotse_zu(self):
+        if self.lotse:
+            self.lotse.stopp()
+            self.lotse = None
+
+    def _orten_verlangen(self, z, jetzt):
+        """Bleibt stehen, bis der Lotse einen Scan im Stillstand verglichen hat. True, wenn fertig."""
+        lotse = self.lotse
+        if "ort_nr" not in z:
+            self._halt()
+            if not self._steht():
+                z["halt_seit"] = jetzt
+            if jetzt - z.setdefault("halt_seit", jetzt) < RUHE_S:
+                return False
+            z["ort_vorher"] = lotse.lage()
+            lotse.anfrage += 1
+            z["ort_nr"] = lotse.anfrage
+        if lotse.antwort[0] != z["ort_nr"]:
+            return False
+        del z["ort_nr"], z["halt_seit"]
+        return True
+
+    def _strecke(self, s, z, jetzt):
+        if not self.lotse and "auftrag" not in z:
+            self.lauf["text"] = "lädt die Strecke"
+        if not self.lotse:
+            datei = self.strecken_ordner / (s["strecke"] + ".json")
+            if not self._faden(z, lambda: json.loads(datei.read_text(encoding="utf-8"))):
+                return False
+            d = z["auftrag"]["wert"]
+            if not d:
+                self.beenden("Automation gestoppt: Strecke nicht lesbar.")
+                return False
+            self.lotse = nav.Lotse(self.st, self.m, d["karte"], nav.ursprung_aus((0.0, 0.0, 0.0), self.st.spur_pose), strecke=d["punkte"])
+            self.lotse.geortet = False
+        return self._folgen(z, jetzt, f"fährt die Strecke «{self.strecken.get(s['strecke'], {}).get('name', '')}»",
+                            "Das Fahrzeug steht nicht am Anfang der Strecke. Stelle es dorthin, wo die Aufnahme begonnen hat.")
+
+    def _ziel(self, s, z, jetzt):
+        if not self.lotse:
+            self.lotse = nav.Lotse(self.st, self.m, s["karte"], s["ursprung"], ziel=(s["x"], s["y"]))
+            self.lotse.geortet = False
+        fertig = self._folgen(z, jetzt, "fährt zum Punkt", "Das Fahrzeug findet sich in der Karte nicht zurecht. "
+                              "Stelle es an den Ausgangsort und tippe «Startpunkt setzen».")
+        if self.lotse and self.lotse.geortet and self.lauf["a"]["rahmen"] == "gesamt":
+            self.karte_ursprung = self.lotse.ursprung
+        return fertig
+
+    def _folgen(self, z, jetzt, text, fehler_start):
+        lotse = self.lotse
+        if z.get("phase") is None:                   # zuerst: wo steht es?
+            self.lauf["text"] = "sucht seine Lage in der Karte"
+            if self._orten_verlangen(z, jetzt):
+                if not lotse.antwort[1]:
+                    self.beenden("Automation gestoppt: " + fehler_start)
+                    return False
+                z.update(phase="fahren", fortschritt=jetzt, nr=lotse.weg_nr, start_nr=lotse.weg_nr)
+            return False
+        self.lauf["text"] = text
+        if lotse.fehler:
+            self.beenden("Automation gestoppt: Navigation: " + lotse.fehler)
+            return False
+        if lotse.fehl >= ORTEN_FEHL_MAX:
+            self.beenden("Automation gestoppt: Das Fahrzeug weiss nicht mehr sicher, wo es steht.")
+            return False
+        if z["phase"] == "orten":
+            if self._orten_verlangen(z, jetzt):
+                gedreht, vorher = z.pop("gedreht_spur", 0.0), z["ort_vorher"]
+                if lotse.antwort[1] and abs(gedreht) > math.radians(20):
+                    self._lernen("faktor_dreh", gedreht, gedreht + nav.rund(lotse.lage()[2] - vorher[2]))
+                z.update(phase="fahren", nr=lotse.weg_nr, fortschritt=jetzt)
+                if z.pop("schluss", False):
+                    z["schluss_nr"] = z.get("schluss_nr", 0) + 1
+            return False
+        if self._ruecksetzen(z):
+            z["fortschritt"] = jetzt
+            return False
+        if lotse.weg_nr <= z["nr"] + (1 if z["nr"] == z["start_nr"] else 0):    # Weg nach der Ortung abwarten
+            self._halt()
+            return False
+        weg = lotse.weg
+        if not weg:
+            return self._blockiert(z, jetzt, "kein freier Weg")
+        x, y, a = lotse.lage()
+        ende = lotse.ziel or tuple(lotse.strecke[-1])
+        am_schluss = lotse.strecke is None or lotse.fort >= len(lotse.strecke) - 8
+        rest = math.hypot(weg[-1][0] - x, weg[-1][1] - y) if lotse.strecke is None else math.hypot(ende[0] - x, ende[1] - y)
+        if am_schluss and rest < ZIEL_MM:            # am Ziel nachmessen, höchstens zweimal nachbessern
+            if z.get("genau"):
+                self._notiz(f"angekommen, {rest / 10:.0f} cm daneben")
+                return True
+            z.update(phase="orten", genau=True)
+            return False
+        if z.get("genau") and z.get("nachbessern", 0) >= 2:
+            self._notiz(f"angekommen, {rest / 10:.0f} cm daneben")
+            return True
+        if z.get("genau"):
+            z.update(genau=False, nachbessern=z.get("nachbessern", 0) + 1)
+        # Punkt auf dem Weg, ein Stück voraus
+        i = min(range(len(weg)), key=lambda k: math.hypot(weg[k][0] - x, weg[k][1] - y))
+        while i < len(weg) - 1 and math.hypot(weg[i][0] - x, weg[i][1] - y) < VORAUS_MM:
+            i += 1
+        fehler = nav.rund(math.atan2(weg[i][0] - x, weg[i][1] - y) - a)
+        dreh = z.get("dreh")
+        if dreh is None and abs(fehler) > DREHEN_AB:
+            dreh = z["dreh"] = (self.st.spur_pose[2], max(-DREH_STUECK, min(DREH_STUECK, fehler)))
+        if dreh is not None:
+            gedreht = self.st.spur_pose[2] - dreh[0]
+            if abs(gedreht) >= abs(dreh[1]) - math.radians(2):
+                z.update(dreh=None, phase="orten", gedreht_spur=gedreht)
+                self._halt()
+                return False
+            weiter = self._stelle_drehen(z, jetzt, dreh[1])
+            if z.get("zurueck"):
+                z["dreh"] = None
+            return weiter
+        frei = self._frei(True)
+        if frei <= ABSTAND_MM:
+            self._halt()
+            if am_schluss and rest < 200:
+                self._notiz(f"Ziel zu nah am Hindernis, hält {rest / 10:.0f} cm davor")
+                return True
+            if jetzt - z["fortschritt"] > 1.5 and z.get("ruecksetzer", 0) < 6 and self._frei(False) > ABSTAND_MM + RUECKSETZEN_MM / 2:
+                z.update(zurueck=tuple(self.st.spur_pose), ruecksetzer=z.get("ruecksetzer", 0) + 1)
+                return False
+            return self._blockiert(z, jetzt, "Hindernis vorne") if jetzt - z["fortschritt"] > 2 else False
+        z.pop("blockiert", None)
+        z["fortschritt"] = jetzt
+        self._lenken(fehler, min(frei, ABSTAND_MM + rest) if am_schluss else frei)
+        return False
+
+    def _zu_punkt(self, daten, client):
+        """Angetippter Punkt: live (gesehen vom Fahrzeug, x rechts und y vorne in mm) oder in der Gesamtkarte."""
+        st = self.st
+        x, y = (_zahl(daten.get(k), -12000, 12000, "Punkt") for k in ("x", "y"))
+        rahmen = "gesamt" if daten.get("karte") == "gesamt" else "live"
+        if nav.np is None:
+            raise ValueError("Paket python3-numpy fehlt auf dem Fahrzeug")
+        with st.lock:
+            if not self._steht():
+                raise ValueError("Zuerst anhalten, dann den Punkt antippen")
+            if rahmen == "gesamt":
+                g = st.gesamtkarte
+                with g.lock:
+                    karte, orte = [p[:2] for p in g.punkte], [(o["x"], o["y"]) for o in g.standorte]
+                if not karte:
+                    raise ValueError("Zuerst eine Gesamtkarte messen")
+                ursprung = self.karte_ursprung
+            else:
+                karte, orte = st.lidar.scan_punkte(), [(0.0, 0.0)]
+                ursprung = nav.ursprung_aus((0.0, 0.0, 0.0), st.spur_pose)
+            if not nav.einsehbar((x, y), orte, karte):
+                raise ValueError("Dieser Punkt liegt hinter einem Hindernis oder ausserhalb der Karte")
+            self._starten({"id": None, "name": "Zum Punkt", "wiederholen": 1, "hindernis": "warten", "rahmen": rahmen,
+                           "tempo": _zahl(daten.get("tempo", 25), 10, 50, "Tempo"),
+                           "schritte": [{"art": "ziel", "x": x, "y": y, "karte": karte, "ursprung": ursprung}]}, client)
+
+    # ---------- Strecken aufnehmen ----------
+
+    def _strecken_laden(self):
+        for datei in sorted(self.strecken_ordner.glob("*.json")):
+            try:
+                d = json.loads(datei.read_text(encoding="utf-8"))
+                if d["id"] != datei.stem or len(d["punkte"]) < 2:
+                    raise ValueError
+                self.strecken[d["id"]] = {k: d[k] for k in ("id", "name", "zeit", "laenge_m")}
+            except (OSError, ValueError, KeyError, TypeError):
+                self.fehler = f"Strecke {datei.name} ist beschädigt und wurde weggelassen."
+
+    def _strecke_loeschen(self, kennung):
+        with self.st.lock:
+            if kennung not in self.strecken:
+                raise ValueError("Diese Strecke gibt es nicht mehr")
+            benutzt = [a["name"] for a in self.liste if any(s.get("strecke") == kennung for s in a["schritte"])]
+            if benutzt:
+                raise ValueError(f"Die Automation «{benutzt[0]}» braucht diese Strecke noch")
+            if self.lauf and any(s.get("strecke") == kennung for s in self.lauf["a"]["schritte"]):
+                raise ValueError("Diese Strecke wird gerade gefahren")
+            (self.strecken_ordner / (kennung + ".json")).unlink(missing_ok=True)
+            del self.strecken[kennung]
+
+    def _aufnahme_aktion(self, was, daten, client):
+        st = self.st
+        with st.lock:
+            if was == "aufnahme_start":
+                if nav.np is None:
+                    raise ValueError("Paket python3-numpy fehlt auf dem Fahrzeug")
+                if not st.freigegeben or client != st.aktiver_client:
+                    raise ValueError("Zuerst im Bereich Fahren freigeben")
+                if self.aufnahme:
+                    raise ValueError("Es läuft schon eine Aufnahme")
+                if self.lauf or st.ek or st.rueckkehr or not self._steht():
+                    raise ValueError("Die Aufnahme beginnt im Stillstand")
+                if not st.lidar.daten_frisch:
+                    raise ValueError("Ohne LiDAR lässt sich keine Strecke aufnehmen")
+                if len(self.strecken) >= MAX_STRECKEN:
+                    raise ValueError(f"Höchstens {MAX_STRECKEN} Strecken, zuerst eine löschen")
+                name = " ".join(str(daten.get("name") or "").split())[:40] or f"Strecke {len(self.strecken) + 1}"
+                karte = [p for p in st.lidar.scan_punkte() if KOERPER_MM < math.hypot(*p) < nav.SICHT_MM]
+                if len(karte) < 60:
+                    raise ValueError("Der LiDAR sieht hier zu wenig, um den Weg wiederzufinden")
+                self.aufnahme = {"name": name, "start": time.monotonic(), "client": client, "lotse": nav.Lotse(
+                    st, self.m, karte, nav.ursprung_aus((0.0, 0.0, 0.0), st.spur_pose), aufnahme=True)}
+                st.meldung = "Aufnahme läuft. Jetzt die Strecke von Hand fahren."
+                st.protokoll.schreiben(f"Aufnahme der Strecke «{name}» gestartet", st, client)
+                return None
+            if not self.aufnahme or st._anderes_geraet(client):
+                raise ValueError("Es läuft keine Aufnahme")
+            if was == "aufnahme_stopp" and not self._steht():
+                raise ValueError("Zuerst anhalten")
+            return self._aufnahme_beenden(was == "aufnahme_stopp")
+
+    def _aufnahme_beenden(self, speichern, grund=""):
+        """Aufruf mit gesperrtem st.lock."""
+        a, self.aufnahme = self.aufnahme, None
+        st, lotse = self.st, a["lotse"]
+        lotse.stopp()
+        lotse._ablegen(lotse.ursprung)
+        punkte, laenge = lotse.punkte, _laenge(lotse.punkte)
+        if not speichern or laenge < STRECKE_MIN_MM:
+            st.meldung = grund + ("Aufnahme verworfen." if not speichern else "Strecke zu kurz, nicht gespeichert.")
+            st.protokoll.schreiben(st.meldung, st)
+            return None
+        d = {"id": uuid.uuid4().hex[:8], "name": a["name"], "zeit": datetime.now().isoformat(timespec="seconds"),
+             "laenge_m": round(laenge / 1000, 1), "unsicher_m": round(lotse.unsicher_mm / 1000, 1),
+             "punkte": [[round(x), round(y)] for x, y in punkte],
+             "karte": [[round(x), round(y)] for x, y in nav.ausduennen(lotse.karte, 50).tolist()]}
+        self.strecken_ordner.mkdir(parents=True, exist_ok=True)
+        neu = self.strecken_ordner / (d["id"] + ".neu")
+        with open(neu, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(neu, self.strecken_ordner / (d["id"] + ".json"))
+        self.strecken[d["id"]] = {k: d[k] for k in ("id", "name", "zeit", "laenge_m")}
+        st.meldung = grund + f"Strecke «{d['name']}» gespeichert, {d['laenge_m']:.1f} m.".replace(".", ",", 1) + (
+            " Ein Teil ist nur geschätzt, weil der LiDAR den Ort nicht sicher erkannt hat." if d["unsicher_m"] > 1 else "")
+        st.protokoll.schreiben(st.meldung, st)
+        return d["id"]
+
+    # ---------- Gesamtkarte und Fahrspur ----------
+
+    def spur_neu(self):
+        """Aufruf, kurz bevor die Fahrspur neu bei null beginnt."""
+        self.karte_ursprung = nav.plus(self.karte_ursprung, self.st.spur_pose)
+        if self.aufnahme:
+            self.aufnahme["lotse"].neuer_ursprung()
+
+    def lage_uebernehmen(self, lage):
+        """Lage in der Gesamtkarte, von der Erkundung gemessen."""
+        self.karte_ursprung = nav.ursprung_aus(lage, self.st.spur_pose)
+
+    # ---------- Automatisch zurückkommen ----------
+
+    def nebenbei(self, jetzt):
+        """In jedem Regeltakt, auch ohne laufende Automation, mit gesperrtem st.lock."""
+        a, st = self.aufnahme, self.st
+        if a:
+            zu_lang = _laenge(a["lotse"].punkte) > STRECKE_MAX_M * 1000 if jetzt - a.get("geprueft", 0) > 1 else False
+            if jetzt - a.get("geprueft", 0) > 1:
+                a["geprueft"] = jetzt
+            if zu_lang or jetzt - a["start"] > AUFNAHME_MAX_S:
+                self._aufnahme_beenden(True, "Aufnahme beendet, zu lang. ")
+            elif not st.lidar.daten_frisch and not self._steht():
+                self._aufnahme_beenden(False, "LiDAR fehlt. ")
+        self._heim_takt(jetzt)
+
+    def _heim_grund(self, jetzt):
+        """("akku" oder "wlan", Text) oder None."""
+        k, st = self.m["konfig"], self.st
+        dbm = st.wlan_dbm
+        schwach = dbm is not None and dbm < k["heim_wlan_dbm"]
+        self.wlan_schwach_seit = (self.wlan_schwach_seit or jetzt) if schwach else None
+        if dbm is not None and dbm >= k["heim_wlan_dbm"] + 5:
+            self.heim_ruhe.discard("wlan")
+        if k["heim_akku"]:
+            prozent = st.akku.stand()["prozent"]
+            if prozent > k["heim_akku_prozent"] + 5:
+                self.heim_ruhe.discard("akku")
+            if prozent <= k["heim_akku_prozent"] and "akku" not in self.heim_ruhe:
+                return "akku", f"Akku noch etwa {prozent} %"
+        if k["heim_wlan"] and schwach and "wlan" not in self.heim_ruhe and jetzt - self.wlan_schwach_seit >= HEIM_WLAN_S:
+            return "wlan", f"WLAN schwach, {dbm} dBm"
+        return None
+
+    def _heim_takt(self, jetzt):
+        """Kündigt die Rückkehr an und startet sie nach 10 s, in denen niemand von Hand fährt."""
+        st = self.st
+        if jetzt - getattr(self, "_heim_geprueft", 0.0) < 0.2:
+            return
+        self._heim_geprueft = jetzt
+        x, y, _ = st.spur_pose
+        unterwegs = st.ek and st.ek["modus"] == "heimweg"
+        moeglich = (st.freigegeben and not st.signalverlust and not st.rueckkehr and not unterwegs and not st.testfahrt_bis
+                    and st.lidar.daten_frisch and len(st.spur) > 1 and math.hypot(x, y) > HEIM_AB_MM)
+        grund = self._heim_grund(jetzt) if moeglich else None
+        if not grund:
+            self.heim = None
+            return
+        art, text = grund
+        if not self.heim or self.heim["art"] != art:
+            self.heim = {"art": art, "text": text, "bis": jetzt + HEIM_WARTEN_S}
+            st.protokoll.schreiben(f"{text}: fährt in {HEIM_WARTEN_S:.0f} s zurück", st)
+        self.heim["text"] = text
+        if st.richtung != "stopp":                   # von Hand gefahren: die Frist beginnt neu
+            self.heim["bis"] = jetzt + HEIM_WARTEN_S
+        if jetzt < self.heim["bis"]:
+            return
+        if st.ek and (st.ek["phase"] not in ("ruhe", "drehen", "orten", "pruefen", "fahren") or st.ek["ortung"]):
+            return                                   # Messung oder Abgleich zuerst fertig
+        self.heim = None
+        self.heim_ruhe.add(art)
+        if self.lauf:
+            self.beenden(f"Automation beendet: {text}, fährt zurück.")
+        if self.aufnahme:
+            self._aufnahme_beenden(True, f"{text}. ")
+        if st.ek:
+            st._erkunden_beenden(f"Erkundung beendet: {text}, fährt zurück.")
+        st._rueckkehr_starten(text)
+        st.rk["heim"] = True                         # läuft weiter, wenn das Signal kurz weg war
+        st.meldung = f"{text}. Fährt zum Startpunkt zurück. Joystick oder Not-Stopp brechen ab."
 
     # ---------- Übrige Schritte ----------
 
@@ -607,3 +1117,7 @@ class Automation:
         self.beenden(f"Automation «{self.lauf['a']['name']}» fertig, erfasst den Raum.")
         st.erkunden_aktion("start", client)
         return False
+
+
+def _laenge(punkte):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(punkte, punkte[1:]))

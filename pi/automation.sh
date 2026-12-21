@@ -6,19 +6,22 @@ QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedie
 cd "${ZIEL:-/home/niklas}" || exit 1
 [ -f fahrzeug.py ] && [ -d static ] || { echo "FEHLER: fahrzeug.py oder static/ fehlt hier."; exit 1; }
 grep -q '"bremsrampe"' fahrzeug.py || { echo "Zuerst fluessig.sh einspielen und testen. Nichts geaendert."; exit 1; }
+python3 -c "import numpy" 2>/dev/null || { echo "Paket fehlt. Zuerst:  sudo apt install -y python3-numpy   Nichts geaendert."; exit 1; }
+if grep -q "automation.Automation(" fahrzeug.py && ! grep -q '"heim_akku"' fahrzeug.py; then
+  echo "Aeltere Automation gefunden. Zuerst fahrzeug.py aus sicherung_*_automation zurueckkopieren. Nichts geaendert."; exit 1; fi
 read -r -p "Fahrzeug aufgebockt und BEIDE Regler ausgeschaltet? Dann Enter (sonst Ctrl+C) "
 NEU=$(mktemp -d) || exit 1
-for d in automation.py automation_einbau.py app.js app.css index.html; do
+for d in automation.py navigation.py automation_einbau.py app.js app.css index.html; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || { echo "FEHLER: $d nicht geladen. Internet da? Nichts geaendert."; exit 1; }
 done
 cp fahrzeug.py "$NEU/fahrzeug.py"
 python3 "$NEU/automation_einbau.py" "$NEU/fahrzeug.py"; r=$?
 [ $r -eq 0 ] || [ $r -eq 2 ] || exit 1
-python3 -m py_compile "$NEU/fahrzeug.py" "$NEU/automation.py" || { echo "FEHLER, nichts geaendert."; exit 1; }
+python3 -m py_compile "$NEU/fahrzeug.py" "$NEU/automation.py" "$NEU/navigation.py" || { echo "FEHLER, nichts geaendert."; exit 1; }
 SICH="sicherung_$(date +%Y%m%d_%H%M%S)_automation"
 mkdir -p "$SICH/static" && cp fahrzeug.py "$SICH/" && cp static/app.js static/app.css static/index.html "$SICH/static/" \
   || { echo "FEHLER: Sicherung nicht moeglich, nichts geaendert."; exit 1; }
-cp "$NEU/automation.py" . && cp "$NEU/fahrzeug.py" fahrzeug.py && cp "$NEU/app.js" "$NEU/app.css" "$NEU/index.html" static/ \
+cp "$NEU/automation.py" "$NEU/navigation.py" . && cp "$NEU/fahrzeug.py" fahrzeug.py && cp "$NEU/app.js" "$NEU/app.css" "$NEU/index.html" static/ \
   || { echo "FEHLER beim Kopieren, stelle zurueck."; cp "$SICH/fahrzeug.py" .; cp "$SICH"/static/* static/; exit 1; }
 echo "OK. Sicherung: $PWD/$SICH"
 echo "Zurueck:  cp $SICH/fahrzeug.py . && cp $SICH/static/* static/   und den Pi neu starten"
