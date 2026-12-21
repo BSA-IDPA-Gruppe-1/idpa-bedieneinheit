@@ -39,6 +39,7 @@
   <symbol id="i-liste" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></symbol>
   <symbol id="i-system" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 4h11l-2.500 4L17 12H6"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.500"/></symbol>
   <symbol id="i-erkunden" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12 18.400 5.600"/></symbol>
   <symbol id="i-heim" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/></symbol>
   <symbol id="i-kreuz" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></symbol>
@@ -69,6 +70,7 @@
   <button data-tab="fahren"><svg class="s"><use href="#i-fahren"/></svg><span>Fahren</span></button>
   <button data-tab="kamera"><svg class="s"><use href="#i-foto"/></svg><span>Kamera</span></button>
   <button data-tab="lidar"><svg class="s"><use href="#i-lidar"/></svg><span>LiDAR</span></button>
+  <button data-tab="automation"><svg class="s"><use href="#i-auto"/></svg><span>Automation</span></button>
   <button data-tab="daten"><svg class="s"><use href="#i-liste"/></svg><span>Einsätze</span></button>
   <button data-tab="einstellungen"><svg class="s"><use href="#i-system"/></svg><span>System</span></button>
 </nav>
@@ -301,6 +303,50 @@
         <p class="klein">Ursprung ist der Ausgangsort, Achsen in Metern, mit Massstab und Fahrtrichtung.</p>
       </div>
     </aside>
+  </section>
+
+  <section class="view" id="v-automation" hidden>
+    <div class="tile" id="aulauf" hidden>
+      <div class="kopf"><h2 id="aulaufname">–</h2><span class="etikett" id="aulaufschritt">–</span></div>
+      <b class="big" id="aulauftext">–</b>
+      <div class="bspur"><i class="bfuell" id="aulaufbalken"></i></div>
+      <button class="pille rot" id="aulaufstopp">Automation stoppen</button>
+    </div>
+    <p class="warnung" id="auhinweis" hidden></p>
+    <div id="auliste">
+      <div class="tile">
+        <div class="kopf"><h2>Meine Automationen</h2><button class="pille weiss" id="auneu">Neue Automation</button></div>
+        <div id="aueigene"></div>
+      </div>
+      <div class="tile">
+        <div class="kopf"><h2>Fertige Funktionen</h2></div>
+        <div class="check"><div>Raum selbst erfassen<div class="klein">Fährt durch den Raum, misst an mehreren Standorten und setzt die Gesamtkarte zusammen.</div></div><button class="pille" id="auerkunden">Starten</button></div>
+        <div class="check"><div>Zurück zum Startpunkt<div class="klein">Fährt den gespeicherten Weg zurück und weicht Hindernissen aus.</div></div><button class="pille" id="auzurueck">Starten</button></div>
+      </div>
+      <div class="tile">
+        <div class="kopf"><h2>Vorlagen</h2></div>
+        <p class="klein">Eine Vorlage öffnen, anpassen und als eigene Automation speichern.</p>
+        <div id="auvorlagen"></div>
+      </div>
+    </div>
+    <div id="aueditor" hidden>
+      <div class="tile">
+        <div class="kopf"><h2 id="autitel">Neue Automation</h2></div>
+        <label for="auname">Name</label>
+        <input class="eingabe" id="auname" maxlength="40" autocomplete="off">
+        <div class="aufeld"><label for="autempo">Tempo in %</label><input class="eingabe" type="number" inputmode="numeric" id="autempo" min="10" max="50" step="5"></div>
+        <div class="aufeld"><label for="aumal">Durchgänge</label><input class="eingabe" type="number" inputmode="numeric" id="aumal" min="1" max="20"></div>
+        <div class="aufeld"><label for="auhindernis">Bei Hindernis</label><select class="eingabe" id="auhindernis">
+          <option value="warten">10 s warten</option><option value="weiter">Nächster Schritt</option><option value="stopp">Sofort stoppen</option></select></div>
+        <div class="pillen"><button class="pille" id="auzu">Abbrechen</button><button class="pille weiss" id="auspeichern">Speichern</button></div>
+      </div>
+      <div class="tile">
+        <div class="kopf"><h2>Schritte</h2><span class="klein" id="auanzahl"></span></div>
+        <ol id="auschritte"></ol>
+        <div class="label">Schritt hinzufügen</div>
+        <div class="pillen" id="aupalette"></div>
+      </div>
+    </div>
   </section>
 
   <section class="view" id="v-daten" hidden>

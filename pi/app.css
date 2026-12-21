@@ -304,6 +304,33 @@ body.tasten #joy { display:none; }
 .pkzeile { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--rand); font-size:13px; }
 .pkzeile b { flex:1 1 100%; font-weight:600; overflow-wrap:anywhere; }
 
+/* Automation */
+#v-automation { align-content:start; align-items:start; grid-template-columns:minmax(0, 1fr); }
+#auliste, #aueditor { display:grid; gap:16px; align-items:start; grid-template-columns:repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+#auliste[hidden], #aueditor[hidden] { display:none; }
+#aulauf { border-color:var(--gelb); }
+#aulauf .big { font-size:24px; line-height:1.25; margin:4px 0 16px; white-space:normal; }
+#aulauf .bspur::after { display:none; }
+#aulaufstopp { width:100%; margin-top:16px; }
+#auhinweis { margin:0; }
+.auzeile { padding:12px 0; border-bottom:1px solid var(--rand); }
+.auzeile:last-child { border-bottom:0; }
+.auzeile b { display:block; font-size:15px; overflow-wrap:anywhere; }
+.auzeile .klein { margin:4px 0 0; }
+.auzeile .pillen { margin-top:10px; }
+.auzeile .pille, #aupalette .pille { min-height:44px; padding:0 16px; }
+.aufeld { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr); align-items:center; gap:12px; margin-top:12px; }
+#auschritte { list-style:none; margin:0 0 20px; padding:0; }
+#auschritte li { display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--rand); }
+#auschritte .nr { flex:none; width:24px; color:var(--leise); font-size:13px; }
+#auschritte .was { flex:1; min-width:0; font-size:14px; }
+#auschritte .werte { display:flex; flex-wrap:wrap; gap:4px 12px; }
+#auschritte .werte label { display:flex; align-items:center; gap:6px; margin:4px 0 0; color:var(--leise); font-size:13px; }
+#auschritte .werte input { width:76px; min-height:44px; background:var(--f2); color:#fff; border:1px solid var(--rand2); border-radius:12px; padding:0 8px; font:inherit; font-size:16px; text-align:right; -webkit-user-select:text; user-select:text; }
+#auschritte li > button { flex:none; width:44px; height:44px; padding:0; border-radius:50%; background:var(--f2); border:1px solid var(--rand); color:#fff; display:grid; place-items:center; cursor:pointer; }
+#auschritte li > button:disabled { opacity:.3; }
+#aupalette { margin-top:8px; }
+
 /* System */
 #v-einstellungen { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); align-content:start; align-items:start; }
 .kspalte, #konfigfelder { display:contents; }

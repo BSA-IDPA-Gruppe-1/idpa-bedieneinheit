@@ -178,6 +178,7 @@ function zustandText(s) {
   if (!s.freigegeben) return "bereit";
   if (s.zustand === "Rückkehr") return "Rückkehr";
   if (s.zustand === "Erkundung") return "Erkundung";
+  if (s.zustand === "Automation") return "Automation";
   return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
 }
 
@@ -235,7 +236,7 @@ function ptzZeigen() {
 function schieberAnzeigen(s) {
   const frei = s.freigegeben && !s.anderes_geraet;
   const fahrt = s.zustand && s.zustand !== "Stillstand";
-  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" || s.zustand === "Erkundung" ? s.zustand : fahrt ? "fährt" : "freigegeben";
+  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" || s.zustand === "Erkundung" || s.zustand === "Automation" ? s.zustand : fahrt ? "fährt" : "freigegeben";
   document.querySelectorAll(".schieber").forEach(el => {
     el.hidden = !!frei;
     el.classList.toggle("gesperrt", !!s.anderes_geraet);
@@ -377,6 +378,7 @@ function anzeigen(n) {
   einsatzAnzeigen(s);
   gesamtAnzeigen(s);
   erkundungAnzeigen(s);
+  automationAnzeigen(s);
   statusleiste(s);
   speicherAnzeigen(s);
   lidarAnzeigen(s);
@@ -1267,7 +1269,7 @@ $("asgok").onclick = async () => {
 function kopfhoehe() {
   document.documentElement.style.setProperty("--kopf", $("kopfzeile").offsetHeight + "px");
 }
-const TABS = ["fahren", "kamera", "lidar", "daten", "einstellungen"];
+const TABS = ["fahren", "kamera", "lidar", "automation", "daten", "einstellungen"];
 function tabWechseln(name) {
   if (!TABS.includes(name)) name = "fahren";
   loslassen();
@@ -1288,9 +1290,172 @@ function tabWechseln(name) {
   radarZeichnen();
   stromStart();
   if (tab === "daten") dateienHolen();
+  if (tab === "automation") auHolen();
   if (tab === "einstellungen") { konfigHolen(); konfigFelder(); checkHolen(); ereignisseZeigen(); cpuZeichnen(); }
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => tabWechseln(b.dataset.tab));
+
+// ---------- Automation: eigene Abläufe zusammenstellen und starten ----------
+// Muss zu ARTEN in automation.py passen. Felder: [Name, Beschriftung, Einheit, Minimum, Maximum, Standard, Schritt]
+const AU_ARTEN = {
+  fahren: ["Fahren", [["cm", "Strecke (minus = rückwärts)", "cm", -500, 500, 50, 10]]],
+  bis_hindernis: ["Fahren bis Hindernis", [["abstand_cm", "Abstand", "cm", 15, 200, 40, 5]]],
+  drehen: ["Drehen", [["grad", "Winkel (minus = links)", "°", -360, 360, 90, 15]]],
+  warten: ["Warten", [["s", "Dauer", "s", 1, 300, 3, 1]]],
+  kamera: ["Kamera ausrichten", [["schwenken", "Schwenken", "°", -90, 90, 0, 5], ["neigen", "Neigen", "°", -45, 45, 0, 5]]],
+  foto: ["Foto", []], video_start: ["Video starten", []], video_stopp: ["Video stoppen", []],
+  karte: ["LiDAR-Karte messen", []], markierung: ["Markierung", []],
+  wache: ["Wache halten", [["minuten", "Dauer", "min", 1, 30, 5, 1]]],
+  rueckkehr: ["Zurück zum Startpunkt", []], erkunden: ["Raum selbst erfassen", []],
+};
+const AU_SCHLUSS = ["rueckkehr", "erkunden"];
+const auS = (art, w) => Object.assign({art}, w);
+const AU_VORLAGEN = [
+  {name: "Rundumfoto", info: "Dreht sich einmal im Kreis und macht alle 60° ein Foto.", tempo: 25, wiederholen: 6, hindernis: "warten",
+   schritte: [auS("foto"), auS("drehen", {grad: 60})]},
+  {name: "Hohlraum prüfen", info: "Fährt bis zum nächsten Hindernis, fotografiert, misst die Karte und kommt zurück.", tempo: 20, wiederholen: 1, hindernis: "warten",
+   schritte: [auS("video_start"), auS("bis_hindernis", {abstand_cm: 40}), auS("video_stopp"), auS("foto"), auS("karte"), auS("rueckkehr")]},
+  {name: "Patrouille", info: "Fährt 1 m hin und her und schaut an beiden Enden um sich.", tempo: 25, wiederholen: 3, hindernis: "warten",
+   schritte: [auS("fahren", {cm: 100}), auS("kamera", {schwenken: -45, neigen: 0}), auS("foto"), auS("kamera", {schwenken: 45, neigen: 0}), auS("foto"),
+              auS("kamera", {schwenken: 0, neigen: 0}), auS("drehen", {grad: 180}), auS("fahren", {cm: 100}), auS("drehen", {grad: 180})]},
+  {name: "Wache", info: "Steht still. Bewegt sich etwas in der Nähe, dreht die Kamera hin und macht ein Foto.", tempo: 25, wiederholen: 1, hindernis: "warten",
+   schritte: [auS("kamera", {schwenken: 0, neigen: 0}), auS("wache", {minuten: 5})]},
+];
+let auDaten = null, auEntwurf = null;
+function auEl(tag, klasse, text) {
+  const e = document.createElement(tag);
+  if (klasse) e.className = klasse;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function auSchrittText(s) {
+  const [titel, felder] = AU_ARTEN[s.art] || [s.art, []];
+  if (s.art === "fahren") return Math.abs(s.cm) + " cm " + (s.cm < 0 ? "zurück" : "vor");
+  if (s.art === "drehen") return Math.abs(s.grad) + "° " + (s.grad < 0 ? "links" : "rechts");
+  return titel + (felder.length === 1 ? " " + s[felder[0][0]] + " " + felder[0][2] : "");
+}
+function auKurz(a) {
+  return a.schritte.map(auSchrittText).join(" · ") + (a.wiederholen > 1 ? " · " + a.wiederholen + " Durchgänge" : "");
+}
+async function auHolen() {
+  try {
+    const a = await fetch("/api/automation?client=" + CLIENT, {cache: "no-store"});
+    auDaten = a.ok ? await a.json() : null;
+  } catch (e) { auDaten = null; }
+  auMalen();
+}
+function auMalen() {
+  const alt = status && status.automation === undefined;      // Fahrzeug noch ohne Automation
+  const h = $("auhinweis");
+  h.textContent = alt ? "Auf dem Fahrzeug fehlt die Automation noch. Zuerst automation.sh einspielen." :
+    !auDaten ? "Automationen nicht geladen: keine Verbindung." : auDaten.fehler ? auDaten.fehler :
+    !auDaten.front_gemessen ? "Abstand von der LiDAR-Mitte bis zur Front und zum Heck ist noch nicht gemessen, gerechnet wird mit 25 cm. Unter System > Kollisionsschutz eintragen." : "";
+  h.hidden = !h.textContent;
+  $("auneu").disabled = !auDaten;
+  const ziel = $("aueigene"); ziel.textContent = "";
+  const liste = auDaten ? auDaten.automationen : [];
+  if (!liste.length) ziel.append(auEl("p", "klein", "Noch keine. Mit «Neue Automation» oder einer Vorlage beginnen."));
+  for (const a of liste) {
+    const z = auEl("div", "auzeile"), p = auEl("div", "pillen");
+    const start = auEl("button", "pille weiss austart", "Starten"), aendern = auEl("button", "pille", "Ändern"), weg = auEl("button", "pille", "Löschen");
+    start.onclick = () => auStarten(a);
+    aendern.onclick = () => auOeffnen(a);
+    weg.onclick = async () => {
+      if (await bestaetigen("Automation löschen", "«" + a.name + "» wird gelöscht.", "Löschen") && await apiFehler("/api/automation", {aktion: "loeschen", id: a.id})) auHolen();
+    };
+    p.append(start, aendern, weg);
+    z.append(auEl("b", "", a.name), auEl("p", "klein", auKurz(a)), p); ziel.append(z);
+  }
+  const v = $("auvorlagen"); v.textContent = "";
+  for (const a of AU_VORLAGEN) {
+    const z = auEl("div", "check"), t = auEl("div", "", a.name), b = auEl("button", "pille", "Öffnen");
+    t.append(auEl("div", "klein", a.info)); b.disabled = !auDaten;
+    b.onclick = () => auOeffnen(Object.assign({}, a, {id: null}));
+    z.append(t, b); v.append(z);
+  }
+  if (status) automationAnzeigen(status);
+}
+async function auStarten(a) {
+  const heim = a.schritte[a.schritte.length - 1].art === "rueckkehr", raum = a.schritte[a.schritte.length - 1].art === "erkunden";
+  const bewegt = a.schritte.some(s => ["fahren", "bis_hindernis", "drehen", "rueckkehr", "erkunden"].includes(s.art));
+  if (!await bestaetigen("«" + a.name + "» starten",
+      (bewegt ? "Das Fahrzeug fährt jetzt selbst. " : "") + (heim ? "Der Startpunkt für die Rückkehr wird hier neu gesetzt. " : "") +
+      (raum ? "Die bisherige Gesamtkarte wird am Schluss ersetzt. " : "") +
+      "App offen lassen. Stoppen: Knopf, Joystick oder Not-Stopp.", bewegt ? "Losfahren" : "Starten")) return;
+  apiFehler("/api/automation", {aktion: "start", id: a.id});
+}
+function automationAnzeigen(s) {
+  const l = s.automation, frei = s.freigegeben && !s.anderes_geraet, belegt = !!l || s.zustand === "Rückkehr" || !!s.erkundung;
+  document.querySelectorAll(".austart").forEach(b => { b.disabled = !frei || belegt; b.title = frei ? "" : "Zuerst im Bereich Fahren freigeben"; });
+  $("auerkunden").disabled = $("ferkunden").disabled || !!l;
+  $("auerkunden").textContent = s.erkundung ? "Stoppen" : "Starten";
+  $("auzurueck").disabled = $("fzurueck").disabled || !!l;
+  $("auzurueck").textContent = s.zustand === "Rückkehr" ? "Stoppen" : "Starten";
+  $("aulauf").hidden = !l;
+  if (!l) return;
+  $("aulaufname").textContent = l.name;
+  $("aulaufschritt").textContent = "Schritt " + l.schritt + " von " + l.von + (l.runden > 1 ? ", Durchgang " + l.runde + " von " + l.runden : "");
+  $("aulauftext").textContent = l.text;
+  $("aulaufbalken").style.left = "0";
+  $("aulaufbalken").style.width = ((l.runde - 1) * l.von + l.schritt - 1) / (l.runden * l.von) * 100 + "%";
+  $("aulaufstopp").disabled = !!s.anderes_geraet;
+}
+$("aulaufstopp").onclick = () => senden("/api/automation", {aktion: "stopp"});
+$("auerkunden").onclick = () => $("ferkunden").click();
+$("auzurueck").onclick = () => $("fzurueck").click();
+$("auneu").onclick = () => auOeffnen({id: null, name: "", tempo: 25, wiederholen: 1, hindernis: "warten", schritte: []});
+
+function auOeffnen(a) {
+  auEntwurf = JSON.parse(JSON.stringify(a));
+  $("autitel").textContent = a.id ? "Automation ändern" : "Neue Automation";
+  $("auname").value = a.name; $("autempo").value = a.tempo; $("aumal").value = a.wiederholen; $("auhindernis").value = a.hindernis;
+  $("auliste").hidden = true; $("aueditor").hidden = false; $("v-automation").scrollTop = 0;
+  auSchritteMalen();
+}
+function auSchliessen() { auEntwurf = null; $("auliste").hidden = false; $("aueditor").hidden = true; }
+$("auzu").onclick = auSchliessen;
+function auSymbolKnopf(symbol, text, tun, aus) {
+  const b = auEl("button"); b.innerHTML = '<svg class="s"><use href="#' + symbol + '"/></svg>';
+  b.setAttribute("aria-label", text); b.title = text; b.disabled = !!aus; b.onclick = tun;
+  return b;
+}
+function auSchritteMalen() {
+  const ol = $("auschritte"), ss = auEntwurf.schritte; ol.textContent = "";
+  ss.forEach((s, i) => {
+    const li = auEl("li"), was = auEl("div", "was", AU_ARTEN[s.art][0]), werte = auEl("div", "werte");
+    for (const [feld, text, einheit, min, max, standard, schritt] of AU_ARTEN[s.art][1]) {
+      const l = auEl("label", "", text), e = document.createElement("input");
+      e.type = "number"; e.min = min; e.max = max; e.step = schritt; e.value = s[feld];
+      e.oninput = () => { s[feld] = e.value === "" ? null : Number(e.value); };
+      l.append(e, einheit); werte.append(l);
+    }
+    if (werte.childNodes.length) was.append(werte);
+    const tausch = d => { [ss[i], ss[i + d]] = [ss[i + d], ss[i]]; auSchritteMalen(); };
+    const nr = i + 1;
+    li.append(auEl("span", "nr", nr + "."), was, auSymbolKnopf("i-hoch", "Schritt " + nr + " nach oben", () => tausch(-1), i === 0),
+      auSymbolKnopf("i-runter", "Schritt " + nr + " nach unten", () => tausch(1), i === ss.length - 1),
+      auSymbolKnopf("i-minus", "Schritt " + nr + " entfernen", () => { ss.splice(i, 1); auSchritteMalen(); }));
+    ol.append(li);
+  });
+  $("auanzahl").textContent = ss.length ? ss.length + " von höchstens 30" : "Noch keine Schritte";
+  const p = $("aupalette"); p.textContent = "";
+  for (const [art, [titel, felder]] of Object.entries(AU_ARTEN)) {
+    const b = auEl("button", "pille", titel);
+    b.disabled = ss.length >= 30 || (AU_SCHLUSS.includes(art) && ss.some(s => AU_SCHLUSS.includes(s.art)));
+    b.onclick = () => {
+      const neu = auS(art, Object.fromEntries(felder.map(f => [f[0], f[5]])));
+      const letzter = ss[ss.length - 1];
+      if (letzter && AU_SCHLUSS.includes(letzter.art)) ss.splice(ss.length - 1, 0, neu); else ss.push(neu);   // Rückkehr und Erkundung bleiben am Schluss
+      auSchritteMalen();
+    };
+    p.append(b);
+  }
+}
+$("auspeichern").onclick = async () => {
+  const a = Object.assign({}, auEntwurf, {name: $("auname").value, tempo: Number($("autempo").value),
+                                          wiederholen: Number($("aumal").value), hindernis: $("auhindernis").value});
+  if (await apiFehler("/api/automation", {aktion: "speichern", automation: a})) { auSchliessen(); auHolen(); hinweis("Gespeichert: " + a.name.trim()); }
+};
 
 // ---------- LiDAR Radar (F07) ----------
 let lidarNr = -1, lidarPunkte = [], kartePunkte = [], bereich = 5000;
@@ -1319,7 +1484,7 @@ function radarMalen(c, reichweite, mini, a) {
   const ox = m + v.x * f, oy = m + v.y * f;
   const e = mini ? g / 240 : f;                 // eine Linienbreite
   const k0 = status && status.kollision || {};
-  const warn = k0.warnung_mm || 300, stopp = k0.stopp_mm || 150;
+  const warn = (k0.warnung_mm || 300) + (k0.front_mm || 0), stopp = (k0.stopp_mm || 150) + (k0.front_mm || 0);
   rc.clearRect(0, 0, g, g);
   rc.strokeStyle = "#222"; rc.lineWidth = Math.max(1, e);
   rc.fillStyle = "#8a8a8a"; rc.font = (14 * f) + "px system-ui";
@@ -1455,13 +1620,13 @@ function bogenMalen() {
   }
   // Kreisbogen über die ganze Bildbreite, Scheitel in der Mitte
   const hub = h - 14, radius = (b * b / 4 + hub * hub) / (2 * hub), mx = b / 2, my = h - 6 + radius - hub;
-  const halb = Math.asin(b / 2 / radius), k = status.kollision;
+  const halb = Math.asin(b / 2 / radius), k = status.kollision, front = k.front_mm || 0;
   nah.forEach((d, n) => {
     const a0 = -Math.PI / 2 - halb + (n + 0.04) / faecher * 2 * halb, a1 = -Math.PI / 2 - halb + (n + 0.96) / faecher * 2 * halb;
     rc.beginPath(); rc.arc(mx, my, radius, a0, a1);
     const frei = !isFinite(d) || d > 3000;
-    rc.lineWidth = frei ? 2 : d < k.warnung_mm ? 10 : 4 + 4 * (1 - d / 3000);
-    rc.strokeStyle = frei ? "rgba(255,255,255,.25)" : d < k.stopp_mm ? "#E10600" : d < k.warnung_mm ? "#F5B400" : "rgba(255,255,255,.85)";
+    rc.lineWidth = frei ? 2 : d < k.warnung_mm + front ? 10 : 4 + 4 * (1 - d / 3000);
+    rc.strokeStyle = frei ? "rgba(255,255,255,.25)" : d < k.stopp_mm + front ? "#E10600" : d < k.warnung_mm + front ? "#F5B400" : "rgba(255,255,255,.85)";
     rc.stroke();
   });
 }
@@ -1674,7 +1839,7 @@ async function darstellungSetzen(d3) {
 function lidar3dZeichnen() {
   if (!l3d) return;
   const k0 = status && status.kollision || {};
-  const daten = {modus: kartenmodus, reichweite: bereich, warn: k0.warnung_mm || 300, stopp: k0.stopp_mm || 150, punkte: [], standorte: [], farben: farbmodus,
+  const daten = {modus: kartenmodus, reichweite: bereich, warn: (k0.warnung_mm || 300) + (k0.front_mm || 0), stopp: (k0.stopp_mm || 150) + (k0.front_mm || 0), punkte: [], standorte: [], farben: farbmodus,
     spur: spurPunkte(), mess: mess.an ? mess.punkte : [], messAn: mess.an, nah: nahAn && kartenmodus === "live" ? nahGrenze : 0, blink: blinkAn()};
   if (kartenmodus === "gesamt") {
     if (gesamtDaten) {
@@ -1788,7 +1953,7 @@ function naechstesZeigen() {
   let nah = null;
   for (const p of lidarPunkte) if (!nah || p[1] < nah[1]) nah = p;
   const k0 = status && status.kollision || {};
-  const warn = k0.warnung_mm || 300, stopp = k0.stopp_mm || 150;
+  const warn = (k0.warnung_mm || 300) + (k0.front_mm || 0), stopp = (k0.stopp_mm || 150) + (k0.front_mm || 0);
   $("nahwert").textContent = !nah ? "–" : nah[1] >= 1000 ? komma(nah[1] / 1000, 2) + " m" : Math.round(nah[1] / 10) + " cm";
   const grad = nah ? Math.round(((nah[0] / 10 + 540) % 360) - 180) : 0;
   $("nahtext").textContent = !nah ? "Keine Messpunkte" : Math.abs(grad) < 8 ? "Direkt vorne" : Math.abs(grad) > 172 ? "Direkt hinten" : Math.abs(grad) + "° " + (grad > 0 ? "rechts" : "links");

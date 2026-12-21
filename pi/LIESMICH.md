@@ -122,3 +122,30 @@ Einspielen (Fahrzeug aufgebockt, beide Regler ausgeschaltet):
 
 Das Skript baut fehlende frühere Teile aus `fahren_einspielen.py` mit ein, legt eine Sicherung an und startet
 `fahrzeug.py` neu. Fernmodus zum Testen: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/neu/
+
+# Automation (21.12.2026), nur in der Simulation getestet
+
+Neuer Bereich «Automation» in der App: eigene Abläufe aus Schritten zusammenstellen, speichern und starten.
+Schritte: Fahren, Fahren bis Hindernis, Drehen, Warten, Kamera ausrichten, Foto, Video, LiDAR-Karte, Markierung,
+Wache halten, am Schluss Rückkehr oder Raum selbst erfassen. Vorlagen: Rundumfoto, Hohlraum prüfen, Patrouille, Wache.
+
+**Sicherheit:** nur mit Freigabe und LiDAR. Joystick, Stopp, Not-Stopp und Signalverlust brechen sofort ab.
+App offen und im Vordergrund lassen, sonst stoppt der Watchdog den Ablauf.
+
+**Genauigkeit:** kein Radsensor. Nach jeder Fahrt und Drehung vergleicht das Programm den LiDAR-Scan mit dem vorher,
+bessert nach und merkt sich, wie weit das Fahrzeug wirklich fährt und dreht. Das verbessert auch die Rückkehr.
+In langen, glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie nur geschätzt.
+
+## Reihenfolge am Fahrzeug
+1. `fluessig.sh` einspielen und testen.
+2. Fahrzeug aufgebockt, beide Regler ausgeschaltet, auf dem Pi:
+
+       cd ~
+       curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/automation/pi/automation.sh
+       bash automation.sh
+
+3. Abstand LiDAR-Mitte bis Kameraspitze und bis Heck messen, in der App unter System > Kollisionsschutz eintragen.
+   Danach zählen Sperre und Warnung ab der Front. Die Sperre dann bei 15 cm und die Warnung bei 30 cm lassen.
+4. Aufgebockt starten und jeden Abbruch prüfen (Joystick, Stopp, Not-Stopp). Dann am Boden mit «Fahren 50 cm» beginnen.
+
+Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/
