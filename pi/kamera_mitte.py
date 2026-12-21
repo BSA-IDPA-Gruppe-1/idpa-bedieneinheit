@@ -13,8 +13,8 @@ ZEILEN_KONST = (
     "# Kamera-Mitte (Trimm): um so viele Grad steht die Kamera in der Mitte-Stellung\n"
     "# gedreht, damit sie trotz schräg montiertem Servohorn gerade nach vorne schaut.\n"
     "# In der App unter Einstellungen > Kamera einstellbar.\n"
-    "SCHWENKEN_MITTE = 0\n"
-    "NEIGEN_MITTE = 0\n"
+    "SCHWENKEN_MITTE = 23   # am Fahrzeug eingestellt 21.12.2026\n"
+    "NEIGEN_MITTE = 15      # am Fahrzeug eingestellt 21.12.2026\n"
 )
 ZEILEN_SCHEMA = (
     '    "schwenken_mitte": (SCHWENKEN_MITTE, -45, 45, 1, "Mitte Schwenken (Trimm)", "°", "Kamera"),\n'
