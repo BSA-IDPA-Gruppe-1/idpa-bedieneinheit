@@ -468,10 +468,13 @@ body.tasten #joy { display:none; }
   #ffeld { grid-area:feld; }
   .tempobox { grid-area:tempo; justify-self:center; }
   #faktionen { grid-area:akt; align-self:start; justify-self:center; display:grid; grid-template-columns:repeat(2, 56px); }
+  #faktionen { gap:6px; grid-template-columns:repeat(2, 44px); }   /* 8 Knöpfe: Platz für das Steuerkreuz darunter */
+  #faktionen .rund, #fart { width:44px; height:44px; }
   #fart { grid-area:art; justify-self:center; }
   #joy { width:136px; height:136px; }
   #knauf { width:56px; height:56px; margin:-28px; }
-  .schieber span { font-size:12px; padding-left:44px; }
+  .schieber { justify-content:flex-start; }
+  .schieber span { font-size:11px; letter-spacing:-.01em; padding-left:56px; padding-right:6px; overflow:hidden; text-overflow:ellipsis; }   /* Text nicht unter dem Griff */
   #einblmenu { right:calc(100% + 8px); top:0; bottom:auto; }
   #fhudlinks, #fzeit { display:none; }
   #feinsatzbox { top:4px; }

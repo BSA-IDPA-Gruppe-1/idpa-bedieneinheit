@@ -169,6 +169,7 @@ function zustandText(s) {
   if (s.anderes_geraet) return "anderes Gerät steuert";
   if (s.signalverlust) return "Signalverlust";
   if (!s.freigegeben) return "bereit";
+  if (s.zustand === "Rückkehr") return "Rückkehr";
   return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
 }
 
@@ -226,7 +227,7 @@ function ptzZeigen() {
 function schieberAnzeigen(s) {
   const frei = s.freigegeben && !s.anderes_geraet;
   const fahrt = s.zustand && s.zustand !== "Stillstand";
-  const etikett = s.signalverlust ? "Signalverlust" : fahrt ? "fährt" : "freigegeben";
+  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" ? "Rückkehr" : fahrt ? "fährt" : "freigegeben";
   document.querySelectorAll(".schieber").forEach(el => {
     el.hidden = !!frei;
     el.classList.toggle("gesperrt", !!s.anderes_geraet);
@@ -294,7 +295,7 @@ function anzeigen(n) {
   $("ftempominus").disabled = s.tempo <= s.tempo_min || s.anderes_geraet;
   $("ftempoplus").disabled = s.tempo >= s.tempo_max || s.anderes_geraet;
   $("cpu").textContent = s.cpu === "" ? "–" : s.cpu + " °C";
-  $("rueckkehr").textContent = s.rueckkehr_aktiv ? s.fahrtenbuch_s + " s Weg gespeichert" : "ausgeschaltet";
+  rueckkehrAnzeigen(s);
   if (!kameraAktiv) {
     $("schwenken").min = s.schwenken_grenzen[0]; $("schwenken").max = s.schwenken_grenzen[1];
     $("neigen").min = s.neigen_grenzen[0]; $("neigen").max = s.neigen_grenzen[1];
@@ -543,7 +544,36 @@ function statusDetail() {
 $("statusleiste").onclick = statusDetail;
 $("statusleiste").addEventListener("keydown", e => { if (e.key === "Enter") statusDetail(); });
 $("fhindernis").onclick = () => senden("/api/hindernismodus", {an: status.kollision.zustand !== "hindernismodus"});
-$("ausgangsort").onclick = () => senden("/api/ausgangsort", {});
+// Rückkehr zum Startpunkt (F02)
+function rueckkehrAnzeigen(s) {
+  const weg = s.rueckweg_m === undefined ? null : s.rueckweg_m;
+  const laeuft = s.zustand === "Rückkehr";
+  const frei = s.freigegeben && !s.anderes_geraet;
+  $("rueckkehr").textContent = (weg === null ? "–" : "Weg " + komma(weg) + " m gespeichert") +
+    " · bei Signalverlust " + (s.rueckkehr_aktiv ? "an" : "aus");
+  $("fzurueck").disabled = !frei || (!laeuft && !(weg > 0));
+  $("fzurueck").classList.toggle("warn", laeuft);
+  $("fzurueck").setAttribute("aria-pressed", laeuft);
+  const text = laeuft ? "Rückkehr stoppen" : "Zurück zum Startpunkt" + (weg ? " (" + komma(weg) + " m)" : "");
+  $("fzurueck").setAttribute("aria-label", text); $("fzurueck").title = text;
+  $("fstart").disabled = !!s.anderes_geraet || laeuft;
+  $("ausgangsort").disabled = !!s.anderes_geraet || laeuft;
+}
+async function startpunktSetzen() {
+  if (status && status.rueckweg_m > 0.2 &&
+      !await bestaetigen("Neuer Startpunkt", "Das Fahrzeug steht jetzt am Startpunkt. Der bisher gespeicherte Weg (" +
+                         komma(status.rueckweg_m) + " m) wird gelöscht.", "Startpunkt setzen")) return;
+  await senden("/api/ausgangsort", {});
+}
+$("ausgangsort").onclick = $("fstart").onclick = startpunktSetzen;
+$("fzurueck").onclick = async () => {
+  if (!status) return;
+  if (status.zustand === "Rückkehr") { senden("/api/rueckkehr", {aktion: "stopp"}); return; }
+  if (!await bestaetigen("Zurück zum Startpunkt",
+      "Das Fahrzeug fährt den gespeicherten Weg (" + komma(status.rueckweg_m || 0) + " m) selbst zurück und weicht " +
+      "Hindernissen aus. Joystick, Not-Stopp oder dieser Knopf brechen sofort ab.", "Losfahren")) return;
+  await senden("/api/rueckkehr", {aktion: "start"});
+};
 function tempoAendern(d) { if (status) senden("/api/tempo", {tempo: (status.tempo + d) / 100}); }
 $("ftempominus").onclick = () => tempoAendern(-5);
 $("ftempoplus").onclick = () => tempoAendern(5);

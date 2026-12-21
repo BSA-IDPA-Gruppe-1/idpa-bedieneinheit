@@ -8,3 +8,75 @@ Auf dem Pi (Remote Shell) tippen:
 
 Das Skript legt eine Sicherung `~/sicherung_<Datum>_kamjoy` an, prüft zuerst, ob der Patch passt,
 und fragt vor jedem Schritt (Dateien ersetzen, Hardware-PWM in config.txt, Neustart).
+
+# Feiner fahren (21.12.2026)
+
+## Ursache: gpiozero gab ein grobes Reglersignal aus
+
+Mit `pi/pulsmessung.c` (liest die Pins nur, über /dev/gpiomem0) am Pi gemessen:
+
+| Ansteuerung | Soll 1500 us | Soll 1600 us | Streuung |
+|---|---|---|---|
+| fahrzeug.py über gpiozero (GPIO27/24) | rund 1400 us | – | 11 bis 17 us |
+| lgpio.tx_pwm direkt (GPIO17, Test) | 1498,6 us | – | 1,7 us |
+| lgpio.tx_servo direkt (GPIO17, Test) | 1500,1 us | 1599,2 us | 7 bis 9 us |
+
+gpiozero rundete die Pulslänge auf ganze Prozent der 20-ms-Periode, also auf 200-us-Stufen.
+Jeder Regler kannte dadurch nur drei Werte: rund 1400 us (das lernte er beim Einschalten als
+Neutral), 1600 us (voll vorwärts) und 1200 us (voll rückwärts). Daher kamen alle Fehler:
+nur geradeaus, 45° oder 90°; 25 % und 60 % gleich schnell; nur ein Ruck (Doppeltipp 1350 us
+wurde zu 1200 us); später «erst ab 25 % und dann nicht schneller».
+
+## Was `fahren_einspielen.py` einbaut (Diff: `fahren.patch`)
+
+1. **Regler über lgpio:** Die Regler bekommen ihr Signal direkt von `lgpio.tx_pwm`, auf
+   Bruchteile von us genau. Fällt lgpio aus, nimmt das Programm gpiozero als Ersatz.
+2. **Regler-Kennlinie:** «Anlaufwert der Regler» und «Regler voll bei» (App, Einstellungen →
+   Fahren). Standard 0 % und 100 %, also keine Umrechnung. Nur einstellen, wenn der Regler
+   bei kleinen Werten nicht anläuft oder oben nicht mehr schneller wird.
+3. **Lenkdämpfung** (80 %): je weiter nach vorne, desto sanfter die Kurve; ganz seitlich dreht
+   er weiterhin voll.
+4. **Freigabe nach Signalverlust:** Steuergerät länger als 10 s weg → Freigabe aufgehoben, ein
+   anderes Gerät kann neu freigeben.
+5. Neutralschwelle 4 % → 1 %, Prozentanzeige «Antrieb» zeigt den Anteil des nutzbaren Bereichs.
+6. **Drehtempo mindestens** (35 %, App → Einstellungen → Fahren): Der Drehanteil bekommt
+   mindestens dieses Tempo, geradeaus gilt weiter das eingestellte Tempo. Am Fahrzeug
+   (21.12.) drehte er unter 25 % kaum, weil beim Drehen auf der Stelle alle Räder seitlich
+   rutschen. Simulation: Tempo 10 % → geradeaus 10 %, drehen 35 %.
+
+7. **Rückkehr zum Startpunkt (F02):** zwei neue Knöpfe im Fahrbildschirm.
+   - **Fahne «Startpunkt setzen»:** Ab hier zeichnet die Fahrspur den Weg auf. Die Freigabe
+     löscht den Weg nicht mehr (sonst wäre er nach einem Signalverlust weg).
+   - **Pfeil «Zurück zum Startpunkt»:** fährt die Wegpunkte (alle 10 cm) rückwärts an, mit
+     Bestätigung. Steht vorne ein Hindernis (unter 30 cm), dreht es zur freieren Seite (LiDAR
+     links/rechts), fährt 30 cm vorbei und peilt den nächsten Wegpunkt an. Joystick, Not-Stopp,
+     Sperren oder der Knopf brechen ab. Ohne LiDAR startet die Rückkehr nicht, fällt er aus,
+     bricht sie ab. 30 s ohne Fortschritt: Abbruch. Nach einem Abbruch geht es beim
+     nächstgelegenen Wegpunkt weiter.
+   - Einstellungen → Fahren: «Tempo der Rückkehr» (30 %) und «Rückkehr bei Signalverlust (F02)»
+     (Standard aus, erst nach Test aufgebockt und Entscheid im Team einschalten).
+   - Grenze: Die Position ist aus den Reglersignalen geschätzt (kein Radsensor). Weil Hin- und
+     Rückweg mit derselben Schätzung rechnen, heben sich Fehler grösstenteils auf, der Endpunkt
+     stimmt aber nur ungefähr, besonders nach Ausweichmanövern und auf rutschigem Boden.
+   - Simulation: Kurvenfahrt 0,7 m und zurück, Abbruch und Neustart, Hindernis 20 cm auf dem
+     Rückweg (ausgewichen, Startpunkt erreicht), Abbruch per Joystick, Knopf und Not-Stopp.
+
+## Einspielen
+
+**Wichtig:** Die Regler lernen Neutral beim Einschalten. Mit dem alten Signal haben sie
+rund 1400 us als Neutral gelernt. Nach der Umstellung ist Neutral wirklich 1500 us, das wäre
+für einen noch eingeschalteten Regler schon «Gas». Darum:
+
+    cd ~
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/fahren_einspielen.py
+    python3 fahren_einspielen.py --pruefen     # nur prüfen
+    python3 fahren_einspielen.py               # einbauen, mit Sicherung
+    # App-Dateien (Knöpfe): index.html, app.js, app.css aus pi/ nach ~/static/ kopieren
+
+1. **Beide Regler ausschalten.**
+2. `fahrzeug.py` neu starten.
+3. Kontrolle: `gcc -O2 -o /tmp/pw pulsmessung.c -lm && /tmp/pw 27 && /tmp/pw 24` zeigt im
+   Neutral rund 1500 us bei wenigen us Streuung.
+4. **Regler wieder einschalten** (3 kurze Piepser für 3S LiPo, dann ein langer), aufgebockt testen.
+
+Am Fahrzeug (21.12.): mit lgpio im Stillstand 1506/1507 us; Geschwindigkeitsstufen geradeaus funktionieren.
