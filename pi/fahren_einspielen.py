@@ -16,6 +16,8 @@ IDPA Gruppe 1, 21.12.2026
    200-us-Stufen (gemessen 21.12.2026). Neu steuert lgpio.tx_pwm die Regler direkt.
    WICHTIG: Danach lernen die Regler Neutral neu. Vor dem Neustart von fahrzeug.py
    beide Regler AUSschalten, erst danach wieder ein.
+5. Drehtempo mindestens (35 %): Der Drehanteil bekommt mindestens dieses Tempo, auch wenn
+   das eingestellte Tempo tiefer ist. Am 21.12. drehte das Fahrzeug unter 25 % kaum.
 
 Aufruf:  python3 fahren_einspielen.py            einbauen (mit Sicherung)
          python3 fahren_einspielen.py --pruefen  nur prüfen, nichts ändern
@@ -200,6 +202,30 @@ class Regler:
 """),
 ]
 
+TEIL_DREH = [
+("Konstante Drehtempo",
+"""DREH_FAKTOR = 1.00         # Drehen auf der Stelle relativ zum Tempo
+""", """DREH_FAKTOR = 1.00         # Drehen auf der Stelle relativ zum Tempo
+DREH_TEMPO_MIN = 0.35      # Drehanteil mindestens so stark, auch bei tieferem Tempo. Drehen auf der Stelle
+                           # braucht mehr Kraft als Geradeausfahren (die Räder rutschen seitlich).
+                           # Gemessen 21.12.2026: unter 25 % drehte das Fahrzeug kaum.
+"""),
+("Einstellung Drehtempo",
+"""    "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
+""", """    "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
+    "dreh_tempo_min": (DREH_TEMPO_MIN, 0.1, 1.0, 0.05, "Drehtempo mindestens", "%", "Fahren"),
+"""),
+("Drehanteil",
+"""        self.links.soll = links * tempo
+        self.rechts.soll = rechts * tempo
+""", """        # Vorwärtsanteil mit dem Tempo, Drehanteil mindestens mit dem Drehtempo (nicht in der Testfahrt)
+        vor, dreh = (links + rechts) / 2, (links - rechts) / 2
+        dreh_tempo = tempo if self.testfahrt_bis else max(tempo, konfig["dreh_tempo_min"])
+        self.links.soll = max(-1.0, min(1.0, vor * tempo + dreh * dreh_tempo))
+        self.rechts.soll = max(-1.0, min(1.0, vor * tempo - dreh * dreh_tempo))
+"""),
+]
+
 teile = []
 if "regler_voll" in text:
     print("Regler-Kennlinie und Lenkdämpfung: schon drin.")
@@ -213,6 +239,10 @@ if "class LgpioRegler" in text:
     print("Regler über lgpio: schon drin.")
 else:
     teile += TEIL_PWM
+if "dreh_tempo_min" in text:
+    print("Drehtempo mindestens: schon drin.")
+else:
+    teile += TEIL_DREH
 if not teile:
     sys.exit(f"{datei} enthält alle Änderungen schon. Nichts gemacht.")
 

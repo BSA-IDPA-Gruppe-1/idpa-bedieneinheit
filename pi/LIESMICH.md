@@ -39,6 +39,10 @@ wurde zu 1200 us); später «erst ab 25 % und dann nicht schneller».
 4. **Freigabe nach Signalverlust:** Steuergerät länger als 10 s weg → Freigabe aufgehoben, ein
    anderes Gerät kann neu freigeben.
 5. Neutralschwelle 4 % → 1 %, Prozentanzeige «Antrieb» zeigt den Anteil des nutzbaren Bereichs.
+6. **Drehtempo mindestens** (35 %, App → Einstellungen → Fahren): Der Drehanteil bekommt
+   mindestens dieses Tempo, geradeaus gilt weiter das eingestellte Tempo. Am Fahrzeug
+   (21.12.) drehte er unter 25 % kaum, weil beim Drehen auf der Stelle alle Räder seitlich
+   rutschen. Simulation: Tempo 10 % → geradeaus 10 %, drehen 35 %.
 
 ## Einspielen
 
@@ -57,4 +61,4 @@ für einen noch eingeschalteten Regler schon «Gas». Darum:
    Neutral rund 1500 us bei wenigen us Streuung.
 4. **Regler wieder einschalten** (3 kurze Piepser für 3S LiPo, dann ein langer), aufgebockt testen.
 
-Getestet: Simulationsmodus und Signalmessung am Pi. Fahrverhalten am Fahrzeug noch offen.
+Am Fahrzeug (21.12.): mit lgpio im Stillstand 1506/1507 us; Geschwindigkeitsstufen geradeaus funktionieren.

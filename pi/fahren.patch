@@ -1,6 +1,6 @@
 --- fahrzeug.py
 +++ fahrzeug.py
-@@ -94,7 +94,8 @@
+@@ -94,15 +94,25 @@
                             # False setzen, dann fährt die Seite ohne 0,2 s Verzögerung an.
  TIPP_ZEIT = 0.10           # s pro Schritt: Bremsen, Neutral, dann Rückwärts
  TIPP_WERT = 0.30           # Stärke des Bremsimpulses (0.3 = 1350 us)
@@ -10,8 +10,12 @@
  
  # Fahren
  TEMPO_START = 0.30         # 30 % Vollausschlag
-@@ -103,6 +104,12 @@
+ TEMPO_MIN = 0.10
+ TEMPO_MAX = 0.60           # Begrenzung für Tests, im fertigen Fahrzeug bis 1.00
  DREH_FAKTOR = 1.00         # Drehen auf der Stelle relativ zum Tempo
++DREH_TEMPO_MIN = 0.35      # Drehanteil mindestens so stark, auch bei tieferem Tempo. Drehen auf der Stelle
++                           # braucht mehr Kraft als Geradeausfahren (die Räder rutschen seitlich).
++                           # Gemessen 21.12.2026: unter 25 % drehte das Fahrzeug kaum.
  RAMPE = 2.5                # Anstieg pro Sekunde (0 auf 60 % in 0,24 s), schont Sicherung F1
  JOYSTICK_TOTZONE = 0.08    # Ausschlag darunter gilt als Mitte
 +LENK_DAEMPFUNG = 0.80      # Lenkanteil beim Fahren dämpfen: 0 = wie bisher, 0.8 = bei vollem
@@ -23,17 +27,18 @@
  
  # Kollisionsschutz (nur vorwärts, rückwärts und drehen bleiben immer möglich)
  KOLLISION_WARNUNG_MM = 300   # gelbe Warnung
-@@ -1287,6 +1294,9 @@
+@@ -1287,6 +1297,10 @@
      # Name: Standard, Minimum, Maximum, Schritt, Titel, Einheit, Gruppe
      "tempo_max": (TEMPO_MAX, 0.1, 1.0, 0.05, "Tempo höchstens", "%", "Fahren"),
      "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
++    "dreh_tempo_min": (DREH_TEMPO_MIN, 0.1, 1.0, 0.05, "Drehtempo mindestens", "%", "Fahren"),
 +    "lenk_daempfung": (LENK_DAEMPFUNG, 0.0, 1.0, 0.05, "Lenkdämpfung beim Fahren", "%", "Fahren"),
 +    "anlauf": (ANLAUF, 0.0, 0.3, 0.01, "Anlaufwert der Regler", "%", "Fahren"),
 +    "regler_voll": (REGLER_VOLL, 0.1, 1.0, 0.01, "Regler voll bei", "%", "Fahren"),
      "trimm_links": (TRIMM_LINKS, 0.5, 1.0, 0.01, "Trimm links", "%", "Fahren"),
      "trimm_rechts": (TRIMM_RECHTS, 0.5, 1.0, 0.01, "Trimm rechts", "%", "Fahren"),
      "kollision_warnung_mm": (KOLLISION_WARNUNG_MM, 150, 1000, 10, "Warnung unter", "mm", "Kollisionsschutz"),
-@@ -1332,6 +1342,8 @@
+@@ -1332,6 +1346,8 @@
      def _zusammen_pruefen(werte):
          if werte["kollision_stopp_mm"] >= werte["kollision_warnung_mm"]:
              raise ValueError("Die Sperre muss unter der Warnung liegen")
@@ -42,7 +47,7 @@
  
      def laden(self):
          self._werte_laden()
-@@ -1535,7 +1547,10 @@
+@@ -1535,7 +1551,10 @@
      """Joystick zu Antrieb, x rechts positiv, y vorwärts positiv, jeweils -1 bis 1.
  
      Totzone und quadratische Kennlinie für feines Fahren bei kleinen Ausschlägen,
@@ -54,7 +59,7 @@
      def kennlinie(wert):
          wert = max(-1.0, min(1.0, float(wert)))
          betrag = abs(wert)
-@@ -1543,7 +1558,9 @@
+@@ -1543,7 +1562,9 @@
              return 0.0
          anteil = (betrag - JOYSTICK_TOTZONE) / (1.0 - JOYSTICK_TOTZONE)
          return math.copysign(anteil * anteil, wert)
@@ -64,7 +69,7 @@
      return max(-1.0, min(1.0, y + x)), max(-1.0, min(1.0, y - x))
  
  
-@@ -1567,6 +1584,72 @@
+@@ -1567,6 +1588,72 @@
      return f"{e.__class__.__name__}: {e}" if str(e) else e.__class__.__name__
  
  
@@ -137,7 +142,7 @@
  class Regler:
      """Ein Fahrtregler QuicRun 1060.
  
-@@ -1579,8 +1662,7 @@
+@@ -1579,8 +1666,7 @@
          self.name = name
          self.invertiert = invertiert
          self.trimm = trimm
@@ -147,7 +152,7 @@
          self.soll = 0.0
          self.ist = 0.0
          self.signal = 0.0
-@@ -1613,6 +1695,11 @@
+@@ -1613,6 +1699,11 @@
              self.ist += max(-schritt, min(schritt, diff))
  
          signal = self.ist * self.trimm * (-1.0 if self.invertiert else 1.0)
@@ -159,7 +164,7 @@
  
          if not DOPPELTIPP or signal >= -TOTBEREICH:
              self.tipp_phase = None
-@@ -1641,7 +1728,8 @@
+@@ -1641,7 +1732,8 @@
  
      def prozent(self):
          """Anteil aus Sicht des Fahrzeugs: positiv vorwärts, auch auf der invertierten Seite."""
@@ -169,7 +174,21 @@
  
      def schliessen(self):
          self._ausgeben(0.0)
-@@ -3690,6 +3778,17 @@
+@@ -3592,8 +3684,11 @@
+             vor, dreh = (links + rechts) / 2, (links - rechts) / 2
+             if vor > 0:           # nur der Vorwärtsanteil fällt weg, drehen bleibt
+                 links, rechts = dreh, -dreh
+-        self.links.soll = links * tempo
+-        self.rechts.soll = rechts * tempo
++        # Vorwärtsanteil mit dem Tempo, Drehanteil mindestens mit dem Drehtempo (nicht in der Testfahrt)
++        vor, dreh = (links + rechts) / 2, (links - rechts) / 2
++        dreh_tempo = tempo if self.testfahrt_bis else max(tempo, konfig["dreh_tempo_min"])
++        self.links.soll = max(-1.0, min(1.0, vor * tempo + dreh * dreh_tempo))
++        self.rechts.soll = max(-1.0, min(1.0, vor * tempo - dreh * dreh_tempo))
+ 
+     def _alles_neutral(self):
+         self.testfahrt_bis = 0.0
+@@ -3690,6 +3785,17 @@
                  self.meldung = "Rückkehr zum Ausgangsort läuft."
                  self.protokoll.schreiben("Rückkehr gestartet", self)
  
