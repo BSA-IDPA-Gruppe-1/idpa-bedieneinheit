@@ -44,6 +44,23 @@ wurde zu 1200 us); später «erst ab 25 % und dann nicht schneller».
    (21.12.) drehte er unter 25 % kaum, weil beim Drehen auf der Stelle alle Räder seitlich
    rutschen. Simulation: Tempo 10 % → geradeaus 10 %, drehen 35 %.
 
+7. **Rückkehr zum Startpunkt (F02):** zwei neue Knöpfe im Fahrbildschirm.
+   - **Fahne «Startpunkt setzen»:** Ab hier zeichnet die Fahrspur den Weg auf. Die Freigabe
+     löscht den Weg nicht mehr (sonst wäre er nach einem Signalverlust weg).
+   - **Pfeil «Zurück zum Startpunkt»:** fährt die Wegpunkte (alle 10 cm) rückwärts an, mit
+     Bestätigung. Steht vorne ein Hindernis (unter 30 cm), dreht es zur freieren Seite (LiDAR
+     links/rechts), fährt 30 cm vorbei und peilt den nächsten Wegpunkt an. Joystick, Not-Stopp,
+     Sperren oder der Knopf brechen ab. Ohne LiDAR startet die Rückkehr nicht, fällt er aus,
+     bricht sie ab. 30 s ohne Fortschritt: Abbruch. Nach einem Abbruch geht es beim
+     nächstgelegenen Wegpunkt weiter.
+   - Einstellungen → Fahren: «Tempo der Rückkehr» (30 %) und «Rückkehr bei Signalverlust (F02)»
+     (Standard aus, erst nach Test aufgebockt und Entscheid im Team einschalten).
+   - Grenze: Die Position ist aus den Reglersignalen geschätzt (kein Radsensor). Weil Hin- und
+     Rückweg mit derselben Schätzung rechnen, heben sich Fehler grösstenteils auf, der Endpunkt
+     stimmt aber nur ungefähr, besonders nach Ausweichmanövern und auf rutschigem Boden.
+   - Simulation: Kurvenfahrt 0,7 m und zurück, Abbruch und Neustart, Hindernis 20 cm auf dem
+     Rückweg (ausgewichen, Startpunkt erreicht), Abbruch per Joystick, Knopf und Not-Stopp.
+
 ## Einspielen
 
 **Wichtig:** Die Regler lernen Neutral beim Einschalten. Mit dem alten Signal haben sie
@@ -54,6 +71,7 @@ für einen noch eingeschalteten Regler schon «Gas». Darum:
     curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/fahren_einspielen.py
     python3 fahren_einspielen.py --pruefen     # nur prüfen
     python3 fahren_einspielen.py               # einbauen, mit Sicherung
+    # App-Dateien (Knöpfe): index.html, app.js, app.css aus pi/ nach ~/static/ kopieren
 
 1. **Beide Regler ausschalten.**
 2. `fahrzeug.py` neu starten.

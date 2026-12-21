@@ -18,6 +18,9 @@ IDPA Gruppe 1, 21.12.2026
    beide Regler AUSschalten, erst danach wieder ein.
 5. Drehtempo mindestens (35 %): Der Drehanteil bekommt mindestens dieses Tempo, auch wenn
    das eingestellte Tempo tiefer ist. Am 21.12. drehte das Fahrzeug unter 25 % kaum.
+6. Rückkehr zum Startpunkt (F02): Knopf «Startpunkt» und «Zurück zum Startpunkt». Das Fahrzeug
+   fährt die Wegpunkte der Fahrspur rückwärts an und weicht Hindernissen mit dem LiDAR aus.
+   Bei Signalverlust nur, wenn «Rückkehr bei Signalverlust» eingeschaltet ist (Standard aus).
 
 Aufruf:  python3 fahren_einspielen.py            einbauen (mit Sicherung)
          python3 fahren_einspielen.py --pruefen  nur prüfen, nichts ändern
@@ -226,6 +229,247 @@ DREH_TEMPO_MIN = 0.35      # Drehanteil mindestens so stark, auch bei tieferem T
 """),
 ]
 
+TEIL_RUECKKEHR = [
+("Konstanten Rückkehr",
+"""RUECKKEHR_WARTEZEIT = 3.0  # s nach Signalverlust, bevor die Rückfahrt beginnt
+""", """RUECKKEHR_WARTEZEIT = 3.0  # s nach Signalverlust, bevor die Rückfahrt beginnt
+# Rückkehr zum Startpunkt über Wegpunkte der Fahrspur, mit Ausweichen (LiDAR)
+RUECKKEHR_PUNKT_SCHRITT = 5      # jeder 5. Spurpunkt (2 cm Abstand) ist ein Wegpunkt, also alle 10 cm
+RUECKKEHR_ZIEL_MM = 100          # Wegpunkt gilt als erreicht
+RUECKKEHR_ENDE_MM = 100          # Startpunkt gilt als erreicht
+RUECKKEHR_DREHEN_GRAD = 35       # grösserer Richtungsfehler: zuerst auf der Stelle drehen
+RUECKKEHR_HINDERNIS_MM = 300     # Hindernis vorne näher: ausweichen
+RUECKKEHR_FREI_MM = 450          # beim Ausweichen so lange drehen, bis vorne so viel frei ist
+RUECKKEHR_VORBEI_MM = 300        # danach so weit geradeaus am Hindernis vorbei
+RUECKKEHR_DREH_MAX_S = 6.0       # dreht es so lange ohne freie Sicht, wird die andere Seite versucht
+RUECKKEHR_VORAUS = 20            # nach dem Ausweichen: nächsten Wegpunkt in den folgenden 2 m suchen
+RUECKKEHR_KEIN_FORTSCHRITT_S = 30.0   # so lange kein Wegpunkt erreicht: Abbruch
+"""),
+("Spur länger",
+"""SPUR_MAX = 5000            # Punkte, älteste fallen weg
+""", """SPUR_MAX = 50000           # Punkte (2 cm), älteste fallen weg. 1 km, Grundlage der Rückkehr
+"""),
+("Einstellungen Rückkehr",
+"""    "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
+""", """    "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
+    "rueckkehr_tempo": (0.30, 0.1, 0.6, 0.05, "Tempo der Rückkehr", "%", "Fahren"),
+    "rueckkehr_signalverlust": (RUECKKEHR_AKTIV, None, None, None, "Rückkehr bei Signalverlust (F02)", "", "Fahren"),
+"""),
+("LiDAR Sektor",
+"""    @property
+    def abstand_vorne(self):
+        return self.vorne_mm if self.verfuegbar else None
+""", """    @property
+    def abstand_vorne(self):
+        return self.vorne_mm if self.verfuegbar else None
+
+    def sektor_mm(self, von, bis):
+        \"\"\"Zweitkleinster Abstand im Winkelbereich von bis bis (Grad, 0 = vorne, im Uhrzeigersinn).\"\"\"
+        with self.lock:
+            werte = sorted(d for w, d, _ in self.scan
+                           if (von <= w <= bis if von <= bis else (w >= von or w <= bis)))
+        return werte[min(1, len(werte) - 1)] if werte else None
+"""),
+("Freigabe behält den Weg",
+"""            self.fahrtenbuch.clear()
+            self.fahrtenbuch_voll = False
+            self.meldung = "Fahren freigegeben. Ausgangsort gesetzt."
+""", """            self.meldung = "Fahren freigegeben."
+"""),
+("Startpunkt setzen und Rückkehr-Knopf",
+"""    def ausgangsort_setzen(self, client):
+        with self.lock:
+            if self._anderes_geraet(client):
+                return
+            self.fahrtenbuch.clear()
+            self.fahrtenbuch_voll = False
+            self.meldung = "Ausgangsort gesetzt."
+            self.protokoll.schreiben("Ausgangsort gesetzt", self, client)
+""", """    def ausgangsort_setzen(self, client):
+        \"\"\"Startpunkt: Ab hier zeichnet die Fahrspur den Weg für die Rückkehr auf.\"\"\"
+        with self.lock:
+            if self._anderes_geraet(client):
+                return
+            if self.rueckkehr:
+                self.meldung = "Während der Rückkehr lässt sich der Startpunkt nicht setzen."
+                return
+            self.fahrtenbuch.clear()
+            self.fahrtenbuch_voll = False
+            self._letzter_eintrag = None
+            self.spur_loeschen()
+            self.meldung = "Startpunkt gesetzt. Der Weg ab hier wird für die Rückkehr gespeichert."
+            self.protokoll.schreiben("Startpunkt gesetzt", self, client)
+
+    def rueckkehr_aktion(self, aktion, client):
+        \"\"\"Knopf «Zurück zum Startpunkt»: start oder stopp. Nur das Steuergerät, nur mit Freigabe.\"\"\"
+        with self.lock:
+            if aktion == "stopp":
+                if self.rueckkehr and client == self.aktiver_client:
+                    self._rueckkehr_beenden("Rückkehr gestoppt.", client)
+                return
+            if aktion != "start":
+                raise ValueError("Unbekannte Aktion")
+            if not self.freigegeben or client != self.aktiver_client:
+                self.meldung = "Rückkehr nur mit Freigabe vom Steuergerät."
+                return
+            if self.rueckkehr or self.testfahrt_bis:
+                return
+            if len(self.spur) < 2:
+                self.meldung = "Kein Weg gespeichert. Zuerst Startpunkt setzen und fahren."
+                return
+            if not self.lidar.daten_frisch:
+                self.meldung = "Rückkehr nicht möglich: Ohne LiDAR erkennt das Fahrzeug keine Hindernisse."
+                return
+            self._rueckkehr_starten("Knopf", client)
+"""),
+("Rückkehr bei Signalverlust",
+"""            if (RUECKKEHR_AKTIV and self.freigegeben and self.signalverlust
+                    and not self.rueckkehr and self.fahrtenbuch
+                    and jetzt - self.signalverlust_seit > RUECKKEHR_WARTEZEIT):
+                self.rueckkehr = True
+                self.meldung = "Rückkehr zum Ausgangsort läuft."
+                self.protokoll.schreiben("Rückkehr gestartet", self)
+""", """            if (konfig["rueckkehr_signalverlust"] and self.freigegeben and self.signalverlust
+                    and not self.rueckkehr and len(self.spur) > 1 and self.lidar.daten_frisch
+                    and jetzt - self.signalverlust_seit > RUECKKEHR_WARTEZEIT):
+                self._rueckkehr_starten("Signalverlust")
+"""),
+("Rückkehr im Takt",
+"""            if self.rueckkehr:
+                self._rueckkehr_takt(dt)
+                if self.kollision_sperre and self.links.soll + self.rechts.soll > 0:
+                    self._rueckkehr_beenden("Kollision: Rückkehr abgebrochen")
+            else:
+""", """            if self.rueckkehr:
+                self._rueckkehr_takt(dt, jetzt)
+            else:
+"""),
+("Rückkehr über Wegpunkte",
+"""    def _rueckkehr_takt(self, dt):
+        if not self.fahrtenbuch:
+            self._rueckkehr_beenden("Ausgangsort erreicht (Koppelnavigation)")
+            return
+        abschnitt = self.fahrtenbuch[-1]
+        self.links.soll = -abschnitt[0]
+        self.rechts.soll = -abschnitt[1]
+        abschnitt[2] -= dt
+        if abschnitt[2] <= 0:
+            self.fahrtenbuch.pop()
+""", """    def _rueckkehr_starten(self, grund, client=""):
+        \"\"\"Wegpunkte: die Fahrspur rückwärts, alle 10 cm ein Punkt, zuletzt der Startpunkt.\"\"\"
+        punkte = self.spur[::-1]
+        ziele = [list(punkte[i]) for i in range(0, len(punkte), RUECKKEHR_PUNKT_SCHRITT)] + [[0.0, 0.0]]
+        # Nach einem Abbruch steht das Fahrzeug schon auf dem Rückweg: beim nächstgelegenen Wegpunkt
+        # weiterfahren (bei gleichem Abstand der näher am Startpunkt), nicht beim Ende des Wegs.
+        x, y, _ = self.spur_pose
+        start_i = min(range(len(ziele)), key=lambda k: (round(math.hypot(ziele[k][0] - x, ziele[k][1] - y) / 50), -k))
+        self._alles_neutral()
+        jetzt = time.monotonic()
+        self.rueckkehr = True
+        self.rk = {"ziele": ziele, "i": start_i, "phase": "fahren", "richtung": 1, "phase_seit": jetzt,
+                   "fortschritt": jetzt, "letztes_ausweichen": 0.0, "vorbei_ab": (0.0, 0.0)}
+        weg = (len(self.spur) - 1) * SPUR_ABSTAND_MM / 1000
+        self.meldung = "Rückkehr zum Startpunkt läuft. Joystick, Not-Stopp oder der Knopf brechen ab."
+        self.protokoll.schreiben(f"Rückkehr gestartet ({grund}), Weg etwa {weg:.1f} m", self, client)
+
+    def _rk_setzen(self, links, rechts):
+        self.links.soll = max(-1.0, min(1.0, links))
+        self.rechts.soll = max(-1.0, min(1.0, rechts))
+
+    def _rueckkehr_takt(self, dt, jetzt):
+        \"\"\"Fährt die Wegpunkte an. Steht vorne ein Hindernis, dreht es zur freieren Seite, fährt
+        vorbei und sucht dann den nächsten Wegpunkt. Position und Richtung kommen aus der Fahrspur
+        (aus den Reglersignalen geschätzt, ohne Radsensor), wie bei der Aufzeichnung des Wegs.\"\"\"
+        rk = self.rk
+        if not self.lidar.daten_frisch:
+            self._rueckkehr_beenden("Rückkehr abgebrochen: LiDAR fehlt, ohne Hindernis-Erkennung fährt es nicht selbst.")
+            return
+        if jetzt - rk["fortschritt"] > RUECKKEHR_KEIN_FORTSCHRITT_S:
+            self._rueckkehr_beenden(f"Rückkehr abgebrochen: Weg blockiert, seit {RUECKKEHR_KEIN_FORTSCHRITT_S:.0f} s kein Fortschritt.")
+            return
+        x, y, th = self.spur_pose
+        ziele = rk["ziele"]
+        while rk["i"] < len(ziele) - 1 and math.hypot(ziele[rk["i"]][0] - x, ziele[rk["i"]][1] - y) < RUECKKEHR_ZIEL_MM:
+            rk["i"] += 1
+            rk["fortschritt"] = jetzt
+        zx, zy = ziele[rk["i"]]
+        dist = math.hypot(zx - x, zy - y)
+        if rk["i"] == len(ziele) - 1 and dist < RUECKKEHR_ENDE_MM:
+            self._rueckkehr_beenden("Startpunkt erreicht.")
+            self.spur_loeschen()               # Fahrzeug steht am Startpunkt, der Weg beginnt neu
+            self.fahrtenbuch.clear()
+            return
+        fehler = (math.atan2(zx - x, zy - y) - th + math.pi) % (2 * math.pi) - math.pi   # positiv: Ziel liegt rechts
+        grenze = math.radians(RUECKKEHR_DREHEN_GRAD)
+        vorne = self.lidar.vorne_mm
+        v = konfig["rueckkehr_tempo"]
+        d = max(v, konfig["dreh_tempo_min"])
+
+        if rk["phase"] == "fahren":
+            if vorne is not None and vorne < RUECKKEHR_HINDERNIS_MM and abs(fehler) < grenze:
+                if jetzt - rk["letztes_ausweichen"] > 8.0:        # neues Hindernis: freiere Seite wählen
+                    links_frei = self.lidar.sektor_mm(270, 345) or 0
+                    rechts_frei = self.lidar.sektor_mm(15, 90) or 0
+                    rk["richtung"] = 1 if rechts_frei >= links_frei else -1
+                rk["phase"], rk["phase_seit"] = "drehen", jetzt
+                self.protokoll.schreiben(f"Rückkehr: Hindernis {vorne / 10:.0f} cm, weiche "
+                                         f"{'rechts' if rk['richtung'] > 0 else 'links'} aus", self)
+            elif abs(fehler) > grenze:
+                richtung = 1 if fehler > 0 else -1
+                self._rk_setzen(d * richtung, -d * richtung)
+                return
+            else:
+                s = v * 0.8 * max(-1.0, min(1.0, fehler / grenze))
+                self._rk_setzen(v + s, v - s)
+                return
+
+        if rk["phase"] == "drehen":
+            if vorne is None or vorne > RUECKKEHR_FREI_MM:
+                rk["phase"], rk["vorbei_ab"] = "vorbei", (x, y)
+            else:
+                if jetzt - rk["phase_seit"] > RUECKKEHR_DREH_MAX_S:     # keine Lücke: andere Seite
+                    rk["richtung"] *= -1
+                    rk["phase_seit"] = jetzt
+                self._rk_setzen(d * rk["richtung"], -d * rk["richtung"])
+                return
+
+        if rk["phase"] == "vorbei":
+            if vorne is not None and vorne < RUECKKEHR_HINDERNIS_MM:
+                rk["phase"], rk["phase_seit"] = "drehen", jetzt
+                self._rk_setzen(d * rk["richtung"], -d * rk["richtung"])
+                return
+            if math.hypot(x - rk["vorbei_ab"][0], y - rk["vorbei_ab"][1]) < RUECKKEHR_VORBEI_MM:
+                self._rk_setzen(v, v)
+                return
+            # vorbei: nächsten Wegpunkt in den folgenden 2 m suchen und wieder anpeilen
+            bereich = range(rk["i"], min(len(ziele), rk["i"] + RUECKKEHR_VORAUS))
+            rk["i"] = min(bereich, key=lambda k: math.hypot(ziele[k][0] - x, ziele[k][1] - y))
+            rk["phase"], rk["letztes_ausweichen"] = "fahren", jetzt
+            self._rk_setzen(0.0, 0.0)
+"""),
+("Status Rückkehr",
+"""                "rueckkehr_aktiv": RUECKKEHR_AKTIV,
+                "fahrtenbuch_s": round(sum(a[2] for a in self.fahrtenbuch), 1)
+                if RUECKKEHR_AKTIV else 0,
+""", """                "rueckkehr_aktiv": konfig["rueckkehr_signalverlust"],
+                "rueckkehr": self.rueckkehr,
+                "rueckweg_m": round((len(self.spur) - 1) * SPUR_ABSTAND_MM / 1000, 1),
+                "fahrtenbuch_s": round(sum(a[2] for a in self.fahrtenbuch), 1),
+"""),
+("Spur ohne Rückweg",
+"""        if math.hypot(p[0] - letzt[0], p[1] - letzt[1]) >= SPUR_ABSTAND_MM:
+""", """        if not self.rueckkehr and math.hypot(p[0] - letzt[0], p[1] - letzt[1]) >= SPUR_ABSTAND_MM:
+"""),
+("API Rückkehr",
+"""                elif pfad == "/api/ausgangsort":
+                    steuerung.ausgangsort_setzen(client)
+""", """                elif pfad == "/api/ausgangsort":
+                    steuerung.ausgangsort_setzen(client)
+                elif pfad == "/api/rueckkehr":
+                    steuerung.rueckkehr_aktion(str(daten.get("aktion", "")), client)
+"""),
+]
+
 teile = []
 if "regler_voll" in text:
     print("Regler-Kennlinie und Lenkdämpfung: schon drin.")
@@ -243,6 +487,10 @@ if "dreh_tempo_min" in text:
     print("Drehtempo mindestens: schon drin.")
 else:
     teile += TEIL_DREH
+if "def rueckkehr_aktion" in text:
+    print("Rückkehr zum Startpunkt: schon drin.")
+else:
+    teile += TEIL_RUECKKEHR
 if not teile:
     sys.exit(f"{datei} enthält alle Änderungen schon. Nichts gemacht.")
 
