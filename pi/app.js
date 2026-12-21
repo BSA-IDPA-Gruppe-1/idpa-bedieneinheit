@@ -170,6 +170,7 @@ function zustandText(s) {
   if (s.signalverlust) return "Signalverlust";
   if (!s.freigegeben) return "bereit";
   if (s.zustand === "Rückkehr") return "Rückkehr";
+  if (s.zustand === "Erkundung") return "Erkundung";
   return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
 }
 
@@ -227,7 +228,7 @@ function ptzZeigen() {
 function schieberAnzeigen(s) {
   const frei = s.freigegeben && !s.anderes_geraet;
   const fahrt = s.zustand && s.zustand !== "Stillstand";
-  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" ? "Rückkehr" : fahrt ? "fährt" : "freigegeben";
+  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" || s.zustand === "Erkundung" ? s.zustand : fahrt ? "fährt" : "freigegeben";
   document.querySelectorAll(".schieber").forEach(el => {
     el.hidden = !!frei;
     el.classList.toggle("gesperrt", !!s.anderes_geraet);
@@ -368,6 +369,7 @@ function anzeigen(n) {
   geradeAnzeigen();
   einsatzAnzeigen(s);
   gesamtAnzeigen(s);
+  erkundungAnzeigen(s);
   statusleiste(s);
   speicherAnzeigen(s);
   lidarAnzeigen(s);
@@ -1590,8 +1592,8 @@ function gesamtAnzeigen(s) {
   if (g.version !== gesamtVersion) { gesamtVersion = g.version; gesamtHolen(); }
   $("gkstandorte").textContent = g.standorte;
   const karte = !!s.lidar_karte;
-  $("gkhinzu").disabled = !karte || g.laeuft || !!g.vorschlag;
-  $("gkneu").disabled = g.standorte === 0 && !g.vorschlag;
+  $("gkhinzu").disabled = !karte || g.laeuft || !!g.vorschlag || !!s.erkundung;
+  $("gkneu").disabled = (g.standorte === 0 && !g.vorschlag) || !!s.erkundung;
   $("gkhinzu").textContent = g.laeuft ? "Abgleich läuft" : g.standorte ? "Standort hinzufügen" : "Als Ausgangsort setzen";
   $("gkhilfe").textContent = g.standorte
     ? "Fahrzeug umstellen, stehen bleiben, Karte messen und hinzufügen. Die Karten müssen sich überlappen."
@@ -1606,6 +1608,31 @@ function gesamtAnzeigen(s) {
   }
 }
 $("gkhinzu").onclick = () => apiFehler("/api/karte", {aktion: "hinzufuegen"});
+// Raum selbst erfassen (Erkundung)
+function erkundungAnzeigen(s) {
+  const e = s.erkundung, frei = s.freigegeben && !s.anderes_geraet;
+  $("ekstart").disabled = $("ferkunden").disabled = !frei || (!e && s.zustand === "Rückkehr");
+  $("ferkunden").classList.toggle("warn", !!e);
+  $("ferkunden").setAttribute("aria-pressed", !!e);
+  const titel = e ? "Erkundung stoppen" : "Raum selbst erfassen";
+  $("ferkunden").setAttribute("aria-label", titel); $("ferkunden").title = titel;
+  $("ekstart").textContent = e ? "Erkundung stoppen" : "Raum selbst erfassen";
+  $("ekstart").classList.toggle("warn", !!e);
+  $("ekstart").classList.toggle("weiss", !e);
+  $("ekstand").textContent = e ? e.text + " · " + e.eingefuegt + " eingefügt" :
+    s.zustand === "Rückkehr" ? "fährt zurück" : frei ? "bereit" : "nur mit Freigabe";
+}
+$("ekstart").onclick = $("ferkunden").onclick = async () => {
+  if (!status) return;
+  if (status.erkundung) { senden("/api/erkunden", {aktion: "stopp"}); return; }
+  const g = status.gesamtkarte;
+  if (!await bestaetigen("Raum selbst erfassen",
+      "Das Fahrzeug fährt selbst durch den Raum, misst ihn aus und kommt danach hierher zurück. " +
+      "Die Karte erscheint in der LiDAR-Ansicht." +
+      (g && g.standorte ? " Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "") +
+      " Stoppen: diesen Knopf, den Joystick oder Not-Stopp.", "Losfahren")) return;
+  apiFehler("/api/erkunden", {aktion: "start"});
+};
 $("gkok").onclick = () => apiFehler("/api/karte", {aktion: "uebernehmen"});
 $("gkverwerfen").onclick = () => apiFehler("/api/karte", {aktion: "verwerfen"});
 $("gkneu").onclick = async () => {
