@@ -250,7 +250,46 @@ function statusleiste(s) {
   }
   const auf = s.video.laeuft ? "● Video " + uhr(s.video.sekunden) : s.lidar_aufzeichnung ? "● LiDAR Aufzeichnung" : "";
   stufe("st-auf", auf || "Keine Aufnahme", auf ? "rot" : "leise");
-  stufe("st-akku", s.akku_volt === null ? "Akku nicht verfügbar" : komma(s.akku_volt) + " V", "leise");
+  akkuZeigen(s.akku);
+}
+
+// ---------- Akku-Schätzung ----------
+// Kein Messwert: Der Pi rechnet den Verbrauch aus Grundlast und Gas hoch (System > Akku).
+const dauer = min => min >= 60 ? Math.floor(min / 60) + " h " + String(min % 60).padStart(2, "0") + " min" : min + " min";
+let akkuStufe = null;
+function akkuZeigen(a) {
+  if (!a) { stufe("st-akku", "Akku nicht verfügbar", "leise"); return; }
+  const klasse = a.prozent <= 10 ? "fehl" : a.prozent <= 20 ? "warn" : "";
+  stufe("st-akku", "Akku ~" + a.prozent + " % · " + dauer(a.rest_min), klasse);
+  $("st-akku").title = "Geschätzt aus dem Verbrauch seit «Akku geladen», kein Messwert";
+  if ($("akku")) $("akku").textContent = "~" + a.prozent + " % · " + dauer(a.rest_min);
+  if ($("akkuinfo")) akkuInfo(a);
+  const neu = a.prozent <= 10 ? 10 : a.prozent <= 20 ? 20 : 100;
+  if (akkuStufe !== null && neu < akkuStufe)
+    hinweis(neu === 10 ? "Akku fast leer (geschätzt ~" + a.prozent + " %). Jetzt zurückfahren und laden."
+                       : "Akku geschätzt ~" + a.prozent + " %. Bald zurückfahren.");
+  akkuStufe = neu;
+}
+function akkuInfo(a) {
+  const geladen = a.geladen_am ? new Date(a.geladen_am).toLocaleString("de-CH", {dateStyle: "short", timeStyle: "short"}) : "noch nie gedrückt";
+  $("akkuinfo").textContent = "Geschätzt ~" + a.prozent + " % (" + komma(a.verbraucht_wh) + " von " + komma(a.nutzbar_wh) + " Wh verbraucht). "
+    + "Restzeit bei der Fahrweise der letzten Minuten " + dauer(a.rest_min) + " (" + komma(a.leistung_w) + " W), "
+    + "nur stehen " + dauer(a.rest_stand_min) + ", Dauerfahrt mit dem aktuellen Tempo " + dauer(a.rest_fahrt_min) + ". "
+    + "Zuletzt geladen: " + geladen + "." + (a.fehler ? " " + a.fehler : "");
+}
+function akkuKarte(karte) {
+  const p = document.createElement("p"); p.className = "klein"; p.id = "akkuinfo";
+  p.textContent = "Kein Messwert: Geschätzt aus Grundlast und Gas der Regler seit «Akku geladen».";
+  const pillen = document.createElement("div"); pillen.className = "pillen";
+  const b = document.createElement("button"); b.className = "pille"; b.id = "akkugeladen"; b.textContent = "Akku geladen (100 %)";
+  b.onclick = async () => {
+    if (!await bestaetigen("Akku geladen?", "Nur drücken, wenn der Akku eben voll geladen wurde. Die Schätzung beginnt wieder bei 100 %.", "Auf 100 % setzen")) return;
+    const j = await senden("/api/akku", {aktion: "geladen"});
+    if (j && j.akku) { akkuStufe = null; akkuZeigen(j.akku); hinweis("Akku auf 100 % gesetzt."); }
+  };
+  pillen.append(b);
+  karte.append(p, pillen);
+  if (status && status.akku) akkuInfo(status.akku);
 }
 
 // Diese Meldungen zeigt schon ein Banner, ein Etikett oder die Aufnahmeanzeige
@@ -954,7 +993,7 @@ function wertKnopf(f, zeigen, uebernehmen) {
   return k;
 }
 function feldEinfach(f, ziel) {
-  const fmt = ANZEIGE[f.einheit];
+  const fmt = ANZEIGE[f.einheit] || (w => String(+w).replace(".", ",") + " " + f.einheit);
   const zeile = document.createElement("div"); zeile.className = "feldkopf";
   const t = document.createElement("label"); t.htmlFor = "kf-" + f.name; t.textContent = f.titel;
   const h = document.createElement("div"); h.className = "regler";
@@ -1062,6 +1101,7 @@ async function konfigFelder() {
     }
     feldEinfach(f, karte);
   }
+  if (karten.Akku) akkuKarte(karten.Akku);
 }
 $("konfigreset").onclick = async () => {
   if (await bestaetigen("Einstellungen zurücksetzen", "Alle Werte, auch Trimm, Kameragrenzen und LiDAR Ausrichtung, gehen auf den Standard zurück.", "Zurücksetzen")) {
