@@ -232,7 +232,7 @@ body.tasten #joy { display:none; }
 .tempobox button { width:56px; height:56px; border-radius:50%; background:none; border:0; display:flex; align-items:center; justify-content:center; padding:0; }
 .tempobox button:disabled { opacity:.4; }
 .tempobox b { font-size:15px; font-weight:650; min-width:48px; text-align:center; }
-#faktionen { position:relative; display:flex; flex-wrap:wrap; gap:8px; max-width:100%; }
+#faktionen { position:relative; display:flex; flex-wrap:wrap; gap:6px; max-width:100%; }
 #einblmenu { position:absolute; right:0; bottom:calc(100% + 8px); width:232px; background:var(--f1); border:1px solid var(--rand2); border-radius:20px; padding:0 16px; z-index:8; }
 #einblmenu .umschalter { margin:0; }
 .kpad { display:none; position:relative; }
@@ -468,8 +468,8 @@ body.tasten #joy { display:none; }
   #ffeld { grid-area:feld; }
   .tempobox { grid-area:tempo; justify-self:center; }
   #faktionen { grid-area:akt; align-self:start; justify-self:center; display:grid; grid-template-columns:repeat(2, 56px); }
-  #faktionen { gap:6px; grid-template-columns:repeat(2, 44px); }   /* 8 Knöpfe: Platz für das Steuerkreuz darunter */
-  #faktionen .rund, #fart { width:44px; height:44px; }
+  #faktionen { gap:4px; grid-template-columns:repeat(3, 40px); }   /* 9 Knöpfe in 3 Reihen: Platz für das Steuerkreuz darunter */
+  #faktionen .rund { width:40px; height:40px; } #fart { width:44px; height:44px; }
   #fart { grid-area:art; justify-self:center; }
   #joy { width:136px; height:136px; }
   #knauf { width:56px; height:56px; margin:-28px; }

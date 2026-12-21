@@ -1571,21 +1571,26 @@ $("gkhinzu").onclick = () => apiFehler("/api/karte", {aktion: "hinzufuegen"});
 // Raum selbst erfassen (Erkundung)
 function erkundungAnzeigen(s) {
   const e = s.erkundung, frei = s.freigegeben && !s.anderes_geraet;
-  $("ekstart").disabled = !frei || (!e && s.zustand === "Rückkehr");
+  $("ekstart").disabled = $("ferkunden").disabled = !frei || (!e && s.zustand === "Rückkehr");
+  $("ferkunden").classList.toggle("warn", !!e);
+  $("ferkunden").setAttribute("aria-pressed", !!e);
+  const titel = e ? "Erkundung stoppen" : "Raum selbst erfassen";
+  $("ferkunden").setAttribute("aria-label", titel); $("ferkunden").title = titel;
   $("ekstart").textContent = e ? "Erkundung stoppen" : "Raum selbst erfassen";
   $("ekstart").classList.toggle("warn", !!e);
   $("ekstart").classList.toggle("weiss", !e);
   $("ekstand").textContent = e ? e.text + " · " + e.eingefuegt + " eingefügt" :
     s.zustand === "Rückkehr" ? "fährt zurück" : frei ? "bereit" : "nur mit Freigabe";
 }
-$("ekstart").onclick = async () => {
+$("ekstart").onclick = $("ferkunden").onclick = async () => {
   if (!status) return;
   if (status.erkundung) { senden("/api/erkunden", {aktion: "stopp"}); return; }
   const g = status.gesamtkarte;
   if (!await bestaetigen("Raum selbst erfassen",
-      "Das Fahrzeug fährt jetzt selbst. Der Platz hier wird Startpunkt und Ausgangsort einer neuen Gesamtkarte" +
-      (g && g.standorte ? " (die laufende mit " + g.standorte + " Standorten wird verworfen, gespeicherte Dateien bleiben)" : "") +
-      ". Joystick, Not-Stopp oder dieser Knopf brechen sofort ab.", "Losfahren")) return;
+      "Das Fahrzeug fährt selbst durch den Raum, misst ihn aus und kommt danach hierher zurück. " +
+      "Die Karte erscheint in der LiDAR-Ansicht." +
+      (g && g.standorte ? " Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "") +
+      " Stoppen: diesen Knopf, den Joystick oder Not-Stopp.", "Losfahren")) return;
   apiFehler("/api/erkunden", {aktion: "start"});
 };
 $("gkok").onclick = () => apiFehler("/api/karte", {aktion: "uebernehmen"});
