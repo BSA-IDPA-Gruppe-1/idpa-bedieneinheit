@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Feiner fahren: Regler-Kennlinie, Lenkdämpfung, Freigabe nach Signalverlust
+"""Feiner fahren: Regler-Kennlinie, Lenkdämpfung, Freigabe nach Signalverlust, Rückkehr, Erkundung
 IDPA Gruppe 1, 21.12.2026
 
 1. Regler-Kennlinie: fahrzeug.py kann Tempo und Joystick auf den Bereich verteilen, in dem der
@@ -21,6 +21,9 @@ IDPA Gruppe 1, 21.12.2026
 6. Rückkehr zum Startpunkt (F02): Knopf «Startpunkt» und «Zurück zum Startpunkt». Das Fahrzeug
    fährt die Wegpunkte der Fahrspur rückwärts an und weicht Hindernissen mit dem LiDAR aus.
    Bei Signalverlust nur, wenn «Rückkehr bei Signalverlust» eingeschaltet ist (Standard aus).
+7. Raum selbst erfassen: Knopf bei der Gesamtkarte. Das Fahrzeug misst eine Karte, fügt den Standort
+   in die Gesamtkarte ein, wählt eine freie Richtung zu einer noch nicht besuchten Stelle, fährt
+   bis 80 cm und misst wieder. Am Schluss fährt es zum Startpunkt zurück (einstellbar).
 
 Aufruf:  python3 fahren_einspielen.py            einbauen (mit Sicherung)
          python3 fahren_einspielen.py --pruefen  nur prüfen, nichts ändern
@@ -470,6 +473,434 @@ RUECKKEHR_KEIN_FORTSCHRITT_S = 30.0   # so lange kein Wegpunkt erreicht: Abbruch
 """),
 ]
 
+TEIL_ERKUNDEN = [
+("Konstanten Erkundung",
+'''RUECKKEHR_KEIN_FORTSCHRITT_S = 30.0   # so lange kein Wegpunkt erreicht: Abbruch
+''', '''RUECKKEHR_KEIN_FORTSCHRITT_S = 30.0   # so lange kein Wegpunkt erreicht: Abbruch
+# Raum selbst erfassen: Karte messen, Standort in die Gesamtkarte, neue freie Richtung wählen, fahren
+ERKUNDEN_SCHRITT_MM = 800        # so weit fährt es höchstens bis zum nächsten Standort
+ERKUNDEN_MIN_SCHRITT_MM = 300    # kürzere Fahrten lohnen sich nicht
+ERKUNDEN_ABSTAND_MM = 400        # so viel Platz bleibt vor dem nächsten Hindernis
+ERKUNDEN_HALBBREITE_MM = 250     # halbe Fahrzeugbreite mit Rand: so breit muss der Weg frei sein
+ERKUNDEN_KOERPER_MM = 100        # nähere Punkte gehören zum Fahrzeug selbst
+ERKUNDEN_NEU_MM = 500            # neuer Standort mindestens so weit von allen bisherigen
+ERKUNDEN_RICHTUNGEN = 24         # geprüfte Richtungen, alle 15 Grad
+ERKUNDEN_RADIUS_MM = 8000        # nicht weiter als so weit vom Ausgangsort
+ERKUNDEN_HINDERNIS_MM = 350      # Hindernis vorne näher: anhalten und hier messen
+ERKUNDEN_RUHE_S = 1.0            # stillstehen vor dem Messen
+ERKUNDEN_MAX_S = 900             # nach 15 min ist Schluss
+'''),
+("Einstellungen Erkundung",
+'''    "rueckkehr_signalverlust": (RUECKKEHR_AKTIV, None, None, None, "Rückkehr bei Signalverlust (F02)", "", "Fahren"),
+''', '''    "rueckkehr_signalverlust": (RUECKKEHR_AKTIV, None, None, None, "Rückkehr bei Signalverlust (F02)", "", "Fahren"),
+    "erkunden_tempo": (0.25, 0.1, 0.5, 0.05, "Tempo der Erkundung", "%", "Fahren"),
+    "erkunden_standorte": (10, 2, 30, 1, "Erkundung höchstens", "Standorte", "Fahren"),
+    "erkunden_zurueck": (True, None, None, None, "Nach der Erkundung zum Startpunkt", "", "Fahren"),
+'''),
+("Hilfsfunktionen Erkundung",
+'''def polar_zu_xy(winkel, distanz):
+    """0 Grad = vorne, im Uhrzeigersinn. x nach rechts, y nach vorne (mm)."""
+    import math
+    r = math.radians(winkel)
+    return distanz * math.sin(r), distanz * math.cos(r)
+''', '''def polar_zu_xy(winkel, distanz):
+    """0 Grad = vorne, im Uhrzeigersinn. x nach rechts, y nach vorne (mm)."""
+    import math
+    r = math.radians(winkel)
+    return distanz * math.sin(r), distanz * math.cos(r)
+
+
+def freie_strecke(punkte, richtung, halbbreite=ERKUNDEN_HALBBREITE_MM, weit=3000.0):
+    """Wie weit ist ein Streifen der Breite 2 x halbbreite frei (mm)? punkte: [(x, y)] im Fahrzeug,
+    x rechts, y vorne. richtung in Grad, 0 = vorne, im Uhrzeigersinn. Ein einzelner Ausreisser zählt nicht."""
+    import math
+    r = math.radians(richtung)
+    ux, uy = math.sin(r), math.cos(r)
+    nah = sorted(x * ux + y * uy for x, y in punkte
+                 if math.hypot(x, y) > ERKUNDEN_KOERPER_MM and x * ux + y * uy > 0
+                 and abs(x * uy - y * ux) < halbbreite)
+    return min(weit, nah[min(1, len(nah) - 1)]) if nah else weit
+
+
+def pose_plus(pose, dx, dy, dwinkel=0.0):
+    """Pose (x, y, Winkel rad im Uhrzeigersinn ab +y), um dx nach rechts und dy nach vorne weiter."""
+    import math
+    x, y, a = pose
+    return (x + dx * math.cos(a) + dy * math.sin(a), y - dx * math.sin(a) + dy * math.cos(a), a + dwinkel)
+
+
+def pose_differenz(alt, neu):
+    """Bewegung von alt nach neu, vom Fahrzeug bei alt aus gesehen: (dx rechts, dy vorne, dwinkel)."""
+    import math
+    ddx, ddy, a = neu[0] - alt[0], neu[1] - alt[1], alt[2]
+    return (ddx * math.cos(a) - ddy * math.sin(a), ddx * math.sin(a) + ddy * math.cos(a), neu[2] - a)
+'''),
+("Abgleich mit Schätzung",
+'''def icp_abgleich(quelle, ziel, scans=None):
+''', '''def icp_abgleich(quelle, ziel, scans=None, schaetzung=None):
+'''),
+("Abgleich wählt nahe an der Schätzung",
+'''    laeufe = frei
+    beste = laeufe[0]
+''', '''    laeufe = frei
+    if schaetzung is not None:
+        # Erkundung: Die Fahrspur sagt ungefähr, wo das Fahrzeug steht. Unter den fast gleich guten
+        # Lagen gilt die nächste zur Schätzung, weit entfernte zählen nicht als Verwechslung.
+        sx, sy, sw = schaetzung
+        def naehe(l):
+            return abs((l["winkel"] - sw + 180) % 360 - 180) / 45 + math.hypot(l["x"] - sx, l["y"] - sy) / 1000
+        spitze = [l for l in laeufe if l["ueberlappung"] >= laeufe[0]["ueberlappung"] - 5]
+        gewaehlt = min(spitze, key=naehe)
+        laeufe = [gewaehlt] + [l for l in laeufe if l is not gewaehlt and naehe(l) < 1.5]
+    beste = laeufe[0]
+'''),
+("Gesamtkarte mit Schätzung",
+'''    def hinzufuegen(self, karte, quelle_name):
+''', '''    def hinzufuegen(self, karte, quelle_name, schaetzung=None):
+'''),
+("Gesamtkarte Faden mit Schätzung",
+'''        threading.Thread(target=self._abgleichen, args=(punkte, ziel, scans), daemon=True).start()
+''', '''        threading.Thread(target=self._abgleichen, args=(punkte, ziel, scans, schaetzung), daemon=True).start()
+'''),
+("Gesamtkarte Abgleich mit Schätzung",
+'''    def _abgleichen(self, punkte, ziel, scans):
+        try:
+            ergebnis = icp_abgleich(punkte, ziel, scans)
+''', '''    def _abgleichen(self, punkte, ziel, scans, schaetzung=None):
+        try:
+            ergebnis = icp_abgleich(punkte, ziel, scans, schaetzung)
+'''),
+("LiDAR Punkte",
+'''    def sektor_mm(self, von, bis):
+''', '''    def scan_punkte(self):
+        """Letzte Umdrehung als [(x, y)] in mm, x rechts, y vorne."""
+        with self.lock:
+            scan = self.scan
+        return [polar_zu_xy(w, d) for w, d, _ in scan]
+
+    def sektor_mm(self, von, bis):
+'''),
+("Erkundung Anfangswert",
+'''        self.fahrtenbuch_voll = False
+        self.rueckkehr = False
+''', '''        self.fahrtenbuch_voll = False
+        self.rueckkehr = False
+        self.ek = None                     # Erkundung: Zustand, None wenn keine läuft
+'''),
+("Erkundung bei Signalverlust",
+'''                    self._signal_ereignis("Signalverlust, Neutral")
+''', '''                    self._signal_ereignis("Signalverlust, Neutral")
+                    if self.ek:
+                        self._erkunden_beenden("Signalverlust: Erkundung abgebrochen, Fahrzeug steht.")
+'''),
+("Erkundung im Takt",
+'''            if self.rueckkehr:
+                self._rueckkehr_takt(dt, jetzt)
+            else:
+''', '''            if self.rueckkehr:
+                self._rueckkehr_takt(dt, jetzt)
+            elif self.ek:
+                self._erkunden_takt(dt, jetzt)
+            else:
+'''),
+("Kollision lässt Erkundung fahren",
+'''        if self.kollision_sperre != vorher and not self.rueckkehr:
+''', '''        if self.kollision_sperre != vorher and not self.rueckkehr and not self.ek:
+'''),
+("Joystick bricht Erkundung ab",
+'''        if self.rueckkehr:      # Bediener übernimmt wieder
+''', '''        if self.ek:             # Bediener übernimmt wieder
+            self._erkunden_beenden("Erkundung abgebrochen, manuelle Steuerung", client)
+        if self.rueckkehr:      # Bediener übernimmt wieder
+'''),
+("Startpunkt nicht während Erkundung",
+'''            if self.rueckkehr:
+                self.meldung = "Während der Rückkehr lässt sich der Startpunkt nicht setzen."
+''', '''            if self.rueckkehr or self.ek:
+                self.meldung = "Während der Rückkehr oder Erkundung lässt sich der Startpunkt nicht setzen."
+'''),
+("Zurück beendet Erkundung",
+'''            if self.rueckkehr or self.testfahrt_bis:
+                return
+''', '''            if self.rueckkehr or self.testfahrt_bis:
+                return
+            if self.ek:
+                self._erkunden_beenden("Erkundung beendet.", client)
+'''),
+("Gesamtkarte nicht während Erkundung",
+'''        aktion = daten.get("aktion")
+        g = self.gesamtkarte
+''', '''        aktion = daten.get("aktion")
+        g = self.gesamtkarte
+        if self.ek:
+            raise ValueError("Während der Erkundung setzt das Fahrzeug die Gesamtkarte selbst zusammen")
+'''),
+("Zustand Erkundung",
+'''"zustand": "Rückkehr" if self.rueckkehr else ZUSTAND_TEXT[self.richtung],''',
+'''"zustand": "Rückkehr" if self.rueckkehr else "Erkundung" if self.ek else ZUSTAND_TEXT[self.richtung],''', 2),
+("Status Erkundung",
+'''                "gesamtkarte": self.gesamtkarte.stand(),
+''', '''                "gesamtkarte": self.gesamtkarte.stand(),
+                "erkundung": self._erkunden_stand(),
+'''),
+("API Erkundung",
+'''                elif pfad == "/api/rueckkehr":
+                    steuerung.rueckkehr_aktion(str(daten.get("aktion", "")), client)
+''', '''                elif pfad == "/api/rueckkehr":
+                    steuerung.rueckkehr_aktion(str(daten.get("aktion", "")), client)
+                elif pfad == "/api/erkunden":
+                    steuerung.erkunden_aktion(str(daten.get("aktion", "")), client)
+'''),
+("Erkundung",
+'''    def _rk_setzen(self, links, rechts):
+''', '''    def erkunden_aktion(self, aktion, client):
+        """Knopf «Raum selbst erfassen»: start oder stopp. Nur das Steuergerät, nur mit Freigabe."""
+        with self.lock:
+            if aktion == "stopp":
+                if self.ek and client == self.aktiver_client:
+                    self._erkunden_beenden("Erkundung gestoppt.", client)
+                return
+            if aktion != "start":
+                raise ValueError("Unbekannte Aktion")
+            if not self.freigegeben or client != self.aktiver_client:
+                self.meldung = "Erkundung nur mit Freigabe vom Steuergerät."
+                return
+            if self.ek or self.rueckkehr or self.testfahrt_bis:
+                return
+            if not self.lidar.daten_frisch:
+                self.meldung = "Erkundung nicht möglich: Ohne LiDAR sieht das Fahrzeug nichts."
+                return
+            try:
+                import numpy    # noqa: F401, für den Abgleich der Standorte
+            except ImportError:
+                self.meldung = "Erkundung nicht möglich: Paket python3-numpy fehlt."
+                return
+            if self.lidar.mittel is not None or self.gesamtkarte.laeuft:
+                self.meldung = "Zuerst die laufende Kartenmessung oder den Abgleich abwarten."
+                return
+            self._alles_neutral()
+            self.gesamtkarte.neu()
+            self.fahrtenbuch.clear()
+            self.fahrtenbuch_voll = False
+            self._letzter_eintrag = None
+            self.spur_loeschen()                # Startpunkt und Ausgangsort der Gesamtkarte sind hier
+            jetzt = time.monotonic()
+            self.ek = {"phase": "ruhe", "seit": jetzt, "start": jetzt, "nr": 0, "eingefuegt": 0,
+                       "max": int(konfig["erkunden_standorte"]), "besucht": [], "gesperrt": [],
+                       "anker": None, "versuche": 0, "umwege": 0, "text": "misst den Ausgangsort"}
+            self.meldung = ("Erkundung läuft: misst, fährt weiter und setzt die Gesamtkarte selbst zusammen. "
+                            "Joystick, Not-Stopp oder der Knopf brechen ab.")
+            self.protokoll.schreiben(f"Erkundung gestartet, höchstens {self.ek['max']} Standorte", self, client)
+
+    def _erkunden_beenden(self, text, client=""):
+        self.ek = None
+        self._alles_neutral()
+        if self.lidar.mittel is not None:
+            self.lidar.mittel_abbrechen("Erkundung beendet")
+        self.meldung = text
+        self.protokoll.schreiben(text, self, client)
+
+    def _erkunden_fertig(self, grund):
+        text = f"Erkundung fertig ({grund}): {len(self.gesamtkarte.standorte)} Standorte in der Gesamtkarte."
+        self._erkunden_beenden(text)
+        if konfig["erkunden_zurueck"] and len(self.spur) > 1 and self.lidar.daten_frisch:
+            self._rueckkehr_starten("Erkundung fertig")
+            self.meldung = text + " Fährt zum Startpunkt zurück."
+
+    def _erkunden_stand(self):
+        ek = self.ek
+        if not ek:
+            return None
+        return {"text": ek["text"], "nr": ek["nr"], "max": ek["max"], "eingefuegt": ek["eingefuegt"],
+                "dauer_s": int(time.monotonic() - ek["start"])}
+
+    def _erkunden_pose(self):
+        """Position in der Gesamtkarte: letzter eingepasster Standort plus Fahrspur seither."""
+        anker = self.ek["anker"]
+        if anker is None:
+            return tuple(self.spur_pose)
+        karte, spur = anker
+        return pose_plus(karte, *pose_differenz(spur, self.spur_pose))
+
+    def _erkunden_entscheiden(self, punkte, jetzt, ausser=None):
+        """Nächste Fahrt: Richtung mit genug freiem Weg, deren Ziel weit weg von allen bisherigen
+        Standorten liegt. Bevorzugt viel Platz und wenig Drehen. punkte: [(x, y)] im Fahrzeug."""
+        ek = self.ek
+        pose = self._erkunden_pose()
+        bisher = ek["besucht"] + ek["gesperrt"]
+        beste = None
+        for k in range(ERKUNDEN_RICHTUNGEN):
+            phi = (k * 360 / ERKUNDEN_RICHTUNGEN + 180) % 360 - 180     # -180 bis 180, plus ist rechts
+            if ausser is not None and abs((phi - ausser + 180) % 360 - 180) < 25:
+                continue
+            frei = freie_strecke(punkte, phi)
+            weg = min(ERKUNDEN_SCHRITT_MM, frei - ERKUNDEN_ABSTAND_MM)
+            if weg < ERKUNDEN_MIN_SCHRITT_MM:
+                continue
+            r = math.radians(phi)
+            zx, zy, _ = pose_plus(pose, weg * math.sin(r), weg * math.cos(r))
+            if math.hypot(zx, zy) > ERKUNDEN_RADIUS_MM:
+                continue
+            neu = min((math.hypot(zx - bx, zy - by) for bx, by in bisher), default=2 * ERKUNDEN_SCHRITT_MM)
+            if neu < ERKUNDEN_NEU_MM:
+                continue
+            wert = min(neu, 1500) + 0.5 * frei - 3 * abs(phi)
+            if beste is None or wert > beste[0]:
+                beste = (wert, phi, weg, (zx, zy))
+        if beste is None:
+            self._erkunden_fertig("keine neue freie Richtung mehr")
+            return
+        _, phi, weg, ziel = beste
+        ek.update(phase="drehen", seit=jetzt, ziel=ziel, weg=weg,
+                  ziel_winkel=self.spur_pose[2] + math.radians(phi),
+                  text=f"fährt zu Standort {ek['nr'] + 1}")
+        self.protokoll.schreiben(f"Erkundung: dreht {phi:+.0f} Grad, fährt bis {weg / 10:.0f} cm", self)
+
+    def _erkunden_takt(self, dt, jetzt):
+        """Ablauf je Standort: ruhe, messen (50 Umdrehungen), abgleich (Gesamtkarte), entscheiden,
+        drehen, pruefen (freier Weg mit dem aktuellen Scan), fahren, wieder ruhe."""
+        ek = self.ek
+        g = self.gesamtkarte
+        if not self.freigegeben:
+            self._erkunden_beenden("Erkundung abgebrochen: Freigabe aufgehoben.")
+            return
+        if not self.lidar.daten_frisch:
+            self._erkunden_beenden("Erkundung abgebrochen: LiDAR fehlt, ohne Hindernis-Erkennung fährt es nicht selbst.")
+            return
+        if jetzt - ek["start"] > ERKUNDEN_MAX_S and ek["phase"] in ("ruhe", "drehen", "pruefen", "fahren"):
+            self._erkunden_fertig(f"Zeit abgelaufen, {ERKUNDEN_MAX_S // 60} min")
+            return
+        phase = ek["phase"]
+
+        if phase == "ruhe":
+            self._rk_setzen(0.0, 0.0)
+            if jetzt - ek["seit"] < ERKUNDEN_RUHE_S or self.links.signal or self.rechts.signal:
+                return
+            info = self.lidar.karte_info
+            if self.lidar.mittel_starten():
+                ek.update(phase="messen", seit=jetzt, messname=info["name"] if info else None,
+                          text=f"Standort {ek['nr'] + 1}: misst")
+            elif jetzt - ek["seit"] > 10:
+                self._erkunden_beenden("Erkundung abgebrochen: Die Kartenmessung startet nicht.")
+            return
+
+        if phase == "messen":
+            self._rk_setzen(0.0, 0.0)
+            if self.lidar.mittel is not None:
+                if jetzt - ek["seit"] > 30:
+                    self.lidar.mittel_abbrechen("dauert zu lange")
+                return
+            info = self.lidar.karte_info
+            if not info or info["name"] == ek["messname"]:
+                # Die Karte wird erst kurz nach dem Ende der Messung gespeichert. Erst wenn danach
+                # nichts kommt, war die Messung abgebrochen.
+                ek.setdefault("leer_seit", jetzt)
+                if jetzt - ek["leer_seit"] < 3.0:
+                    return
+                ek.pop("leer_seit")
+                ek["versuche"] += 1
+                if ek["versuche"] > 2:
+                    self._erkunden_beenden("Erkundung abgebrochen: Die Kartenmessung misslingt.")
+                else:
+                    ek.update(phase="ruhe", seit=jetzt)
+                return
+            ek["versuche"] = 0
+            ek.pop("leer_seit", None)
+            schaetzung = None
+            if ek["nr"] > 0:
+                x, y, a = self._erkunden_pose()
+                schaetzung = (x, y, -math.degrees(a))       # Gesamtkarte: Winkel im Gegenuhrzeigersinn
+            try:
+                g.hinzufuegen(self.lidar.karte, info["name"], schaetzung)
+            except ValueError as e:
+                self._erkunden_beenden("Erkundung abgebrochen: " + str(e))
+                return
+            ek.update(phase="abgleich", seit=jetzt, text=f"Standort {ek['nr'] + 1}: gleicht ab")
+            return
+
+        if phase == "abgleich":
+            self._rk_setzen(0.0, 0.0)
+            if g.laeuft:
+                return
+            nr = ek["nr"] + 1
+            ek["nr"] = nr
+            if nr == 1:
+                karte_pose = (0.0, 0.0, 0.0)
+                ek["eingefuegt"] = 1
+                self.protokoll.schreiben("Erkundung: Ausgangsort gemessen", self)
+            elif g.vorschlag:
+                v = g.vorschlag
+                g.uebernehmen()
+                karte_pose = (v["x"], v["y"], -math.radians(v["winkel"]))
+                ek["eingefuegt"] += 1
+                self.protokoll.schreiben(f"Erkundung: Standort {nr} eingefügt, Überlappung "
+                                         f"{v['ueberlappung']:.0f} %, Restfehler {v['rest_mm']:.0f} mm", self)
+            else:
+                grund = g.fehler.get("grund") if g.fehler else "unbekannt"
+                g.verwerfen()
+                karte_pose = self._erkunden_pose()
+                self.protokoll.schreiben(f"Erkundung: Standort {nr} nicht eingefügt: {grund}", self)
+            ek["anker"] = (karte_pose, tuple(self.spur_pose))
+            ek["besucht"].append(karte_pose[:2])
+            ek["umwege"] = 0
+            if nr >= ek["max"]:
+                self._erkunden_fertig(f"{nr} Standorte gemessen")
+                return
+            self._erkunden_entscheiden([polar_zu_xy(w, d) for w, d in self.lidar.karte], jetzt)
+            return
+
+        v = konfig["erkunden_tempo"]
+        if phase == "drehen":
+            fehler = (ek["ziel_winkel"] - self.spur_pose[2] + math.pi) % (2 * math.pi) - math.pi
+            if abs(fehler) < math.radians(6) or jetzt - ek["seit"] > 8:
+                self._rk_setzen(0.0, 0.0)
+                ek.update(phase="pruefen", seit=jetzt)
+                return
+            d = max(v, konfig["dreh_tempo_min"]) * (1 if fehler > 0 else -1)
+            self._rk_setzen(d, -d)
+            return
+
+        if phase == "pruefen":                 # nach dem Drehen: ist der Weg im aktuellen Scan frei?
+            self._rk_setzen(0.0, 0.0)
+            if jetzt - ek["seit"] < 0.4 or self.links.signal or self.rechts.signal:
+                return
+            punkte = self.lidar.scan_punkte()
+            weg = min(ek["weg"], freie_strecke(punkte, 0) - ERKUNDEN_ABSTAND_MM)
+            if weg < ERKUNDEN_MIN_SCHRITT_MM:
+                ek["gesperrt"].append(ek["ziel"])
+                ek["umwege"] += 1
+                if ek["umwege"] > 6:
+                    self._erkunden_fertig("kein freier Weg")
+                    return
+                self.protokoll.schreiben("Erkundung: Weg doch nicht frei, wählt neu", self)
+                self._erkunden_entscheiden(punkte, jetzt, ausser=0)
+                return
+            ek.update(phase="fahren", seit=jetzt, ab=tuple(self.spur_pose), weg=weg, halten=self.spur_pose[2])
+            return
+
+        if phase == "fahren":
+            x0, y0, _ = ek["ab"]
+            x, y, th = self.spur_pose
+            gefahren = math.hypot(x - x0, y - y0)
+            frei = freie_strecke(self.lidar.scan_punkte(), 0, ERKUNDEN_HALBBREITE_MM - 50)
+            zeit_max = ek["weg"] / max(1.0, v * SPUR_VMAX_MM_S) * 2 + 3
+            if gefahren >= ek["weg"] or frei < ERKUNDEN_HINDERNIS_MM or jetzt - ek["seit"] > zeit_max:
+                self._rk_setzen(0.0, 0.0)
+                if gefahren < ERKUNDEN_MIN_SCHRITT_MM:        # gleich blockiert: in pruefen neu wählen
+                    ek.update(phase="pruefen", seit=jetzt, weg=0)
+                    return
+                if gefahren < ek["weg"] - 50:
+                    self.protokoll.schreiben(f"Erkundung: Hindernis {frei / 10:.0f} cm, misst hier", self)
+                ek.update(phase="ruhe", seit=jetzt, text=f"Standort {ek['nr'] + 1}: steht still")
+                return
+            fehler = (ek["halten"] - th + math.pi) % (2 * math.pi) - math.pi
+            s = v * 0.8 * max(-1.0, min(1.0, fehler / math.radians(20)))
+            self._rk_setzen(v + s, v - s)
+
+    def _rk_setzen(self, links, rechts):
+'''),
+]
+
 teile = []
 if "regler_voll" in text:
     print("Regler-Kennlinie und Lenkdämpfung: schon drin.")
@@ -491,14 +922,23 @@ if "def rueckkehr_aktion" in text:
     print("Rückkehr zum Startpunkt: schon drin.")
 else:
     teile += TEIL_RUECKKEHR
+if "def erkunden_aktion" in text:
+    print("Raum selbst erfassen: schon drin.")
+else:
+    teile += TEIL_ERKUNDEN
 if not teile:
     sys.exit(f"{datei} enthält alle Änderungen schon. Nichts gemacht.")
 
-fehler = [f"«{name}» ({text.count(alt)}x gefunden)" for name, alt, _ in teile if text.count(alt) != 1]
+# Der Reihe nach: Spätere Teile dürfen an Stellen ansetzen, die frühere Teile eingefügt haben.
+fehler = []
+for name, alt, neu, *anzahl in teile:
+    soll = anzahl[0] if anzahl else 1
+    if text.count(alt) != soll:
+        fehler.append(f"«{name}» ({text.count(alt)}x gefunden)")
+        continue
+    text = text.replace(alt, neu)
 if fehler:
     sys.exit("Diese Stellen passen nicht: " + ", ".join(fehler) + ". Nichts geändert, Datei ist unverändert.")
-for _, alt, neu in teile:
-    text = text.replace(alt, neu)
 compile(text, str(datei), "exec")          # Syntax prüfen, bevor etwas geschrieben wird
 
 if nur_pruefen:
@@ -508,5 +948,8 @@ sicherung = datei.with_name(f"fahrzeug_sicherung_{time.strftime('%Y-%m-%d_%H%M')
 shutil.copy2(datei, sicherung)
 datei.write_text(text, encoding="utf-8")
 print(f"Fertig: {len(teile)} Stellen in {datei} geändert.\nSicherung: {sicherung}")
-print("Jetzt fahrzeug.py neu starten, danach beide Regler aus- und wieder einschalten.")
+if any(t[0] == TEIL_PWM[0][0] for t in teile):
+    print("Jetzt fahrzeug.py neu starten, danach beide Regler aus- und wieder einschalten.")
+else:
+    print("Jetzt fahrzeug.py neu starten. Die Regler müssen nicht neu eingeschaltet werden.")
 print("Zurück zum alten Stand: cp " + str(sicherung) + " " + str(datei))

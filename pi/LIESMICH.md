@@ -60,6 +60,25 @@ wurde zu 1200 us); später «erst ab 25 % und dann nicht schneller».
      stimmt aber nur ungefähr, besonders nach Ausweichmanövern und auf rutschigem Boden.
    - Simulation: Kurvenfahrt 0,7 m und zurück, Abbruch und Neustart, Hindernis 20 cm auf dem
      Rückweg (ausgewichen, Startpunkt erreicht), Abbruch per Joystick, Knopf und Not-Stopp.
+8. **Raum selbst erfassen (Erkundung):** Knopf in der LiDAR-Ansicht bei «Gesamtkarte».
+   - Ablauf je Standort: stillstehen, Karte messen (50 Umdrehungen), Standort in die Gesamtkarte
+     einpassen (derselbe Abgleich wie von Hand), dann die nächste Richtung wählen: Geprüft werden
+     24 Richtungen (alle 15°). Eine Richtung zählt, wenn ein 50 cm breiter Streifen genug frei ist
+     (40 cm Abstand zum Hindernis bleibt) und das Ziel mindestens 50 cm von allen bisherigen
+     Standorten liegt. Bevorzugt: weit weg vom Bisherigen, viel Platz, wenig drehen.
+   - Fahren: drehen, mit dem aktuellen Scan nochmals prüfen, bis 80 cm geradeaus. Hindernis
+     vorne unter 35 cm: anhalten und dort messen.
+   - Schluss: keine neue freie Richtung mehr, höchstens 10 Standorte oder 15 min. Danach fährt es
+     mit der Rückkehr zum Startpunkt (abschaltbar).
+   - Die Fahrspur liefert dem Abgleich eine Schätzung der Lage. Unter fast gleich guten Lagen
+     gewinnt die nächste zur Schätzung, das hilft in gleichförmigen Räumen. Abgelehnte Standorte
+     kommen nicht in die Karte, die Erkundung fährt weiter.
+   - Abbruch: Joystick, Not-Stopp, Sperren, der Knopf, Signalverlust (App offen lassen), LiDAR fehlt.
+     Während der Erkundung sind «Standort hinzufügen» und «Neu beginnen» gesperrt.
+   - Einstellungen → Fahren: «Tempo der Erkundung» (25 %), «Erkundung höchstens» (10 Standorte),
+     «Nach der Erkundung zum Startpunkt» (an).
+   - Simulation (Raum 4 x 3 m mit 3 Kisten): 10 Standorte gemessen, 6 eingepasst (4 abgelehnt
+     wegen Widerspruch im Freiraum), Lagen auf 1 cm und 1° genau, danach zurück zum Startpunkt.
 
 ## Einspielen
 
