@@ -44,3 +44,23 @@ genau passt. Danach `fahrzeug.py` neu starten. Zuerst aufgebockt testen.
 Feineinstellen ohne Code: Kurven zu träge → Lenkdämpfung tiefer (z. B. 50 %).
 Eine Seite läuft bei kleinem Ausschlag nicht an → Anlaufwert 10 bis 12 %.
 Die Änderungen als Diff: `lenkung.patch`. Getestet nur im Simulationsmodus, nicht am Fahrzeug.
+
+# Freigabe nach Signalverlust (21.12.2026)
+
+Problem: Verlor das Steuergerät die Verbindung (Signalverlust), gehörte die Freigabe weiter diesem
+Gerät. Ein anderes Gerät (oder dieselbe Bedieneinheit nach dem Neuladen) sah «Sperren», seine
+Fahrbefehle wurden aber verworfen. Das Fahrzeug reagierte nicht, bis jemand den Not-Stopp drückte.
+
+Neu: Ist das Steuergerät nach einem Signalverlust länger als 10 s weg (`STEUERGERAET_HALTEN`),
+hebt `fahrzeug.py` die Freigabe auf. Die App zeigt «Steuergerät getrennt, Freigabe aufgehoben»
+und wieder den Freigabe-Schieber. Jedes Gerät mit PIN kann neu freigeben. Kommt das Steuergerät
+innerhalb der 10 s zurück, fährt es wie bisher weiter. Die Rückkehrfunktion F02 (falls später
+eingeschaltet) wird dabei nicht abgebrochen.
+
+Auf dem Pi (Remote Shell) tippen, unabhängig davon, ob die Lenkung schon eingespielt ist:
+
+    cd ~
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/freigabe_einspielen.py
+    python3 freigabe_einspielen.py
+
+Danach `fahrzeug.py` neu starten. Diff: `freigabe.patch`. Getestet im Simulationsmodus.

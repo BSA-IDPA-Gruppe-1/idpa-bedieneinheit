@@ -1,0 +1,20 @@
+--- fahrzeug.py
++++ fahrzeug.py
+@@ -3705,6 +3705,17 @@
+                 self.meldung = "Rückkehr zum Ausgangsort läuft."
+                 self.protokoll.schreiben("Rückkehr gestartet", self)
+ 
++            # Steuergerät nach Signalverlust endgültig weg: Freigabe aufheben, damit ein anderes
++            # Gerät neu freigeben kann. Kommt es innerhalb STEUERGERAET_HALTEN zurück, fährt es weiter.
++            if (self.freigegeben and self.signalverlust and not self.rueckkehr
++                    and jetzt - self.letzter_kontakt.get(self.aktiver_client, 0.0) > STEUERGERAET_HALTEN):
++                self._alles_neutral()
++                self.freigegeben = False
++                self.signalverlust = False
++                self.hindernis_bis = 0.0
++                self.meldung = "Steuergerät getrennt, Freigabe aufgehoben. Zum Weiterfahren neu freigeben."
++                self.protokoll.schreiben("Freigabe aufgehoben nach Signalverlust (Steuergerät getrennt)", self)
++
+             if self.testfahrt_bis and jetzt >= self.testfahrt_bis:
+                 self._alles_neutral()
+                 self.protokoll.schreiben("Testfahrt beendet nach 3 s", self)
