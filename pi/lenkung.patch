@@ -1,0 +1,55 @@
+--- fahrzeug.py
++++ fahrzeug.py
+@@ -103,6 +103,10 @@
+ DREH_FAKTOR = 1.00         # Drehen auf der Stelle relativ zum Tempo
+ RAMPE = 2.5                # Anstieg pro Sekunde (0 auf 60 % in 0,24 s), schont Sicherung F1
+ JOYSTICK_TOTZONE = 0.08    # Ausschlag darunter gilt als Mitte
++LENK_DAEMPFUNG = 0.80      # Lenkanteil beim Fahren dämpfen: 0 = wie bisher, 0.8 = bei vollem
++                           # Vorwärtsausschlag wirkt nur noch 20 % der Lenkung. Drehen auf der Stelle bleibt voll.
++ANLAUF = 0.08              # Kleinster Reglerwert, sobald eine Seite fahren soll (8 % = 1540 us).
++                           # Verhindert, dass die langsamere Seite in Kurven stehen bleibt.
+ 
+ # Kollisionsschutz (nur vorwärts, rückwärts und drehen bleiben immer möglich)
+ KOLLISION_WARNUNG_MM = 300   # gelbe Warnung
+@@ -1287,6 +1291,8 @@
+     # Name: Standard, Minimum, Maximum, Schritt, Titel, Einheit, Gruppe
+     "tempo_max": (TEMPO_MAX, 0.1, 1.0, 0.05, "Tempo höchstens", "%", "Fahren"),
+     "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
++    "lenk_daempfung": (LENK_DAEMPFUNG, 0.0, 1.0, 0.05, "Lenkdämpfung beim Fahren", "%", "Fahren"),
++    "anlauf": (ANLAUF, 0.0, 0.2, 0.01, "Anlaufwert der Motoren", "%", "Fahren"),
+     "trimm_links": (TRIMM_LINKS, 0.5, 1.0, 0.01, "Trimm links", "%", "Fahren"),
+     "trimm_rechts": (TRIMM_RECHTS, 0.5, 1.0, 0.01, "Trimm rechts", "%", "Fahren"),
+     "kollision_warnung_mm": (KOLLISION_WARNUNG_MM, 150, 1000, 10, "Warnung unter", "mm", "Kollisionsschutz"),
+@@ -1535,7 +1541,10 @@
+     """Joystick zu Antrieb, x rechts positiv, y vorwärts positiv, jeweils -1 bis 1.
+ 
+     Totzone und quadratische Kennlinie für feines Fahren bei kleinen Ausschlägen,
+-    danach Panzerlenkung l = y + x, r = y - x. Das Tempo begrenzt erst die Steuerung."""
++    danach Panzerlenkung l = y + x, r = y - x. Das Tempo begrenzt erst die Steuerung.
++    Lenkdämpfung: Je weiter der Joystick nach vorne oder hinten zeigt, desto schwächer
++    wirkt der Lenkanteil. So entstehen sanfte Kurven statt Drehen um eine Seite.
++    Ganz seitlich (y = 0) bleibt das Drehen auf der Stelle voll erhalten."""
+     def kennlinie(wert):
+         wert = max(-1.0, min(1.0, float(wert)))
+         betrag = abs(wert)
+@@ -1543,7 +1552,9 @@
+             return 0.0
+         anteil = (betrag - JOYSTICK_TOTZONE) / (1.0 - JOYSTICK_TOTZONE)
+         return math.copysign(anteil * anteil, wert)
++    vorwaerts = min(1.0, abs(float(y)))      # Ausschlag vor der Kennlinie
+     x, y = kennlinie(x), kennlinie(y)
++    x *= 1.0 - konfig["lenk_daempfung"] * vorwaerts
+     return max(-1.0, min(1.0, y + x)), max(-1.0, min(1.0, y - x))
+ 
+ 
+@@ -1613,6 +1624,10 @@
+             self.ist += max(-schritt, min(schritt, diff))
+ 
+         signal = self.ist * self.trimm * (-1.0 if self.invertiert else 1.0)
++        # Anlaufwert: Kleine Werte heben, damit Regler und Motor sicher ansprechen.
++        # Werte unter TOTBEREICH bleiben Neutral, grössere Werte bleiben unverändert.
++        if abs(signal) >= TOTBEREICH:
++            signal = math.copysign(max(abs(signal), konfig["anlauf"]), signal)
+ 
+         if not DOPPELTIPP or signal >= -TOTBEREICH:
+             self.tipp_phase = None
