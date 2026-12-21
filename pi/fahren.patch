@@ -1,0 +1,106 @@
+--- fahrzeug.py
++++ fahrzeug.py
+@@ -94,7 +94,8 @@
+                            # False setzen, dann fährt die Seite ohne 0,2 s Verzögerung an.
+ TIPP_ZEIT = 0.10           # s pro Schritt: Bremsen, Neutral, dann Rückwärts
+ TIPP_WERT = 0.30           # Stärke des Bremsimpulses (0.3 = 1350 us)
+-TOTBEREICH = 0.04          # Werte darunter gelten als Neutral
++TOTBEREICH = 0.01          # Werte darunter gelten als Neutral. Klein, weil die Joystick-Totzone die
++                           # Mitte abdeckt und die Regler-Kennlinie kleine Befehle auf den Anlaufwert hebt.
+ 
+ # Fahren
+ TEMPO_START = 0.30         # 30 % Vollausschlag
+@@ -103,6 +104,12 @@
+ DREH_FAKTOR = 1.00         # Drehen auf der Stelle relativ zum Tempo
+ RAMPE = 2.5                # Anstieg pro Sekunde (0 auf 60 % in 0,24 s), schont Sicherung F1
+ JOYSTICK_TOTZONE = 0.08    # Ausschlag darunter gilt als Mitte
++LENK_DAEMPFUNG = 0.80      # Lenkanteil beim Fahren dämpfen: 0 = wie bisher, 0.8 = bei vollem
++                           # Vorwärtsausschlag wirkt nur noch 20 % der Lenkung. Drehen auf der Stelle bleibt voll.
++ANLAUF = 0.05              # Regler-Kennlinie: kleinster Reglerwert, bei dem die Motoren drehen (5 % = 1525 us)
++REGLER_VOLL = 0.25         # Reglerwert, ab dem die Motoren nicht mehr schneller werden (25 % = 1625 us).
++                           # Gemessen 21.12.2026: 25 % und 60 % waren gleich schnell.
++                           # Tempo und Joystick werden auf ANLAUF bis REGLER_VOLL verteilt.
+ 
+ # Kollisionsschutz (nur vorwärts, rückwärts und drehen bleiben immer möglich)
+ KOLLISION_WARNUNG_MM = 300   # gelbe Warnung
+@@ -1287,6 +1294,9 @@
+     # Name: Standard, Minimum, Maximum, Schritt, Titel, Einheit, Gruppe
+     "tempo_max": (TEMPO_MAX, 0.1, 1.0, 0.05, "Tempo höchstens", "%", "Fahren"),
+     "rampe": (RAMPE, 0.5, 5.0, 0.1, "Anfahrrampe", "pro s", "Fahren"),
++    "lenk_daempfung": (LENK_DAEMPFUNG, 0.0, 1.0, 0.05, "Lenkdämpfung beim Fahren", "%", "Fahren"),
++    "anlauf": (ANLAUF, 0.0, 0.3, 0.01, "Anlaufwert der Regler", "%", "Fahren"),
++    "regler_voll": (REGLER_VOLL, 0.1, 1.0, 0.01, "Regler voll bei", "%", "Fahren"),
+     "trimm_links": (TRIMM_LINKS, 0.5, 1.0, 0.01, "Trimm links", "%", "Fahren"),
+     "trimm_rechts": (TRIMM_RECHTS, 0.5, 1.0, 0.01, "Trimm rechts", "%", "Fahren"),
+     "kollision_warnung_mm": (KOLLISION_WARNUNG_MM, 150, 1000, 10, "Warnung unter", "mm", "Kollisionsschutz"),
+@@ -1332,6 +1342,8 @@
+     def _zusammen_pruefen(werte):
+         if werte["kollision_stopp_mm"] >= werte["kollision_warnung_mm"]:
+             raise ValueError("Die Sperre muss unter der Warnung liegen")
++        if werte["anlauf"] >= werte["regler_voll"]:
++            raise ValueError("Der Anlaufwert muss unter «Regler voll bei» liegen")
+ 
+     def laden(self):
+         self._werte_laden()
+@@ -1535,7 +1547,10 @@
+     """Joystick zu Antrieb, x rechts positiv, y vorwärts positiv, jeweils -1 bis 1.
+ 
+     Totzone und quadratische Kennlinie für feines Fahren bei kleinen Ausschlägen,
+-    danach Panzerlenkung l = y + x, r = y - x. Das Tempo begrenzt erst die Steuerung."""
++    danach Panzerlenkung l = y + x, r = y - x. Das Tempo begrenzt erst die Steuerung.
++    Lenkdämpfung: Je weiter der Joystick nach vorne oder hinten zeigt, desto schwächer
++    wirkt der Lenkanteil. So entstehen sanfte Kurven statt Drehen um eine Seite.
++    Ganz seitlich (y = 0) bleibt das Drehen auf der Stelle voll erhalten."""
+     def kennlinie(wert):
+         wert = max(-1.0, min(1.0, float(wert)))
+         betrag = abs(wert)
+@@ -1543,7 +1558,9 @@
+             return 0.0
+         anteil = (betrag - JOYSTICK_TOTZONE) / (1.0 - JOYSTICK_TOTZONE)
+         return math.copysign(anteil * anteil, wert)
++    vorwaerts = min(1.0, abs(float(y)))      # Ausschlag vor der Kennlinie
+     x, y = kennlinie(x), kennlinie(y)
++    x *= 1.0 - konfig["lenk_daempfung"] * vorwaerts
+     return max(-1.0, min(1.0, y + x)), max(-1.0, min(1.0, y - x))
+ 
+ 
+@@ -1613,6 +1630,11 @@
+             self.ist += max(-schritt, min(schritt, diff))
+ 
+         signal = self.ist * self.trimm * (-1.0 if self.invertiert else 1.0)
++        # Regler-Kennlinie: 0 bis 100 % Fahrbefehl auf den Bereich verteilen, in dem der Regler
++        # die Motoren wirklich steuert (Anlaufwert bis «Regler voll bei»). Neutral bleibt Neutral.
++        if abs(signal) >= TOTBEREICH:
++            anlauf, voll = konfig["anlauf"], konfig["regler_voll"]
++            signal = math.copysign(anlauf + (voll - anlauf) * min(1.0, abs(signal)), signal)
+ 
+         if not DOPPELTIPP or signal >= -TOTBEREICH:
+             self.tipp_phase = None
+@@ -1641,7 +1663,8 @@
+ 
+     def prozent(self):
+         """Anteil aus Sicht des Fahrzeugs: positiv vorwärts, auch auf der invertierten Seite."""
+-        return int(round(self.signal * 100 * (-1 if self.invertiert else 1)))
++        # Fahrbefehl in Prozent des nutzbaren Bereichs (nicht des RC-Signals), positiv vorwärts
++        return int(round(self.ist * self.trimm * 100))
+ 
+     def schliessen(self):
+         self._ausgeben(0.0)
+@@ -3690,6 +3713,17 @@
+                 self.meldung = "Rückkehr zum Ausgangsort läuft."
+                 self.protokoll.schreiben("Rückkehr gestartet", self)
+ 
++            # Steuergerät nach Signalverlust endgültig weg: Freigabe aufheben, damit ein anderes
++            # Gerät neu freigeben kann. Kommt es innerhalb STEUERGERAET_HALTEN zurück, fährt es weiter.
++            if (self.freigegeben and self.signalverlust and not self.rueckkehr
++                    and jetzt - self.letzter_kontakt.get(self.aktiver_client, 0.0) > STEUERGERAET_HALTEN):
++                self._alles_neutral()
++                self.freigegeben = False
++                self.signalverlust = False
++                self.hindernis_bis = 0.0
++                self.meldung = "Steuergerät getrennt, Freigabe aufgehoben. Zum Weiterfahren neu freigeben."
++                self.protokoll.schreiben("Freigabe aufgehoben nach Signalverlust (Steuergerät getrennt)", self)
++
+             if self.testfahrt_bis and jetzt >= self.testfahrt_bis:
+                 self._alles_neutral()
+                 self.protokoll.schreiben("Testfahrt beendet nach 3 s", self)

@@ -9,58 +9,43 @@ Auf dem Pi (Remote Shell) tippen:
 Das Skript legt eine Sicherung `~/sicherung_<Datum>_kamjoy` an, prüft zuerst, ob der Patch passt,
 und fragt vor jedem Schritt (Dateien ersetzen, Hardware-PWM in config.txt, Neustart).
 
-# Lenkung feiner machen (21.12.2026)
+# Feiner fahren (21.12.2026)
 
-Problem: Mit dem Joystick fuhr das Fahrzeug nur geradeaus, drehte um eine Seite (bei etwa 45°)
-oder auf der Stelle, und das holprig. Grund: Bei der Panzerlenkung steht die innere Seite schon
-bei 45° Ausschlag still, und kleine Reglerwerte reichen nicht, damit die Motoren anlaufen.
+Am Fahrzeug fuhr der Joystick nur geradeaus, um eine Seite (bei etwa 45°) oder auf der Stelle,
+dazu holprig. Ausserdem waren 25 % und 60 % Tempo gleich schnell: Der Regler QuicRun 1060
+erreicht sein Vollgas schon bei rund 25 % des RC-Signals (1625 us). Der ganze nutzbare Bereich
+lag also im ersten Viertel, darum gab es praktisch nur «steht» oder «volle Kraft».
 
-Änderung in `fahrzeug.py` (nur `mischung()`, `Regler.takt()` und zwei neue Einstellungen):
+`fahren_einspielen.py` baut drei Änderungen in `fahrzeug.py` ein (Diff: `fahren.patch`):
 
-| Einstellung (App, Einstellungen → Fahren) | Standard | Wirkung |
+| Änderung | Einstellung in der App (Einstellungen → Fahren) | Standard |
 |---|---|---|
-| Lenkdämpfung beim Fahren | 80 % | Je weiter der Joystick nach vorne zeigt, desto schwächer lenkt er. Ganz seitlich dreht er weiterhin voll auf der Stelle. |
-| Anlaufwert der Motoren | 8 % | Eine Seite, die fahren soll, bekommt mindestens 8 % (1540 us), damit sie nicht stehen bleibt. |
+| Regler-Kennlinie: Tempo und Joystick werden auf den echten Bereich des Reglers verteilt | «Anlaufwert der Regler» und «Regler voll bei» | 5 % (1525 us) und 25 % (1625 us) |
+| Lenkdämpfung: je weiter nach vorne, desto sanfter die Kurve; ganz seitlich dreht er voll | «Lenkdämpfung beim Fahren» | 80 % |
+| Freigabe nach Signalverlust: Steuergerät länger als 10 s weg → Freigabe aufgehoben, neu freigeben | – | – |
 
-Im Simulationsmodus bei 30 % Tempo, links / rechts:
+Dazu sinkt die Neutralschwelle von 4 % auf 1 %, damit auch kleine Joystick-Ausschläge ankommen.
+Die Prozentanzeige «Antrieb» in der App zeigt jetzt den Anteil des nutzbaren Bereichs.
 
-| Joystick | vorher | nachher |
-|---|---|---|
-| 20° | 29 / 24 % | 27 / 26 % |
-| 45° | 28 / 0 % | 20 / 8 % |
-| 60° | 28 / −16 % | 19 / −8 % |
-| 90° | 30 / −30 % | 30 / −30 % |
+Im Simulationsmodus, Tempo 60 %, Joystick nach vorne: 20 % → 1526 us, 50 % → 1538 us,
+70 % → 1552 us, 100 % → 1585 us. Tempo 10 / 25 / 40 / 60 % bei vollem Joystick:
+1535 / 1550 / 1565 / 1585 us. Nicht mehr alle Tempi gleich schnell.
 
-Auf dem Pi (Remote Shell) tippen:
+Auf dem Pi (Remote Shell):
 
     cd ~
-    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/lenkung_einspielen.py
-    python3 lenkung_einspielen.py
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/fahren_einspielen.py
+    python3 fahren_einspielen.py --pruefen     # nur prüfen
+    python3 fahren_einspielen.py               # einbauen, mit Sicherung
 
-Das Skript sucht `fahrzeug.py` (zuerst `/home/niklas/fahrzeug.py`), legt eine Sicherung
-`fahrzeug_sicherung_<Datum>_vor_lenkung.py` daneben an und ändert nichts, wenn eine Stelle nicht
-genau passt. Danach `fahrzeug.py` neu starten. Zuerst aufgebockt testen.
+Danach `fahrzeug.py` neu starten und **beide Regler aus- und wieder einschalten** (sie lernen
+Neutral beim Einschalten). Zuerst aufgebockt testen.
 
-Feineinstellen ohne Code: Kurven zu träge → Lenkdämpfung tiefer (z. B. 50 %).
-Eine Seite läuft bei kleinem Ausschlag nicht an → Anlaufwert 10 bis 12 %.
-Die Änderungen als Diff: `lenkung.patch`. Getestet nur im Simulationsmodus, nicht am Fahrzeug.
+Feineinstellen ohne Code:
+- Motoren drehen bei wenig Joystick noch nicht → «Anlaufwert» höher (z. B. 7 %).
+- Schon unterhalb von «Tempo höchstens» kein Unterschied mehr → «Regler voll bei» tiefer.
+- Höchsttempo zu tief → «Tempo höchstens» auf 80 bis 100 % (das sind jetzt Prozent des
+  nutzbaren Bereichs, nicht mehr des RC-Signals).
+- Kurven zu träge → «Lenkdämpfung» tiefer (z. B. 50 %).
 
-# Freigabe nach Signalverlust (21.12.2026)
-
-Problem: Verlor das Steuergerät die Verbindung (Signalverlust), gehörte die Freigabe weiter diesem
-Gerät. Ein anderes Gerät (oder dieselbe Bedieneinheit nach dem Neuladen) sah «Sperren», seine
-Fahrbefehle wurden aber verworfen. Das Fahrzeug reagierte nicht, bis jemand den Not-Stopp drückte.
-
-Neu: Ist das Steuergerät nach einem Signalverlust länger als 10 s weg (`STEUERGERAET_HALTEN`),
-hebt `fahrzeug.py` die Freigabe auf. Die App zeigt «Steuergerät getrennt, Freigabe aufgehoben»
-und wieder den Freigabe-Schieber. Jedes Gerät mit PIN kann neu freigeben. Kommt das Steuergerät
-innerhalb der 10 s zurück, fährt es wie bisher weiter. Die Rückkehrfunktion F02 (falls später
-eingeschaltet) wird dabei nicht abgebrochen.
-
-Auf dem Pi (Remote Shell) tippen, unabhängig davon, ob die Lenkung schon eingespielt ist:
-
-    cd ~
-    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/main/pi/freigabe_einspielen.py
-    python3 freigabe_einspielen.py
-
-Danach `fahrzeug.py` neu starten. Diff: `freigabe.patch`. Getestet im Simulationsmodus.
+Getestet im Simulationsmodus, nicht am Fahrzeug.
