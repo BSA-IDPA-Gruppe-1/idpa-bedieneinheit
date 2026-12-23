@@ -10,6 +10,8 @@ import math
 import threading
 import time
 
+import erkundung
+
 try:
     import numpy as np
 except ImportError:             # Meldung erst beim Start einer Funktion
@@ -20,6 +22,8 @@ HART_MM = 200                   # so nah am Hindernis führt kein Weg durch (hal
 WEICH_MM = 350                  # näher ist erlaubt, aber teurer
 STRECKE_FREI_MM = 160           # aufgenommene Strecke gilt näher als versperrt
 AUSWEICHEN_MM = 230             # so viel Abstand, wenn das Fahrzeug an einer engen Stelle hängen blieb
+HIER_MM = 110                   # so nah an einem Punkt der Strecke ist das Fahrzeug dort
+DURCH_MM = 125                  # so knapp neben einem Hindernis geht es nur, wenn kein Umweg frei ist
 STRECKE_ENG_MM = 100            # ausser sie führte schon damals so nah vorbei
 RASTER_MAX = 240                # höchstens 12 x 12 m
 KOERPER_MM = 100                # nähere Punkte gehören zum Fahrzeug selbst
@@ -91,6 +95,27 @@ def ohne_schleifen(punkte, nah=120):
         if np.hypot(*(p[i] - weg[-1])) > 1:
             weg.append(p[i])
     w = np.array(weg)
+    s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(w, axis=0).T))))
+    t = np.linspace(0, s[-1], max(2, round(s[-1] / PUNKT_MM) + 1))
+    return np.column_stack((np.interp(t, s, w[:, 0]), np.interp(t, s, w[:, 1])))
+
+
+def begradigen(weg, karte, frei=230, neben=200, weit=50):
+    """Schneidet Kehren und Schlenker ab. Die neue Strecke bleibt höchstens «neben» mm neben der gefahrenen, denn dort war
+    sicher Platz, und hält «frei» mm Abstand zu allem, was der LiDAR sah."""
+    p = np.asarray(weg, float)
+    aus, i = [p[0]], 0
+    while i < len(p) - 1:
+        ziel = i + 1
+        for j in range(min(len(p) - 1, i + weit), i + 1, -1):
+            n = max(2, int(np.hypot(*(p[j] - p[i])) / PUNKT_MM) + 1)
+            linie = p[i] + (p[j] - p[i]) * np.linspace(0, 1, n)[:, None]
+            if (_abstand(linie, p[i:j + 1]) < neben).all() and (not len(karte) or (_abstand(linie[1:-1], karte) >= frei).all()):
+                ziel = j
+                break
+        aus.append(p[ziel])
+        i = ziel
+    w = np.array(aus)
     s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(w, axis=0).T))))
     t = np.linspace(0, s[-1], max(2, round(s[-1] / PUNKT_MM) + 1))
     return np.column_stack((np.interp(t, s, w[:, 0]), np.interp(t, s, w[:, 1])))
@@ -251,6 +276,7 @@ class Lotse:
         self.unsicher_mm = 0.0
         self.richtung = [0.0, 0.0, 0.0]     # sin, cos, Weg: gefahrene Richtung gegen Blickrichtung des LiDAR
         self.geschaetzt_mm = self.gemessen_mm = 0.0   # gleiche Fahrten: nach der Fahrspur und laut LiDAR
+        self.scan_vorher = None
         self.fehler = None
         self.an = True
         threading.Thread(target=self._lauf, daemon=True).start()
@@ -279,6 +305,9 @@ class Lotse:
             if self.aufnahme and (not self.roh or math.hypot(spur[0] - self.roh[-1][0], spur[1] - self.roh[-1][1]) >= 20):
                 self.roh.append(spur)
         scan = _ohne_koerper(scan)
+        if len(scan):                       # Streupunkte an Kanten versperren sonst den Weg
+            scan = scan[np.argsort(np.arctan2(scan[:, 0], scan[:, 1]))]
+            scan, self.scan_vorher = scan[erkundung.glaubwuerdig(scan, self.scan_vorher)], scan
         alt = self.letzte_ortung
         weit = math.hypot(spur[0] - alt[0], spur[1] - alt[1]) >= ORTEN_WEG_MM or abs(spur[2] - alt[2]) >= ORTEN_WINKEL
         if anfrage != self.antwort[0] or (ruhig and weit):
@@ -393,8 +422,9 @@ class Lotse:
         if self.umweg is not None and math.hypot(*(s[self.umweg] - lage[:2])) < 200:
             self.fort, self.umweg = self.umweg, None
         if self.umweg is None:
-            fenster = s[self.fort:self.fort + 12]
-            self.fort += int(np.argmin(np.hypot(fenster[:, 0] - lage[0], fenster[:, 1] - lage[1])))
+            weit = np.hypot(s[self.fort:, 0] - lage[0], s[self.fort:, 1] - lage[1])
+            hier = np.flatnonzero(weit < HIER_MM)
+            self.fort += int(hier[-1]) if len(hier) else int(np.argmin(weit[:12]))
             vor = slice(self.fort + 1, self.fort + 24)
             if not len(s[vor]) or (_abstand(s[vor], sicht) >= self.strecke_frei[vor]).all():
                 return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
@@ -411,7 +441,22 @@ class Lotse:
                 if weg:
                     self.umweg = ab + j
                     return weg + [tuple(p) for p in s[ab + j + 1:ab + j + 10].tolist()]
+        # Kein Umweg: Passt das Fahrzeug knapp durch, gilt die Strecke, denn hier fuhr es schon einmal
+        if d.min() >= DURCH_MM:
+            return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
         return None
+
+    def ueberspringen(self):
+        """An dieser Stelle kommt es nicht näher heran: beim letzten Punkt in der Nähe weitermachen. False: Es gibt keinen."""
+        s = self.strecke
+        if s is None or self.umweg is not None:
+            return False
+        x, y, _ = self.lage()
+        nah = np.flatnonzero(np.hypot(s[self.fort:self.fort + 40, 0] - x, s[self.fort:self.fort + 40, 1] - y) < 350)
+        if not len(nah) or nah[-1] < 3 or self.fort + int(nah[-1]) >= len(s) - 3:
+            return False
+        self.fort += int(nah[-1])
+        return True
 
     def ausweichen(self):
         """Hier ging es früher knapp vorbei, jetzt reicht der Platz nicht: das nächste Stück mit mehr Abstand umfahren."""

@@ -21,6 +21,7 @@ BEWEGT_ANTEIL = 0.25         # sieht der LiDAR weniger von der Bewegung, steht d
 WEG_MAX_M = 300              # längere Wege nimmt es nicht auf, dort gilt die Fahrspur
 STECKT_S = 45.0              # so lange ohne Fortschritt auf dem Weg: Abbruch
 FORTSCHRITT_MM = 100
+DANEBEN_MM = 300              # so weit neben dem Startpunkt gilt er nicht als erreicht
 BLIND_AB = 3                 # so viele misslungene Vergleiche nacheinander: Meldung an den Bediener
 
 
@@ -119,7 +120,7 @@ class Heimweg(Folgen):
         punkte, karte = [r.lage()[:2]] + r.punkte[::-1], r.karte
 
         def vorbereiten():                           # bei langen Wegen zu langsam für den Regeltakt
-            weg = nav.ohne_schleifen(punkte)
+            weg = nav.begradigen(nav.ohne_schleifen(punkte), karte)
             with st.lock:
                 if self.lauf is lauf:
                     self.lotse = nav.Lotse(st, self.m, karte, r.ursprung, strecke=weg)
@@ -208,3 +209,5 @@ class Heimweg(Folgen):
             with st.lock:
                 self.abweichung_mm = math.hypot(lage[0], lage[1])
                 st.protokoll.schreiben(f"Abstand zum Startpunkt laut LiDAR: {self.abweichung_mm / 10:.0f} cm", st)
+                if self.abweichung_mm > DANEBEN_MM and not st.rueckkehr:
+                    st.meldung = f"Rückkehr beendet, aber laut LiDAR {self.abweichung_mm / 10:.0f} cm neben dem Startpunkt."

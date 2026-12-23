@@ -24,14 +24,13 @@ def raises(fn):
 s=f.Steuerung(sim=True); A=s.automation; f.konfig.werte["lidar_front_mm"]=f.konfig.werte["lidar_heck_mm"]=230
 wahr=[0,0,0.0]; WEG,DREH=0.85,0.70; an=[True]; still=[True]; SPUR=[]; platz=[9.0]
 def boden():
-    alt=tuple(s.spur_pose); n=0
+    alt=tuple(s.fahrspur.modell_pose); n=0
     while an[0]:
-        time.sleep(0.01); neu=tuple(s.spur_pose)
+        time.sleep(0.01); neu=tuple(s.fahrspur.modell_pose)
         if neu==alt: continue
-        if neu==(0.0,0.0,0.0) or (math.hypot(*neu[:2])<40 and abs(neu[2])<0.06 and (math.dist(alt[:2],neu[:2])>60 or abs(neu[2]-alt[2])>0.12)): alt=neu; continue    # neuer Startpunkt, auch wenn die Null verpasst wurde
         dx,dy,da=f.pose_differenz(alt,neu); alt=neu
-        wahr[2]+=DREH*math.degrees(da)/A.faktor_dreh; w=math.radians(wahr[2])
-        wahr[0]+=WEG/A.faktor_weg*dy*math.sin(w)/1000; wahr[1]+=WEG/A.faktor_weg*dy*math.cos(w)/1000; f.SimQuelle.standort=tuple(wahr)
+        wahr[2]+=DREH*math.degrees(da); w=math.radians(wahr[2])
+        wahr[0]+=WEG*dy*math.sin(w)/1000; wahr[1]+=WEG*dy*math.cos(w)/1000; f.SimQuelle.standort=tuple(wahr)
         n+=1
         if n%10==0:
             SPUR.append(tuple(wahr))

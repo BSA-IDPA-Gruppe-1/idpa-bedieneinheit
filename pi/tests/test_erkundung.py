@@ -10,8 +10,8 @@ import testfahrt
 
 def heim_lauf(art,ab,winkel):
     """Mitten in der Erkundung reisst die Verbindung ab (F02) oder der Akku wird tief: Die Rückkehr übernimmt."""
-    import erkundung,sim_welt,heimweg,navigation
-    erkundung.SYNCHRON=True
+    import erkundung,fahrspur,sim_welt,heimweg,navigation
+    erkundung.SYNCHRON=fahrspur.SYNCHRON=True
     def vorher(sim):
         erkundung.anschliessen(vars(sim.m)); heimweg.time=navigation.time=types.SimpleNamespace(monotonic=sim.uhr.monotonic,sleep=time.sleep,time=time.time)
     sim=sim_welt.Simulation(str(PROJ/"fahrzeug.py"),sim_welt.WELTEN["zimmer"](),tempfile.mkdtemp(),vorher=vorher,vmax=700,zufall=1,lidar_winkel=winkel,signal=(lambda t:t<ab) if art=="funk" else None)
@@ -35,7 +35,7 @@ w["lidar_front_mm"]=210; s.lidar.vorne_mm=290; pruef("Front gemessen: nicht dopp
 s.lidar.vorne_mm=100; pruef("Näher als die Kameraspitze gibt 0, nie negativ",s.lidar.vorne_mm==0); s.lidar.vorne_mm=None; pruef("Ohne Messung kein Abstand",s.lidar.vorne_mm is None)
 s.laeuft=False
 
-FAHRTEN={"Zimmer":["zimmer"],"Zimmer, LiDAR 21 Grad verdreht":["zimmer","lidar_winkel=-21"],"LiDAR 44 Grad verdreht":["testraum","lidar_winkel=-44"],"Vollgestellt":["eng"]}
+FAHRTEN={"Zimmer":["zimmer"],"Zimmer, LiDAR 21 Grad verdreht":["zimmer","lidar_winkel=-21"],"LiDAR 44 Grad verdreht":["testraum","lidar_winkel=-44"],"Vollgestellt":["eng"],"Langer Gang, 31 m":["langgang"]}
 KURZ=("Verbindung alle 25 s für 4 s weg","Verbindung länger als 10 s weg")
 FAHRTEN.update((n,a) for n,a in testfahrt.FAELLE.items() if "alle" in sys.argv[1:] or n in KURZ)
 with concurrent.futures.ThreadPoolExecutor(max(1,(os.cpu_count() or 2)-1)) as pool:
@@ -45,9 +45,9 @@ with concurrent.futures.ThreadPoolExecutor(max(1,(os.cpu_count() or 2)-1)) as po
         if "absturz" in b: pruef(n,False,b["absturz"][-300:]); continue
         info=f"{b['deckung']} %, {len(b['kontakte'])} Kontakte, {b['abstand_start_cm']} cm vom Start, {b['schluss']}"
         if n in ("Verbindung länger als 10 s weg","LiDAR fällt ganz aus"): pruef(n+": hält an",not b["kontakte"],info)
-        elif n in ("Glastür","Dinge unter der LiDAR-Ebene","Person läuft durch das Zimmer","LiDAR rutscht nach 40 s um 25 Grad"): pruef(n+": kommt zurück",b["abstand_start_cm"]<15,info)
+        elif n in ("Glastür","Dinge unter der LiDAR-Ebene","Person läuft durch das Zimmer","LiDAR rutscht nach 15 s um 25 Grad"): pruef(n+": kommt zurück",b["abstand_start_cm"]<15,info)
         else: pruef(n,b["deckung"]>=88 and not b["kontakte"] and b["abstand_start_cm"]<12,info)
-HEIM={"Verbindung weg, F02 ein: Erkundung endet, fährt heim":("funk","40","0"),"  auch mit verdrehtem LiDAR":("funk","25","-21"),"Akku tief: Erkundung endet, fährt heim":("akku","40","0")}
+HEIM={"Verbindung weg, F02 ein: Erkundung endet, fährt heim":("funk","14","0"),"  auch mit verdrehtem LiDAR":("funk","25","-21"),"Akku tief: Erkundung endet, fährt heim":("akku","4","0")}
 ps={n:subprocess.Popen([sys.executable,__file__,"--heim",*a],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) for n,a in HEIM.items()}
 for n,p in ps.items():
     z=(p.communicate()[0].strip().splitlines() or [""])[-1]

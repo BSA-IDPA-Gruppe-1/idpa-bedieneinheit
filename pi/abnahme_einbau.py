@@ -25,6 +25,7 @@ import argparse
 import betrieb
 import csv
 import hashlib
+import fahrspur
 import heimweg
 import hmac
 '''),
@@ -300,6 +301,8 @@ class Livebild:
         self.front_schaetzung_mm = 0       # gilt, solange lidar_front_mm nicht gemessen ist
         self.automation = automation.Automation(self, globals(), DATENORDNER.parent / "automationen.json")
         self.heimweg = heimweg.Heimweg(self, globals())
+        self.fahrspur = fahrspur.Spurmesser(self, globals())
+        self.antrieb = fahrspur.Antrieb(self, globals())
 
 '''),
 ('''        self._signal_unterdrueckt = 0
@@ -392,16 +395,40 @@ class Livebild:
 '''),
 ('''            self.automation.spur_neu()     # merkt sich, wo das in der Gesamtkarte ist
         self.spur_pose = [0.0, 0.0, 0.0]   # x mm, y mm, Winkel rad im Uhrzeigersinn ab +y
+        self.spur = [[0.0, 0.0]]
 ''',
  '''            self.automation.spur_neu()     # merkt sich, wo das in der Gesamtkarte ist
         if hasattr(self, "heimweg"):
             self.heimweg.neu()
         self.spur_pose = [0.0, 0.0, 0.0]   # x mm, y mm, Winkel rad im Uhrzeigersinn ab +y
+        if hasattr(self, "fahrspur"):
+            self.fahrspur.neu()
+        self.spur = [[0.0, 0.0]]
 '''),
-('''    def spur_daten(self):
-        with self.lock:
+('''    def _spur_takt(self, dt):
+        # Bahngeschwindigkeit beider Seiten aus dem Signal nach der Rampe (ohne Invertierung)
+        vl = self.links.ist * SPUR_VMAX_MM_S
+        vr = self.rechts.ist * SPUR_VMAX_MM_S
+        if vl == 0 and vr == 0:
+            return
 ''',
- '''    def status_rueckweg_m(self):
+ '''    def _spur_takt(self, dt, jetzt):
+        """Lage seit dem Startpunkt nachführen: aus dem LiDAR, ohne ihn aus den Reglersignalen geschätzt."""
+        self.fahrspur.takt(dt, jetzt)
+'''),
+('''        # Faktoren: wirklich gefahren / geschätzt, gelernt in den Automationen aus dem LiDAR
+        p[2] += (vl - vr) / SPURBREITE_MM * dt * self.automation.faktor_dreh
+        v = (vl + vr) / 2 * self.automation.faktor_weg
+        p[0] += v * math.sin(p[2]) * dt
+        p[1] += v * math.cos(p[2]) * dt
+''',
+ ''''''),
+('''            self.spur_version += 1
+
+''',
+ '''            self.spur_version += 1
+
+    def status_rueckweg_m(self):
         """Länge des gespeicherten Wegs seit dem Startpunkt."""
         return (len(self.spur) - 1) * SPUR_ABSTAND_MM / 1000
 
@@ -415,8 +442,6 @@ class Livebild:
         punkte = [polar_zu_xy(w, d) + (0,) for w, d in self.lidar.karte]
         return punkte, [{"x": 0.0, "y": 0.0, "winkel": 0.0}] if punkte else [], info["name"] if info else "leer"
 
-    def spur_daten(self):
-        with self.lock:
 '''),
 ('''        """Wegpunkte: die Fahrspur rückwärts, alle 10 cm ein Punkt, zuletzt der Startpunkt."""
         punkte = self.spur[::-1]
@@ -444,14 +469,21 @@ class Livebild:
                 and len(self.spur) > 1 and self.rk_versuche < RUECKKEHR_VERSUCHE)
 
 '''),
-('''            return
-        if jetzt - rk["fortschritt"] > RUECKKEHR_KEIN_FORTSCHRITT_S:
+('''        self.links.soll = max(-1.0, min(1.0, links))
+        self.rechts.soll = max(-1.0, min(1.0, rechts))
 ''',
- '''            return
+ '''        """Selbständig fahren: Anteile des Tempos je Seite, der Antrieb macht daraus Gas."""
+        links, rechts = self.antrieb.setzen(max(-1.0, min(1.0, links)), max(-1.0, min(1.0, rechts)))
+        self.links.soll, self.rechts.soll = links, rechts
+'''),
+('''            self._rueckkehr_beenden("Rückkehr abgebrochen: LiDAR fehlt, ohne Hindernis-Erkennung fährt es nicht selbst.")
+            return
+''',
+ '''            self._rueckkehr_beenden("Rückkehr abgebrochen: LiDAR fehlt, ohne Hindernis-Erkennung fährt es nicht selbst.")
+            return
         if self.heimweg.lauf:
             self.heimweg.takt(jetzt)
             return
-        if jetzt - rk["fortschritt"] > RUECKKEHR_KEIN_FORTSCHRITT_S:
 '''),
 ('''        if rk["i"] == len(ziele) - 1 and dist < RUECKKEHR_ENDE_MM:
             self._rueckkehr_beenden("Startpunkt erreicht.")
@@ -459,6 +491,15 @@ class Livebild:
  '''        if rk["i"] == len(ziele) - 1 and dist < RUECKKEHR_ENDE_MM:
             self.heimweg.nachmessen()
             self._rueckkehr_beenden("Startpunkt erreicht.")
+'''),
+('''        grenze = math.radians(RUECKKEHR_DREHEN_GRAD)
+        vorne = self.lidar.vorne_mm
+''',
+ '''        grenze = math.radians(RUECKKEHR_DREHEN_GRAD)
+        vorne = min(6000 if self.lidar.vorne_mm is None else self.lidar.vorne_mm, self.heimweg._frei(True))    # auch vor den Rädern
+        if self.antrieb.haengt:
+            self._rueckkehr_beenden("Rückkehr abgebrochen: Das Fahrzeug steckt fest.")
+            return
 '''),
 ('''            if (konfig["rueckkehr_signalverlust"] and self.freigegeben and self.signalverlust
                     and not self.rueckkehr and len(self.spur) > 1 and self.lidar.daten_frisch
@@ -483,6 +524,12 @@ class Livebild:
  '''            self.automation.nebenbei(jetzt)
             self.heimweg.nebenbei(jetzt)
 
+'''),
+('''            self.rechts.takt(dt, jetzt)
+            self._spur_takt(dt)
+''',
+ '''            self.rechts.takt(dt, jetzt)
+            self._spur_takt(dt, jetzt)
 '''),
 ('''            self.akku.takt(dt, self.links.ist * self.links.trimm, self.rechts.ist * self.rechts.trimm)
 

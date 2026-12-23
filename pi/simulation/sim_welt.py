@@ -131,6 +131,20 @@ def welt_gang(start=(0.0, 0.0, 0.0)):
     return w.fertig()
 
 
+def welt_langgang(start=(0.0, 0.0, 0.0)):
+    """Langer Gang 31 m x 3 m, schräg zum Fahrzeug, mit Türnischen, Seitengang, offener Tür und etwas Kleinkram."""
+    w = Welt("Langer Gang", start)
+    l, r, u, o = -1500, 1500, -16500, 14500
+    s = zug((l, u), (l, -9000), (l - 250, -9000), (l - 250, -8000), (l, -8000), (l, -3300), (-6000, -3300), (-6000, -400), (l, -400),
+            (l, 5000), (l - 250, 5000), (l - 250, 6000), (l, 6000), (l, o))
+    s += zug((l, o), (r, o), (r, 9000), (r + 250, 9000), (r + 250, 8000), (r, 8000), (r, 700), (4500, 700), (4500, -1300), (r, -1300),
+             (r, -6000), (r + 250, -6000), (r + 250, -7000), (r, -7000), (r, u), (l, u))
+    s += kasten(r - 350, -5900, r, -5300) + kasten(l, 9000, l + 300, 9800) + kasten(-3600, -700, -3200, -400)
+    for x, y in ((-900, 2300), (-900, 2700), (-1300, 2300), (-1300, 2700)):
+        s += bein(x, y, 14)
+    return w.dazu(gedreht(s, -14)).fertig()
+
+
 def welt_glas(start=(0.0, 0.0, 0.0)):
     """Zimmer 4 x 3,6 m mit Glastür, dahinter Terrasse mit Geländer."""
     w = Welt("Glas", start)
@@ -171,7 +185,7 @@ def welt_eng(start=(0.0, 0.0, 0.0)):
     return w.fertig()
 
 
-WELTEN = {"schwarz": welt_schwarz, "eng": welt_eng, "zimmer": welt_zimmer, "testraum": welt_testraum, "schulzimmer": welt_schulzimmer, "wohnung": welt_wohnung,
+WELTEN = {"schwarz": welt_schwarz, "eng": welt_eng, "zimmer": welt_zimmer, "testraum": welt_testraum, "langgang": welt_langgang, "schulzimmer": welt_schulzimmer, "wohnung": welt_wohnung,
           "gang": welt_gang, "glas": welt_glas, "niedrig": welt_niedrig}
 
 # ---------------------------------------------------------------- Geometrie
@@ -281,8 +295,9 @@ def faeden(uhr):
 
 class Simulation:
     def __init__(self, datei, welt, heim, vmax=700.0, dreh=0.75, schwelle=0.18, seite=0.95, ungueltig=0.20, rauschen=9.0,
-                 lidar_winkel=0.0, zufall=1, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None):
+                 lidar_winkel=0.0, zufall=1, echt=1, zug=0.10, zug_rueck=0.0, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None):
         self.lidar_an = lidar_an
+        self.echt, self.zug, self.zug_rueck, self.haft = echt, zug, zug_rueck, 0.085
         self.welt, self.vmax, self.dreh, self.schwelle, self.seite = welt, vmax, dreh, schwelle, seite
         self.ungueltig, self.rauschen, self.lidar_winkel, self.verzug = ungueltig, rauschen, lidar_winkel, verzug
         self.signal = signal or (lambda t: True)       # Verbindung zur App da?
@@ -358,6 +373,8 @@ class Simulation:
         s = self.schwelle * (0.25 if abs(self.vl + self.vr) / 2 > 40 else 1.0)
         diff_wirk = math.copysign(max(0.0, abs(diff) - s) / (1 - s), diff)
         ziel_v, ziel_d = vor * self.vmax, diff_wirk * self.vmax * self.dreh
+        if self.echt:                                  # gemessen am Fahrzeug, Fahrt vom 23.12.2026, 16:56
+            ziel_v, ziel_d = self.echter_motor(cl, cr * (1.0 / self.seite if self.seite else 1.0))
         ist_v, ist_d = (self.vl + self.vr) / 2, (self.vl - self.vr) / 2
         def nach(ist, ziel):
             tau = 0.05 if abs(ziel) < abs(ist) or ziel * ist < 0 else 0.12
@@ -392,6 +409,23 @@ class Simulation:
         self.weg += math.hypot(n[0] - ax, n[1] - ay)
         self.a = n[2]
         self.x, self.y = n[0] - ACHSE * math.sin(self.a), n[1] - ACHSE * math.cos(self.a)
+
+    def echter_motor(self, cl, cr):
+        """Regler links/rechts -> (Tempo, halbe Differenz der Seiten) in mm/s.
+        Mittelwerte aus der Aufzeichnung: Tempo 2700 mm/s x (Mittel - 0,065), darunter Stillstand. Bei gleichem Gas zieht es
+        nach rechts (5 Grad/s bei 15 %), geradeaus braucht links 10 % weniger als rechts. Nach links lenkt es beim Rollen
+        dreimal schwächer als nach rechts. Auf der Stelle: 27 % geben 105 Grad/s."""
+        m, d = (cl + cr) / 2, cl - cr
+        if self.rng.random() < 0.02:                   # der Boden ist nicht überall gleich
+            self.haft = float(np.clip(self.rng.normal(0.085, 0.012), 0.066, 0.12))
+        steht = abs(self.vl + self.vr) < 30 and abs(self.vl - self.vr) < 30
+        v = 0.0 if abs(m) < (self.haft if steht else 0.065) else math.copysign(self.vmax / 700 * 2700 * (abs(m) - 0.065), m)
+        gegen = max(0.0, abs(d) / 2 - abs(m))
+        om = math.copysign(780.0 * max(0.0, gegen - 0.14), d)
+        if abs(v) > 1:
+            x = d + (self.zug + max(0.0, m - 0.15) if m > 0 else self.zug_rueck)
+            om += (min(50.0, 330.0 * abs(m)) if x > 0 else 17.0) * x
+        return v, math.radians(om) * 206.0 / 2
 
     @staticmethod
     def nahe(seg, x, y, r=420):

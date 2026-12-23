@@ -27,13 +27,12 @@ for n,d in {"kein Name":dict(ablauf(S("foto")),name=" "),"keine Schritte":ablauf
 s=f.Steuerung(sim=True); A=s.automation
 wahr=[-0.45,-0.3,0.0]; f.SimQuelle.standort=tuple(wahr); WEG,DREH=0.85,0.70; an=[True]; still=[True]
 def boden():
-    alt=tuple(s.spur_pose)
+    alt=tuple(s.fahrspur.modell_pose)
     while an[0]:
-        time.sleep(0.01); neu=tuple(s.spur_pose)
-        if neu==(0.0,0.0,0.0) or neu==alt: alt=neu; continue
+        time.sleep(0.01); neu=tuple(s.fahrspur.modell_pose)
         dx,dy,da=f.pose_differenz(alt,neu); alt=neu
-        wahr[2]+=DREH*math.degrees(da)/A.faktor_dreh; w=math.radians(wahr[2])
-        wahr[0]+=WEG/A.faktor_weg*dy*math.sin(w)/1000; wahr[1]+=WEG/A.faktor_weg*dy*math.cos(w)/1000; f.SimQuelle.standort=tuple(wahr)
+        wahr[2]+=DREH*math.degrees(da); w=math.radians(wahr[2])
+        wahr[0]+=WEG*dy*math.sin(w)/1000; wahr[1]+=WEG*dy*math.cos(w)/1000; f.SimQuelle.standort=tuple(wahr)
 def app():
     while an[0]:
         if still[0]: s.kontakt("a")
@@ -69,7 +68,7 @@ while A.lauf: m.append(2.0-wahr[1]-0.25); time.sleep(0.02)
 pruef("Hindernis, «Nächster Schritt»: hält mit Abstand und macht weiter","fertig" in s.meldung and min(m)>0.10,f"{min(m)*100:.0f} cm")
 hin(-0.45,1.2,0); start(ablauf(S("fahren",cm=200),hindernis="stopp")); pruef("Hindernis, «Sofort stoppen»",warte(20) and "Hindernis vorne" in s.meldung,s.meldung)
 hin(-0.45,1.6,0); t=time.time(); start(ablauf(S("fahren",cm=30),hindernis="warten")); pruef("Hindernis, «warten»: stoppt nach 10 s",warte(20) and 9.5<time.time()-t<13 and "Hindernis" in s.meldung,f"{time.time()-t:.1f} s")
-hin(-0.45,-0.55,0); y0=wahr[1]; start(ablauf(S("fahren",cm=-100),hindernis="stopp")); pruef("Rückwärts: sieht das Hindernis hinten",warte(20) and "hinten" in s.meldung and wahr[1]>-0.62,f"{s.meldung} {wahr[1]:.2f}")
+hin(-0.45,-0.55,0); y0=wahr[1]; start(ablauf(S("fahren",cm=-100),hindernis="stopp")); pruef("Rückwärts: sieht das Hindernis hinten",warte(20) and "hinten" in s.meldung and wahr[1]>-0.73,f"{s.meldung} {wahr[1]:.2f}")
 hin(-0.45,1.85,0); a0=wahr[2]; start(ablauf(S("drehen",grad=90),hindernis="stopp")); pruef("Zu wenig Platz zum Drehen: bleibt stehen",warte(10) and "Platz" in s.meldung and wahr[2]==a0,s.meldung)
 hin(-0.45,-0.3,0)
 

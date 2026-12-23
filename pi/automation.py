@@ -17,18 +17,20 @@ import os
 import re
 import threading
 import time
+import types
 import uuid
 from datetime import datetime
 
+import erkundung
 import navigation as nav
 
 MAX_AUTOMATIONEN = 30
 MAX_SCHRITTE = 30
 MAX_S = 3600                 # eine Automation dauert höchstens eine Stunde
-FRONT_ANNAHME_MM = 250       # LiDAR-Mitte bis Front und bis Heck, solange nicht gemessen (aus Foto geschätzt)
 ABSTAND_MM = 150             # so viel Platz bleibt mindestens vor einem Hindernis
 HALBBREITE_MM = 180          # halbe Fahrzeugbreite mit Rand
-DREH_RAND_MM = 30            # so viel Platz braucht es beim Drehen rundum zusätzlich
+STREIF_MM = 125              # halbe Breite über die Räder, ohne Rand
+DREH_RAND_MM = 15            # so viel Platz bleibt beim Drehen mindestens
 KOERPER_MM = 100             # nähere Punkte gehören zum Fahrzeug selbst
 RUHE_S = 0.6                 # stillstehen, bevor ein Scan verglichen wird
 WARTEN_HINDERNIS_S = 10.0    # so lange wartet «warten» auf einen freien Weg
@@ -45,7 +47,9 @@ AUFNAHME_MAX_S = 900
 STRECKE_MIN_MM = 300
 ZIEL_MM = 60                 # Ziel gilt als erreicht
 VORAUS_MM = 280              # auf diesen Punkt des Wegs zielt das Fahrzeug
-DREHEN_AB = math.radians(35) # grösserer Richtungsfehler: auf der Stelle drehen
+DREHEN_AB = math.radians(24) # grösserer Richtungsfehler: auf der Stelle drehen, beim Rollen lenkt das Fahrzeug nur schwach
+FEST_MM = 130                # so nah am angepeilten Punkt sucht es den nächsten
+DREH_SANFT = math.radians(30)   # so viel vor dem Ziel dreht es langsamer
 DREH_STUECK = math.radians(60)  # danach stehen bleiben und nachmessen
 ORTEN_FEHL_MAX = 5           # so viele misslungene Vergleiche nacheinander: Abbruch
 RUECKSETZEN_MM = 150
@@ -152,18 +156,31 @@ class Folgen:
         self.st.protokoll.schreiben(f"{self.NAME}: {text}", self.st)
 
     def _rand(self, name):
-        return self.m["konfig"][name] or FRONT_ANNAHME_MM
+        return self.m["konfig"][name] or (erkundung.FRONT_MM if name == "lidar_front_mm" else erkundung.HECK_MM)
 
     def _frei(self, vorwaerts):
         """Freier Weg ab Front oder Heck in mm, auf der Breite des Fahrzeugs."""
-        punkte = self.st.lidar.scan_punkte()
-        frei = self.m["freie_strecke"](punkte, 0 if vorwaerts else 180, HALBBREITE_MM, 6000.0)
-        return frei - self._rand("lidar_front_mm" if vorwaerts else "lidar_heck_mm")
+        sinn, ende = (1, self._rand("lidar_front_mm")) if vorwaerts else (-1, self._rand("lidar_heck_mm"))
+        frei = []
+        for x, y in self.st.lidar.scan_punkte():
+            x, y = abs(x), y * sinn
+            if y <= 0 or x * x + y * y < KOERPER_MM ** 2:
+                continue
+            if x < erkundung.KAMERA_HALB_MM + 30:    # vor der Kamera oder hinter dem Kabel
+                frei.append(y - ende)
+            elif x < (HALBBREITE_MM if y > ende else STREIF_MM):     # vor den Rädern, daneben stört nur, was es streift
+                frei.append(y - (ende if y > ende + 200 else min(ende, erkundung.RAD_MM)))
+        frei.sort()
+        return frei[min(1, len(frei) - 1)] if frei else 6000.0       # ein einzelner Punkt zählt nicht
 
-    def _platz_zum_drehen(self):
-        nah = sorted(d for x, y in self.st.lidar.scan_punkte() if (d := math.hypot(x, y)) > KOERPER_MM)
-        radius = max(self._rand("lidar_front_mm"), self._rand("lidar_heck_mm")) + DREH_RAND_MM
-        return not nah or nah[min(1, len(nah) - 1)] >= radius
+    def _platz_zum_drehen(self, winkel):
+        """Stösst es an, wenn es sich um winkel (rad) dreht? Geprüft wird der Umriss mit der Kamera, nicht ein Kreis."""
+        punkte = [p for p in self.st.lidar.scan_punkte() if math.hypot(*p) > KOERPER_MM]
+        if nav.np is None or len(punkte) < 2:
+            return True
+        umriss = types.SimpleNamespace(pts=nav.np.array(punkte), front=self._rand("lidar_front_mm"), heck=self._rand("lidar_heck_mm"),
+                                       rang={"rand": DREH_RAND_MM})
+        return erkundung.Erkunder.drehung_frei(umriss, winkel)
 
     def _blockiert(self, z, jetzt, was):
         """Weg versperrt. True: diesen Schritt überspringen."""
@@ -199,14 +216,18 @@ class Folgen:
 
     def _stelle_drehen(self, z, jetzt, fehler):
         """Dreht auf der Stelle. Fehlt dafür der Platz, zuerst ein Stück zurück."""
-        if not self._platz_zum_drehen():
+        if not self._platz_zum_drehen(fehler):
             if self._platz_schaffen(z, False) or (self.beide_richtungen and self._platz_schaffen(z, True)):
                 return False
             return self._blockiert(z, jetzt, "zu wenig Platz zum Drehen")
         z.pop("blockiert", None)
         d = max(self.lauf["a"]["tempo"] / 100, self.m["konfig"]["dreh_tempo_min"]) * (1 if fehler > 0 else -1)
-        self.st._rk_setzen(d, -d)
+        self._drehen_sanft(d, fehler)
         return False
+
+    def _drehen_sanft(self, d, rest):
+        d *= max(0.35, min(1.0, abs(rest) / DREH_SANFT))
+        self.st._rk_setzen(d, -d)
 
     def _ruecksetzen(self, z):
         ab = z.get("zurueck")
@@ -273,6 +294,14 @@ class Folgen:
         if self._ruecksetzen(z):
             z["fortschritt"] = jetzt
             return False
+        if self.st.antrieb.haengt:                   # Gas, aber keine Bewegung: Es steht an etwas an, das der LiDAR nicht sieht
+            self._halt()
+            self._notiz("bewegt sich nicht, weicht aus")
+            z.update(dreh=None, fest=None)
+            vor = bool(z.get("rueckwaerts"))
+            if not self._platz_schaffen(z, vor) and not self._platz_schaffen(z, not vor):
+                self.beenden(f"{self.NAME} gestoppt: Das Fahrzeug steckt fest.")
+            return False
         if lotse.weg_nr <= z["nr"] + (1 if z["nr"] == z["start_nr"] else 0):    # Weg nach der Ortung abwarten
             self._halt()
             return False
@@ -298,30 +327,44 @@ class Folgen:
         i = min(range(len(weg)), key=lambda k: math.hypot(weg[k][0] - x, weg[k][1] - y))
         while i < len(weg) - 1 and math.hypot(weg[i][0] - x, weg[i][1] - y) < VORAUS_MM:
             i += 1
-        fehler = nav.rund(math.atan2(weg[i][0] - x, weg[i][1] - y) - a)
+        # Nach einer Drehung gilt derselbe Punkt, bis es dort ist. Sonst zeigt der Weg an Ecken nach jeder Drehung woandershin.
+        punkt, fest = weg[i], z.get("fest")
+        if fest and math.hypot(fest[0] - x, fest[1] - y) > FEST_MM:
+            punkt = fest
+        else:
+            z["fest"] = None
+        fehler = nav.rund(math.atan2(punkt[0] - x, punkt[1] - y) - a)
+        vorher = z.get("rueckwaerts")
         rueckwaerts = z["rueckwaerts"] = self.beide_richtungen and abs(fehler) > (
             RUECKWAERTS_AB - RUECKWAERTS_HYSTERESE if z.get("rueckwaerts") else RUECKWAERTS_AB + RUECKWAERTS_HYSTERESE)
         if rueckwaerts:
             fehler = nav.rund(fehler + math.pi)
+        if vorher is not None and rueckwaerts != vorher:     # an einer Kehre: diesen Punkt wirklich anfahren
+            z["fest"] = punkt
         dreh = z.get("dreh")
         if dreh is None and abs(fehler) > DREHEN_AB:
             dreh = z["dreh"] = (self.st.spur_pose[2], max(-DREH_STUECK, min(DREH_STUECK, fehler)))
+            z["fest"] = punkt
         if dreh is not None:
             gedreht = self.st.spur_pose[2] - dreh[0]
             if abs(gedreht) >= abs(dreh[1]) - math.radians(2):
                 z.update(dreh=None, phase="orten", gedreht_spur=gedreht)
                 self._halt()
                 return False
-            weiter = self._stelle_drehen(z, jetzt, dreh[1])
+            weiter = self._stelle_drehen(z, jetzt, dreh[1] - gedreht)
             if z.get("zurueck"):
-                z["dreh"] = None
+                z.update(dreh=None, fest=None)
             return weiter
         frei = self._frei(not rueckwaerts)
         if frei <= ABSTAND_MM:
             self._halt()
+            z["fest"] = None
             if am_schluss and rest < 200:
                 self._notiz(f"Ziel zu nah am Hindernis, hält {rest / 10:.0f} cm davor")
                 return True
+            if z.get("uebersprungen") != lotse.fort and lotse.ueberspringen():    # so nah an die Wand muss es nicht
+                z.update(uebersprungen=lotse.fort, nr=lotse.weg_nr)
+                return False
             if jetzt - z["fortschritt"] > 1.5 and self._platz_schaffen(z, rueckwaerts):
                 lotse.ausweichen()
                 return False
@@ -374,8 +417,8 @@ class Automation(Folgen):
                 self.liste.append(dict(pruefen(a), id=str(a["id"])))
             except (ValueError, KeyError, TypeError):
                 self.fehler = "Eine gespeicherte Automation ist ungültig und wurde weggelassen."
-        for n in ("faktor_weg", "faktor_dreh"):
-            w = roh.get(n)
+        for n in ("faktor_weg", "faktor_dreh"):          # gelten für das Modell in fahrspur.py
+            w = roh.get(n + "_2")
             if isinstance(w, (int, float)) and 0.3 <= w <= 3.0:
                 setattr(self, n, float(w))
 
@@ -383,8 +426,8 @@ class Automation(Folgen):
         self.datei.parent.mkdir(parents=True, exist_ok=True)
         neu = self.datei.with_suffix(".neu")
         with open(neu, "w", encoding="utf-8") as f:
-            json.dump({"automationen": liste, "faktor_weg": round(self.faktor_weg, 3),
-                       "faktor_dreh": round(self.faktor_dreh, 3)}, f, indent=1, ensure_ascii=False)
+            json.dump({"automationen": liste, "faktor_weg_2": round(self.faktor_weg, 3),
+                       "faktor_dreh_2": round(self.faktor_dreh, 3)}, f, indent=1, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
         os.replace(neu, self.datei)
@@ -607,6 +650,8 @@ class Automation(Folgen):
     def _lernen(self, name, geschaetzt, gemessen):
         """Die Faktoren stecken in der Fahrspur (_spur_takt), darum nützen sie auch der Rückkehr."""
         if geschaetzt and gemessen / geschaetzt > 0:
+            if self.st.fahrspur.folgt:               # der LiDAR hat schon unterwegs gemessen, nur noch speichern
+                geschaetzt = gemessen
             wert = getattr(self, name) * (0.4 + 0.6 * gemessen / geschaetzt)
             setattr(self, name, max(0.3, min(3.0, wert)))
             liste = self.liste
@@ -690,26 +735,26 @@ class Automation(Folgen):
         z.setdefault("rest", math.radians(s["grad"]))
         z.setdefault("phase", "beginn")
         rest = z["rest"]
+        etappe = max(-math.radians(ETAPPE_GRAD), min(math.radians(ETAPPE_GRAD), rest))
         if z["phase"] == "beginn":
-            if not self._platz_zum_drehen():
+            if not self._platz_zum_drehen(etappe):
                 return self._blockiert(z, jetzt, "zu wenig Platz zum Drehen")
             z.pop("blockiert", None)
             if not self._etappe_beginnen(z, jetzt):
                 return False
             z["phase"] = "fahrt"
-        etappe = max(-math.radians(ETAPPE_GRAD), min(math.radians(ETAPPE_GRAD), rest))
         if z["phase"] == "fahrt":
-            if not self._platz_zum_drehen():
+            gedreht = self.st.spur_pose[2] - z["ab"][2]
+            if not self._platz_zum_drehen(etappe - gedreht):
                 return self._blockiert(z, jetzt, "zu wenig Platz zum Drehen")
             z.pop("blockiert", None)
-            gedreht = self.st.spur_pose[2] - z["ab"][2]
             if abs(gedreht) >= abs(etappe) - math.radians(1) or jetzt - z["etappe_seit"] > 30:
                 self._halt()
                 z.update(phase="messen", halt_seit=jetzt)
                 return False
             d = max(self.lauf["a"]["tempo"] / 100, self.m["konfig"]["dreh_tempo_min"])
             d *= 1 if etappe > 0 else -1
-            self.st._rk_setzen(d, -d)
+            self._drehen_sanft(d, abs(etappe) - abs(gedreht))
             return False
         if not self._messen(z, jetzt):
             return False

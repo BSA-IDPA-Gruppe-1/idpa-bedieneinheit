@@ -19,14 +19,13 @@ def pruef(n,ok,info=""):
 s=f.Steuerung(sim=True); A=s.automation; H=s.heimweg; w=f.konfig.werte; w["lidar_front_mm"]=w["lidar_heck_mm"]=230
 wahr=[0,0,0.0]; WEG,DREH=[0.85],[0.70]; an=[True]; still=[True]; SPUR=[]; platz=[9.0]; rueck=[0,0]
 def boden():
-    alt=tuple(s.spur_pose); n=0
+    alt=tuple(s.fahrspur.modell_pose); n=0
     while an[0]:
-        time.sleep(0.01); neu=tuple(s.spur_pose)
+        time.sleep(0.01); neu=tuple(s.fahrspur.modell_pose)
         if neu==alt: continue
-        if neu==(0.0,0.0,0.0) or (math.hypot(*neu[:2])<40 and abs(neu[2])<0.06 and (math.dist(alt[:2],neu[:2])>60 or abs(neu[2]-alt[2])>0.12)): alt=neu; continue    # neuer Startpunkt, auch wenn die Null verpasst wurde
         dx,dy,da=f.pose_differenz(alt,neu); alt=neu
-        wahr[2]+=DREH[0]*math.degrees(da)/A.faktor_dreh; r=math.radians(wahr[2])
-        wahr[0]+=WEG[0]/A.faktor_weg*dy*math.sin(r)/1000; wahr[1]+=WEG[0]/A.faktor_weg*dy*math.cos(r)/1000; f.SimQuelle.standort=tuple(wahr)
+        wahr[2]+=DREH[0]*math.degrees(da); r=math.radians(wahr[2])
+        wahr[0]+=WEG[0]*dy*math.sin(r)/1000; wahr[1]+=WEG[0]*dy*math.cos(r)/1000; f.SimQuelle.standort=tuple(wahr)
         n+=1; rueck[dy>0]+=abs(dy)
         if n%10==0:
             SPUR.append(tuple(wahr))
@@ -69,7 +68,6 @@ if TEIL=="weg":
     # Umweg wird abgekürzt
     p=startpunkt(-0.45,-0.5,0); lenken(0,0.5,30,lambda:wahr[1]>0.6); lenken(0,-0.5,30,lambda:wahr[1]<-0.3); lenken(0,0.5,30,lambda:wahr[1]>0.2); s.rueckkehr_aktion("start","a"); warte(3,lambda:H.lotse is not None)
     n=nav.laenge(H.lotse.strecke.tolist())/10; pruef("Hin und her gefahren: kürzester Weg zurück",n<95,f"{n:.0f} cm statt etwa {(0.6+0.5+0.9+0.5)*100:.0f}"); ok=zurueck(aktion=False); pruef("  und angekommen",ok and dist(*p)<=12,f"{dist(*p):.0f} cm")
-    # Fahrzeug weggetragen: neuer Startpunkt
     alt=H.rekorder; hin(1.2,1.4,150); time.sleep(2.5); pruef("Nach dem Wegtragen beginnt der Startpunkt neu",H.rekorder is None and bool(H.anfang)); p=(1.2,1.4)
     lenken(0,-0.5,30,lambda:dist(*p)>40); ok=zurueck(); pruef("  und die Rückkehr stimmt auch dort",ok and dist(*p)<=12,f"{dist(*p):.0f} cm, {s.meldung}")
 elif TEIL=="funk":

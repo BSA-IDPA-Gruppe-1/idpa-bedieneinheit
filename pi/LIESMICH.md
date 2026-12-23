@@ -63,7 +63,7 @@ wurde zu 1200 us); später «erst ab 25 % und dann nicht schneller».
 8. **Raum selbst erfassen (Erkundung):** runder Knopf (Radar-Symbol) im Fahrbildschirm, derselbe
    Knopf auch in der LiDAR-Ansicht bei «Gesamtkarte». Einmal drücken, bestätigen, das Fahrzeug fährt
    selbst. Nochmals drücken (gelb), Joystick oder Not-Stopp: sofort Stopp. Die erste Version vom
-   21.12. ist ersetzt, siehe «Raum selbst erfassen, Version 2» unten.
+   21.12. ist ersetzt, siehe «Raum selbst erfassen, Version 2.1» unten.
 
 ## Einspielen
 
@@ -153,9 +153,12 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
 - **Abnahme** (System > Abnahme): führt durch die 19 Tests aus dem Pflichtenheft, misst mit, schreibt das Testprotokoll
   (Drucken, CSV, LaTeX, ZIP mit Fotos).
 - **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.
+- **Weg und Tempo aus dem LiDAR** (`fahrspur.py`): misst 10 Mal pro Sekunde, wo das Fahrzeug steht und wie schnell es fährt, auch von
+  Hand. Rückkehr und Automation regeln damit das Tempo. Grundlage sind die Motorwerte aus der Aufzeichnung vom 23.12.
+  Simulation mit diesen Werten: Rückkehr 2 bis 8 cm neben dem Start, Automation auf rund 1 cm und 1° genau.
 - **Rückkehr (F02):** fährt mit dem LiDAR denselben Weg rückwärts zurück, ohne zu wenden. Kommt die Verbindung wieder,
   fährt es weiter, bis jemand übernimmt.
-- **Raum selbst erfassen, Version 2** (`erkundung.py`, unverändert aus dem Zweig `erkundung-2`): misst die LiDAR-Ausrichtung
+- **Raum selbst erfassen, Version 2.1** (`erkundung.py`, unverändert aus dem Zweig `erkundung-2`): misst die LiDAR-Ausrichtung
   selbst ein, zählt Abstände ab der Kameraspitze. Neu im Zusammenspiel: Reisst die Verbindung ab und ist F02 eingeschaltet,
   oder wird der Akku tief, endet die Erfassung und das Fahrzeug fährt heim.
 - **Warnung bei verdrehtem LiDAR** ab 15°, auch beim Fahren von Hand.
@@ -205,10 +208,10 @@ Testseite: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/handy/
 Für neue Karten und Dialoge in `app.js`: `klappbar(karte)` macht eine Karte im Bereich System zuklappbar,
 `dialogAnmelden(schleier)` meldet einen später eingesetzten Dialog an. Leisten gehören als `.leiste` in `#stapel`.
 
-# Raum selbst erfassen, Version 2 (23.12.2026)
+# Raum selbst erfassen, Version 2.1 (23.12.2026)
 
-Beim Test am 21.12. blieb das Fahrzeug stehen, bevor der ganze Raum gemessen war, und fuhr nach dem
-zweiten Start in die Wand. Version 2 ist neu geschrieben und steht in einer eigenen Datei `erkundung.py`.
+Version 2 ist neu geschrieben und steht in einer eigenen Datei `erkundung.py`. Version 2.1 kam nach dem Test im
+langen Gang am 23.12. dazu.
 
 ## Einspielen
 
@@ -221,9 +224,25 @@ Das Skript baut zuerst an einer Kopie ein und prüft sie. Erst dann ändert es `
 Es passt zu den Ständen `main`, `fluessig` und `automation`. App und Fernzugriff bleiben unverändert.
 Wieder ausbauen: `bash erkundung.sh zurueck`.
 
-## Was am 21.12. falsch lief
+## Was am 23.12. im langen Gang falsch lief (Version 2)
 
-| Fehler | Folge | Neu |
+Der Gang war rund 31 m lang. Das Fahrzeug brauchte 6 min 45 s für ein kurzes Stück, mit 62 Drehhalten und im Mittel
+15 cm/s. Ausgewertet aus `erkundung_20261223_165611.csv`:
+
+| Ursache | Folge | Version 2.1 |
+|---|---|---|
+| Doppeltipp für F/B/R war aktiv, beide Regler sind aber auf F/R gesteckt | Vor jedem Anfahren bekam eine Seite 0,1 s lang 30 % Gas. Beim Rückwärtsfahren drehte sich das Fahrzeug dadurch jedes Mal 3 bis 13° nach rechts | Doppeltipp aus |
+| Vorwärts zieht es bei gleichem Gas rund 5°/s nach rechts | Die Lenkung war dauernd am Anschlag, links lief fast ohne Gas, 7 Mal hielt es das für ein Hindernis | Geradeaus-Korrektur: misst den Zug beim Einmessen, regelt ihn beim Fahren aus und speichert ihn. Gilt auch von Hand |
+| Tempo nur nach Reglerwert | 15 statt 26 cm/s | Regelt das Tempo mit dem LiDAR, höchstens 45 cm/s |
+| Nicht weiter als 8 m vom Start, Karte 20 x 20 m | Nur die Mitte des Gangs | 20 m, einstellbar 3 bis 30 m, Karte 70 x 70 m |
+| Fuhr immer zur nächsten Lücke | Hin und her | Plant einen Rundweg über alle offenen Stellen. Schmale Stellen mit grossem Umweg lässt es weg |
+| Schmale Streifen vor Wänden und Messfehler dahinter galten als Lücke | Fuhr weiter, obwohl die Karte gut war | Zählt nur Lücken ab 35 cm, die mit der freien Fläche zusammenhängen |
+| 50 Umdrehungen je Standort | 5 s je Halt | 12 Umdrehungen, 1,2 s. Wände, die es unterwegs sieht, kommen auch in die Karte |
+| Nur Einzelkarten als Datei | Gesamtkarte schwer zu finden | Eine Gesamtkarte pro Fahrt |
+
+## Was am 21.12. falsch lief (Version 1)
+
+| Fehler | Folge | Seit Version 2 |
 |---|---|---|
 | Der LiDAR zeigte nicht genau nach vorne. Zwei Bildschirmfotos (Kamera und Radar) ergeben rund 21° und 44° Unterschied zwischen Kamera und LiDAR. | Der Schutz schaute in die falsche Richtung | Misst sich bei jedem Start ein (20 cm vor und zurück), korrigiert die Einstellung «LiDAR Ausrichtung» und prüft sie beim Fahren weiter |
 | Abstände zählten ab der LiDAR-Mitte. Die Kameraspitze steht rund 21 cm weiter vorne. | Die Sperre bei 15 cm lag im Fahrzeug selbst | Alle Abstände zählen ab der Kameraspitze |
@@ -231,63 +250,78 @@ Wieder ausbauen: `bash erkundung.sh zurueck`.
 
 ## So läuft es ab
 
-1. Einmessen, dann Startplatz messen (50 Umdrehungen).
-2. Ein Raster merkt sich, was frei, belegt oder unbekannt ist. Ziel ist der nächste Platz, von dem aus man am
-   meisten vom Unbekannten sieht. Der Weg führt nur durch freie Zellen.
-3. Fährt höchstens 26 cm/s und hält 11 cm vor einem Hindernis. In engen Lücken rangiert es.
-4. Fertig, wenn nichts Unbekanntes mehr erreichbar ist und keine gesehene Wand in der Gesamtkarte fehlt. Dann
-   zurück zum Startpunkt.
+1. Einmessen: Fahrtrichtung, nötiges Gas und Zug zur Seite. Dann Startplatz messen.
+2. Ein Raster merkt sich, was frei, belegt oder unbekannt ist. Aus allen offenen Stellen entsteht der kürzeste
+   Rundweg zurück zum Start.
+3. Fährt bis 45 cm/s (Einstellung «Tempo der Erkundung» 25 %) und hält 11 cm vor einem Hindernis. Kleine Knicke fährt
+   es ohne Halt, in engen Lücken rangiert es.
+4. **Fertig**, wenn keine offene Stelle mehr da ist, die sich lohnt: ab 35 cm Breite und höchstens 6 m Umweg (bei
+   breiteren Stellen mehr, ab 1,2 m immer). Sonst spätestens nach 25 Standorten oder 15 min. Dann zurück zum Start.
 5. Kurzer Verbindungsunterbruch: Es bleibt stehen und fährt danach weiter. Länger als 10 s: Ende.
 
-Die Karte steht in der LiDAR-Ansicht unter Ansicht «Gesamtkarte». Zum Nachschauen schreibt jeder Lauf
-`erkundung_<Datum>.csv` in den Datenordner (Lage, Abstände, Reglerwerte alle 0,2 s).
+## Gesamtkarte einer Fahrt
+
+Am Schluss, auch nach einem Abbruch ab zwei Standorten, steht im Datenordner und damit in der App unter «Einsätze», «Ohne Einsatz», zuoberst:
+
+- `raumkarte_<Datum_Uhrzeit>.png`: Bild mit Boden, Wänden, gefahrenem Weg, Standorten und Massstab
+- `.svg` und `.dxf`: Vektorgrafik und CAD (Meter), `.csv`: alle Wandpunkte
+
+Während und nach der Fahrt gibt es das gleiche Bild auch im Reiter LiDAR unter Export «PNG». In der LiDAR-Ansicht zeigt
+«Gesamtkarte» sie live. Die Einzelkarten `lidar_karte_*` entstehen beim selbständigen Fahren nicht mehr.
+Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Reglerwerte alle 0,2 s).
 
 ## Neue Einstellungen
 
 - Kollisionsschutz: «Abstand LiDAR-Mitte bis Front» und «bis Heck». 0 heisst Schätzung aus Fotos (23 und 15 cm).
   **Bitte einmal nachmessen und eintragen.**
-- Fahren: «Erkundung höchstens» (25 Standorte).
-- «Abstand vorne» und die Kollisionssperre zählen jetzt auch beim Fahren von Hand ab der Kameraspitze. Die
-  angezeigten Werte sind darum rund 23 cm kleiner als vorher.
+- Fahren: «Erkundung höchstens» (25 Standorte), «Erkundung vom Startpunkt höchstens» (20 m).
+- Fahren: «Geradeaus-Korrektur vorwärts» und «rückwärts». Setzt die Erkundung selbst, minus heisst links weniger Gas.
+- «Abstand vorne» und die Kollisionssperre zählen auch beim Fahren von Hand ab der Kameraspitze. Die angezeigten
+  Werte sind darum rund 23 cm kleiner als vor Version 2.
 
 ## Grenzen
 
 - Der LiDAR misst nur in einer Ebene, rund 23 cm über dem Boden. Glas und alles, was niedriger ist (Schuhe, Kabel,
   Schwellen), bemerkt das Fahrzeug erst beim Anstossen. Es setzt dann zurück und merkt sich die Stelle.
-- **Treppen und Absätze erkennt es nicht.** Nur in Räumen ohne Treppe laufen lassen, jemand bleibt dabei.
+- **Treppen und Absätze erkennt es nicht.** Mit 20 m Reichweite kommt es weiter als früher: Treppen und offene Türen mit
+  etwas mindestens 25 cm Hohem versperren (Karton, Tasche, Stuhl quer) oder die Reichweite kleiner stellen. Jemand bleibt dabei.
 - Zum Start braucht es rundum rund 30 cm Platz.
 - Die App muss offen bleiben.
 
 ## Tests
 
-Bisher nur in der Simulation, der Test am Fahrzeug steht noch aus.
+Version 2.1 ist bisher nur in der Simulation und auf dem Pi ohne Motoren geprüft. Die Simulation verwendet die Motorwerte aus
+der Aufzeichnung vom 23.12.
 
-    python3 pi/simulation/testfahrt.py ~/fahrzeug.py zimmer          # eine Fahrt mit Kartenbild
+    python3 pi/simulation/testfahrt.py ~/fahrzeug.py langgang        # eine Fahrt mit Kartenbild
     python3 pi/simulation/testfahrt.py ~/fahrzeug.py --faelle        # schwierige Fälle
-    python3 pi/simulation/testfahrt.py ~/fahrzeug.py --zufall 36     # Zufallsfahrten
+    python3 pi/simulation/testfahrt.py ~/fahrzeug.py --zufall 24     # Zufallsfahrten
 
-Zufallsfahrten (6 Räume, Motoren 0,26 bis 2,6 m/s, LiDAR beliebig verdreht): 36 von 36 ohne Kontakt,
-vollständig und wieder am Start. Schwierige Fälle:
+Zufallsfahrten (8 Räume, verschiedene Motoren, Zug bis 16 % nach links oder rechts, LiDAR beliebig verdreht): 48 von 48 ohne
+Kontakt, vollständig und wieder am Start, davon 24 mit einem 15 mm grösseren Fahrzeug. Schwierige Fälle:
 
 | Fall | Standorte | Wände erfasst | Kontakte | vom Start | Dauer |
 |---|---|---|---|---|---|
-| Verbindung alle 6 s für 0,8 s weg | 2 | 95 % | 0 | 4 cm | 88 s |
-| Verbindung alle 25 s für 4 s weg | 4 | 90 % | 0 | 2 cm | 75 s |
-| Verbindung länger als 10 s weg | 3 | 92 % | 0 | 137 cm | 51 s |
-| LiDAR alle 9 s für 1,5 s weg | 3 | 93 % | 0 | 4 cm | 142 s |
-| LiDAR fällt ganz aus | 0 | 0 % | 0 | 2 cm | 19 s |
-| LiDAR rutscht nach 40 s um 25 Grad | 5 | 99 % | 0 | 3 cm | 86 s |
-| Person läuft durch das Zimmer | 5 | 100 % | 0 | 3 cm | 76 s |
-| Schwarze Möbel, schlechter LiDAR | 9 | 99 % | 0 | 4 cm | 136 s |
-| Vollgestellt | 12 | 95 % | 0 | 3 cm | 213 s |
-| Start quer in einer 45-cm-Lücke | 10 | 98 % | 0 | 11 cm | 183 s |
-| Teppich, braucht viel Kraft | 5 | 97 % | 0 | 5 cm | 131 s |
-| Motoren sehr langsam | 4 | 89 % | 0 | 3 cm | 168 s |
-| Motoren sehr schnell | 4 | 98 % | 0 | 4 cm | 56 s |
-| Eine Seite 25 % schwächer | 4 | 99 % | 0 | 9 cm | 100 s |
-| Glastür | 5 | 93 % | 2 | 4 cm | 106 s |
-| Dinge unter der LiDAR-Ebene | 4 | 100 % | 2 | 3 cm | 91 s |
-| Rechenverzug 0,25 s | 4 | 98 % | 0 | 4 cm | 68 s |
+| Langer Gang, 31 m, mit zwei Seitengängen | 6 | 100 % | 0 | 4 cm | 160 s |
+| Langer Gang, zieht stark nach links | 7 | 99 % | 0 | 4 cm | 159 s |
+| Langer Gang, LiDAR rutscht nach 40 s um 17 Grad | 6 | 100 % | 0 | 5 cm | 169 s |
+| Verbindung alle 6 s für 0,8 s weg | 3 | 98 % | 0 | 4 cm | 37 s |
+| Verbindung alle 25 s für 4 s weg | 3 | 91 % | 0 | 4 cm | 38 s |
+| Verbindung länger als 10 s weg | 1 | 83 % | 0 | 78 cm | 31 s |
+| LiDAR alle 9 s für 1,5 s weg | 2 | 98 % | 0 | 3 cm | 36 s |
+| LiDAR fällt ganz aus | 0 | 0 % | 0 | 0 cm | 19 s |
+| LiDAR rutscht nach 15 s um 25 Grad | 3 | 97 % | 0 | 5 cm | 36 s |
+| Person läuft durch das Zimmer | 3 | 98 % | 0 | 4 cm | 32 s |
+| Schwarze Möbel, schlechter LiDAR | 5 | 98 % | 0 | 5 cm | 74 s |
+| Vollgestellt | 9 | 99 % | 0 | 5 cm | 95 s |
+| Start quer in einer 45-cm-Lücke | 11 | 99 % | 0 | 13 cm | 112 s |
+| Teppich, braucht viel Kraft | 3 | 98 % | 0 | 3 cm | 41 s |
+| Motoren sehr langsam | 3 | 91 % | 0 | 5 cm | 69 s |
+| Motoren sehr schnell | 3 | 98 % | 0 | 2 cm | 31 s |
+| Eine Seite 25 % schwächer | 3 | 98 % | 0 | 5 cm | 38 s |
+| Glastür | 4 | 99 % | 2 | 3 cm | 65 s |
+| Dinge unter der LiDAR-Ebene | 3 | 98 % | 2 | 5 cm | 57 s |
+| Rechenverzug 0,25 s | 3 | 97 % | 0 | 3 cm | 29 s |
 
 Bei «Verbindung länger als 10 s weg» und «LiDAR fällt ganz aus» soll es abbrechen, das tut es. Die Kontakte bei Glas
 und tiefen Dingen sind die beschriebenen Grenzen.

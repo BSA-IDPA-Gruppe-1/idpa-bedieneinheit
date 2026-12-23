@@ -129,7 +129,9 @@ class Bewegung:
         if alt[0] == "stopp" or dauer < self.FENSTER_S * 0.95:
             return
         self.fertig.append((geraet, alt[0], "", None))              # Befehl kam an
-        if alt[1] and self.scan and np is not None and not self.rechnet and noch_offen(geraet, alt[0]):
+        if st.fahrspur.folgt:                        # der LiDAR hat die Bewegung schon unterwegs gemessen
+            self._werten(geraet, alt[0], self.m["pose_differenz"](alt[2], self.pose))
+        elif alt[1] and self.scan and np is not None and not self.rechnet and noch_offen(geraet, alt[0]):
             self.rechnet = True
             schaetzung = self.m["pose_differenz"](alt[2], self.pose)
             threading.Thread(target=self._vergleichen, args=(geraet, alt[0], alt[1], self.scan, schaetzung), daemon=True).start()
@@ -141,8 +143,10 @@ class Bewegung:
             print("Bewegung nicht messbar:", e)
             lage = None
         self.rechnet = False
-        if lage is None:
-            return
+        if lage is not None:
+            self._werten(geraet, richtung, lage)
+
+    def _werten(self, geraet, richtung, lage):
         weg, grad = lage[1], math.degrees(lage[2])
         if richtung in ("vor", "zurueck"):
             s = weg if richtung == "vor" else -weg
@@ -1317,7 +1321,7 @@ class Abnahme:
         z["dauer_s"] += dt
         if st.links.signal or st.rechts.signal:
             z["fahrt_s"] += dt
-            z["strecke_m"] += abs(st.links.ist + st.rechts.ist) / 2 * self.m["SPUR_VMAX_MM_S"] * st.automation.faktor_weg * dt / 1000
+            z["strecke_m"] += abs(st.fahrspur.v_ist) * dt / 1000
             vorher, w["fahrt_s"], w["steht"] = w["fahrt_s"], w["fahrt_s"] + dt, jetzt
             if vorher < 3.0 <= w["fahrt_s"]:
                 z["fahrten"] += 1

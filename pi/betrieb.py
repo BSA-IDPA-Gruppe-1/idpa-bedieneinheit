@@ -143,7 +143,7 @@ class Betrieb:
         self.schlag = time.monotonic()               # eigene Uhr: Simulationen geben eine künstliche Zeit vor
         if st.links.signal or st.rechts.signal:
             l["fahrzeit_s"] += dt
-            l["strecke_m"] += abs(st.links.ist + st.rechts.ist) / 2 * self.m["SPUR_VMAX_MM_S"] * st.automation.faktor_weg * dt / 1000
+            l["strecke_m"] += abs(st.fahrspur.v_ist) * dt / 1000
             self._fahrt_s += dt
             self._steht_seit = jetzt
             if not self._gezaehlt and self._fahrt_s >= FAHRT_AB_S:

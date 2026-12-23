@@ -39,9 +39,9 @@ time.sleep(1.5); s.kontakt("a"); s.freigeben("a",True)
 # Bewegtes Fahrzeug im Testraum
 wahr=[-0.45,-0.3,0.0]
 def boden():
-    alt=tuple(s.spur_pose)
+    alt=tuple(s.fahrspur.modell_pose)
     while an[0]:
-        time.sleep(0.01); neu=tuple(s.spur_pose)
+        time.sleep(0.01); neu=tuple(s.fahrspur.modell_pose)
         if neu==alt or neu==(0.0,0.0,0.0): alt=neu; continue
         dx,dy,da=f.pose_differenz(alt,neu); alt=neu; wahr[2]+=math.degrees(da); w=math.radians(wahr[2])
         wahr[0]+=dy*math.sin(w)/1000; wahr[1]+=dy*math.cos(w)/1000; f.SimQuelle.standort=tuple(wahr)

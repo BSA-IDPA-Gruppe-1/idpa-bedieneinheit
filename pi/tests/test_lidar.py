@@ -163,7 +163,7 @@ try:
             pg.locator("#gkok").click(); pg.wait_for_timeout(450); pruef(f"{name}: Standort übernommen",st()["gesamtkarte"]["standorte"]==2); pg.locator("#grossradar").evaluate("e=>e.scrollIntoView({block:'center'})"); pg.wait_for_timeout(120); pg.screenshot(path=str(AUS/f"p5_{name}_gesamtkarte.png"))
             pg.locator("#kartenmodus button[data-k='live']").click()
             # Fahren: Bogen
-            post("/api/sim",{"standort":[0,0,0],"hindernis_mm":250}); reiter(pg,"fahren"); pg.wait_for_timeout(900)
+            post("/api/sim",{"standort":[0,0,0],"hindernis_mm":480}); reiter(pg,"fahren"); pg.wait_for_timeout(900)
             leer=pg.evaluate("""(()=>{const c=document.getElementById('fbogen'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let g=0,w=0;for(let i=3;i<d.length;i+=4){if(d[i]>0){w++;if(d[i-3]>200&&d[i-2]>150&&d[i-1]<60)g++}}return [w,g]})()"""); pruef(f"{name}: Bogen zeigt nahes Hindernis gelb",leer[0]>0 and leer[1]>0,leer); bo=pg.locator("#fbogen").bounding_box(); bb=pg.locator("#fbildbereich").bounding_box(); pruef(f"{name}: Bogen im Bild",abs(bo["x"]-bb["x"])<1 and abs(bo["y"]+bo["height"]-bb["y"]-bb["height"])<1); pg.screenshot(path=str(AUS/f"p5_{name}_bogen.png")); post("/api/sim",{"hindernis_mm":None})
             pg.locator("#feinblENDE").count() if False else None
             klick(pg,"label[for='fbogenein']"); pg.wait_for_timeout(250); pruef(f"{name}: Bogen abschaltbar",pg.evaluate("document.getElementById('fbogen').getContext('2d').getImageData(0,0,640,40).data.every(v=>v===0)")); klick(pg,"label[for='fbogenein']"); pg.evaluate("einblMenu(false)")

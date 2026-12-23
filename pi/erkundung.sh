@@ -1,5 +1,5 @@
 #!/bin/bash
-# «Raum selbst erfassen», Version 2, auf den Pi bringen (IDPA Gruppe 1, 23.12.2026)
+# «Raum selbst erfassen», Version 2.1, auf den Pi bringen (IDPA Gruppe 1, 23.12.2026)
 # Aufruf auf dem Pi:   bash erkundung.sh             einbauen oder aktualisieren
 #                      bash erkundung.sh zurueck     wieder ausbauen
 # Ändert an fahrzeug.py nur einen Block in main(). Einstellungen, PIN, Akku und Karten bleiben.
