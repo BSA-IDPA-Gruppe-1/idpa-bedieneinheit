@@ -63,7 +63,7 @@ try:
     post("/api/fahren",{"client":"b","x":0,"y":1}); pruef("Anderes Gerät fährt nicht",st()["links_us"]==1500)
     post("/api/notstopp",{})
     time.sleep(.5); s=st(); pruef("Abstand vorne etwa 2 m",s["abstand_vorne_mm"] is not None and 1950<s["abstand_vorne_mm"]<2050,s["abstand_vorne_mm"]) if False else None
-    time.sleep(.2); a=st()["abstand_vorne_mm"]; pruef("Abstand vorne: Hindernis im Sektor ±15°",a is not None and 880<a<1250,a)
+    time.sleep(.2); a=st()["abstand_vorne_mm"]; pruef("Abstand vorne: Hindernis im Sektor ±15°, ab der Kameraspitze (23 cm)",a is not None and 650<a<1020,a); pruef("Kreise im Radar zählen gleich",st()["kollision"]["front_mm"]==230,st()["kollision"])
     # Kamera
     post("/api/kamera_einstellungen",{"client":"a","helligkeit":5,"kontrast":2,"belichtung":-9,"qualitaet":10,"aufloesung":"800x600","nacht":True}); e=st()["kamera_einstellungen"]
     pruef("Kamera Werte begrenzt",e=={"helligkeit":1.0,"kontrast":2.0,"belichtung":-4.0,"nacht":True,"aufloesung":"800x600","qualitaet":30,"bildrate":30},e)
@@ -168,7 +168,7 @@ try:
         # Handy quer
         ctx=br.new_context(viewport={"width":844,"height":390},has_touch=True); pg=ctx.new_page(); pg.goto(B); startcheck(pg); pg.wait_for_timeout(1800); pg.screenshot(path=str(AUS/"p1_handy_quer_fahren.png"))
         schieben(pg,"#ffreigabe"); pg.wait_for_timeout(300); pg.screenshot(path=str(AUS/"p1_handy_quer_frei.png")); pg.locator("#notstopp").click(); pg.wait_for_timeout(300)
-        pg.screenshot(path=str(AUS/"p1_handy_quer_menu.png")); pg.locator("nav button[data-tab='einstellungen']").click(); pg.wait_for_timeout(200); pruef("handy quer: Schiene erreicht den letzten Bereich",pg.evaluate("tab")=="einstellungen"); pg.locator("nav button[data-tab='fahren']").click() if pg.locator("nav button[data-tab='fahren']").is_visible() else None; pg.wait_for_timeout(300)
+        pg.locator("#menuknopf").click() if pg.locator("#menuknopf").is_visible() else None; pg.wait_for_timeout(350); pg.screenshot(path=str(AUS/"p1_handy_quer_menu.png")); pg.locator("nav button[data-tab='einstellungen']").click(); pg.wait_for_timeout(200); pruef("handy quer: Schiene erreicht den letzten Bereich",pg.evaluate("tab")=="einstellungen"); pg.locator("nav button[data-tab='fahren']").click() if pg.locator("nav button[data-tab='fahren']").is_visible() else None; pg.wait_for_timeout(300)
         ns=pg.locator("#notstopp").bounding_box(); pruef("handy quer: Not-Stopp rechts",ns["x"]+ns["width"]>780,ns["x"])
         pruef("handy quer: Fahrmodus",pg.evaluate("tab")=="fahren"); pruef("handy quer: Kopfzeile kompakt",pg.locator("#kopfzeile").bounding_box()["height"]<=88,pg.locator("#kopfzeile").bounding_box()["height"]); ns=pg.locator("#notstopp").bounding_box(); pruef("handy quer: Not-Stopp sichtbar",ns["y"]>=0 and ns["y"]+ns["height"]<=390)
         ueb=pg.evaluate("""(()=>{const ids=['joy','miniradar','fabstand','faktionen','flinks','foben','kopfzeile'];const r=[];const R=ids.map(i=>[i,document.getElementById(i).getBoundingClientRect()]);for(let a=0;a<R.length;a++)for(let b=a+1;b<R.length;b++){const A=R[a][1],B=R[b][1];if(A.left<B.right&&B.left<A.right&&A.top<B.bottom&&B.top<A.bottom)r.push(R[a][0]+'/'+R[b][0])}return r})()"""); pruef("handy quer: keine Überlappung",not ueb,ueb); ctx.close(); br.close()

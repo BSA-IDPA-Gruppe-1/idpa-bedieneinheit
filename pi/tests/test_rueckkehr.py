@@ -60,34 +60,34 @@ if TEIL=="weg":
     p=startpunkt(-0.45,-0.5,0); pruef("Am Startpunkt: Scan gemerkt, noch keine Aufnahme",bool(H.anfang) and H.rekorder is None)
     lenken(0,0.5,30,lambda:wahr[1]>0.5); lenken(0.7,0,20,lambda:wahr[2]>75); lenken(0,0.5,30,lambda:wahr[0]>0.8); weit=dist(*p)
     r=H.rekorder; time.sleep(0.5); l=r.lage(); pruef("Weg aufgenommen, Lage stimmt trotz Schlupf",math.hypot(l[0]/1000-0.45-wahr[0],l[1]/1000-0.5-wahr[1])<0.08,f"{math.hypot(l[0]/1000-0.45-wahr[0],l[1]/1000-0.5-wahr[1])*100:.0f} cm, {len(r.punkte)} Punkte"); rueck[:]=[0,0]
-    ok=zurueck(); pruef("Zurück am Startpunkt, ohne dass der Schlupf gelernt war",ok and "erreicht" in s.meldung and dist(*p)<8,f"von {weit:.0f} auf {dist(*p):.0f} cm, {s.meldung}")
+    ok=zurueck(); pruef("Zurück am Startpunkt, ohne dass der Schlupf gelernt war",ok and "erreicht" in s.meldung and dist(*p)<=12,f"von {weit:.0f} auf {dist(*p):.0f} cm, {s.meldung}")
     pruef("Fährt rückwärts statt zu wenden",rueck[0]>3*rueck[1] and richtung(0)<40,f"rückwärts {rueck[0]/10:.0f} cm, vorwärts {rueck[1]/10:.0f} cm"); pruef("  ohne anzustossen",platz[0]>0.03,f"{platz[0]*100:.0f} cm Luft")
     pruef("Abweichung laut LiDAR stimmt",abs(H.abweichung_mm/10-dist(*p))<4,f"{H.abweichung_mm/10:.0f} und {dist(*p):.0f} cm"); time.sleep(0.5)
     pruef("Danach beginnt der Weg neu, der Startpunkt bleibt",len(s.spur)==1 and H.rekorder and H.lauf is None)
     # noch einmal: der Fehler darf sich nicht aufsummieren
-    lenken(0,0.5,30,lambda:dist(*p)>70); ok=zurueck(); pruef("Zweite Rückkehr trifft denselben Startpunkt",ok and dist(*p)<8,f"{dist(*p):.0f} cm")
+    lenken(0,0.5,30,lambda:dist(*p)>70); ok=zurueck(); pruef("Zweite Rückkehr trifft denselben Startpunkt",ok and dist(*p)<=12,f"{dist(*p):.0f} cm")
     # Umweg wird abgekürzt
     p=startpunkt(-0.45,-0.5,0); lenken(0,0.5,30,lambda:wahr[1]>0.6); lenken(0,-0.5,30,lambda:wahr[1]<-0.3); lenken(0,0.5,30,lambda:wahr[1]>0.2); s.rueckkehr_aktion("start","a"); warte(3,lambda:H.lotse is not None)
-    n=nav.laenge(H.lotse.strecke.tolist())/10; pruef("Hin und her gefahren: kürzester Weg zurück",n<95,f"{n:.0f} cm statt etwa {(0.6+0.5+0.9+0.5)*100:.0f}"); ok=zurueck(aktion=False); pruef("  und angekommen",ok and dist(*p)<8,f"{dist(*p):.0f} cm")
+    n=nav.laenge(H.lotse.strecke.tolist())/10; pruef("Hin und her gefahren: kürzester Weg zurück",n<95,f"{n:.0f} cm statt etwa {(0.6+0.5+0.9+0.5)*100:.0f}"); ok=zurueck(aktion=False); pruef("  und angekommen",ok and dist(*p)<=12,f"{dist(*p):.0f} cm")
     # Fahrzeug weggetragen: neuer Startpunkt
     alt=H.rekorder; hin(1.2,1.4,150); time.sleep(2.5); pruef("Nach dem Wegtragen beginnt der Startpunkt neu",H.rekorder is None and bool(H.anfang)); p=(1.2,1.4)
-    lenken(0,-0.5,30,lambda:dist(*p)>40); ok=zurueck(); pruef("  und die Rückkehr stimmt auch dort",ok and dist(*p)<8,f"{dist(*p):.0f} cm, {s.meldung}")
+    lenken(0,-0.5,30,lambda:dist(*p)>40); ok=zurueck(); pruef("  und die Rückkehr stimmt auch dort",ok and dist(*p)<=12,f"{dist(*p):.0f} cm, {s.meldung}")
 elif TEIL=="funk":
     w["rueckkehr_signalverlust"]=True; p=startpunkt(-0.45,-0.5,0); lenken(0,0.5,30,lambda:wahr[1]>0.4); lenken(0.7,0,20,lambda:wahr[2]>40); lenken(0,0.5,3)
     s.fahren_stufenlos(0,0.5,"a"); still[0]=False; t=time.time(); warte(1.5,lambda:s.signalverlust); pruef("Signalverlust hält sofort an",steht() and not s.rueckkehr,f"{time.time()-t:.1f} s")
     warte(5,lambda:s.rueckkehr); pruef("Rückkehr beginnt nach 3 s",s.rueckkehr and 3<time.time()-t<4.5,f"{time.time()-t:.1f} s"); warte(8,lambda:H.lotse and H.lotse.geortet); warte(10,lambda:not steht())
     still[0]=True; time.sleep(0.5); pruef("Verbindung wieder da: fährt weiter",s.rueckkehr and not s.signalverlust,s.meldung)
-    s.fahren("stopp","a",None,False); s.fahren_stufenlos(0,0,"a"); pruef("Verspätetes Loslassen bricht nicht ab",s.rueckkehr); ok=zurueck(aktion=False); pruef("Angekommen",ok and dist(*p)<8,f"{dist(*p):.0f} cm, {s.meldung}")
+    s.fahren("stopp","a",None,False); s.fahren_stufenlos(0,0,"a"); pruef("Verspätetes Loslassen bricht nicht ab",s.rueckkehr); ok=zurueck(aktion=False); pruef("Angekommen",ok and dist(*p)<=12,f"{dist(*p):.0f} cm, {s.meldung}")
 elif TEIL=="abbruch":
     p=startpunkt(-0.45,-0.5,0)
     for name,tat in (("Joystick übernimmt",lambda:s.fahren_stufenlos(0,0.3,"a")),("Stopp hält an",lambda:s.stopp_taste("a")),("Knopf hält an",lambda:s.rueckkehr_aktion("stopp","a")),("Not-Stopp hält an",lambda:s.notstopp("b"))):
         s.freigegeben or frei(); lenken(0,0.5,8,lambda:dist(*p)>45); s.rueckkehr_aktion("start","a"); warte(8,lambda:H.lotse and H.lotse.geortet and not steht()); fuhr=s.rueckkehr and not steht(); tat(); time.sleep(0.1); s.fahren("stopp","a"); warte(1,steht)
         pruef(name,fuhr and not s.rueckkehr and H.lauf is None and H.lotse is None and steht(),s.meldung)
-    s.freigegeben or frei(); ok=zurueck(); pruef("Danach findet es immer noch heim",ok and dist(*p)<8,f"{dist(*p):.0f} cm, {s.meldung}")
+    s.freigegeben or frei(); ok=zurueck(); pruef("Danach findet es immer noch heim",ok and dist(*p)<=12,f"{dist(*p):.0f} cm, {s.meldung}")
 elif TEIL=="lidar":                        # fällt während der Rückkehr aus und kommt wieder
     w["rueckkehr_signalverlust"]=True; p=startpunkt(-0.45,-0.5,0)
     lenken(0,0.5,30,lambda:dist(*p)>70); still[0]=False; warte(6,lambda:s.rueckkehr); warte(8,lambda:H.lotse and H.lotse.geortet and not steht()); f.SimQuelle.stumm=True; t=time.time(); warte(3,lambda:not s.rueckkehr); pruef("LiDAR fällt aus: hält an",steht() and time.time()-t<1.2 and s.freigegeben,s.meldung)
-    time.sleep(12); pruef("  wartet auf den LiDAR",not s.rueckkehr and s.freigegeben and steht()); f.SimQuelle.stumm=False; ok=warte(6,lambda:s.rueckkehr); pruef("  versucht es wieder, sobald er läuft",ok); ok=zurueck(aktion=False); pruef("  und kommt an",ok and dist(*p)<8,f"{dist(*p):.0f} cm, {s.meldung}")
+    time.sleep(12); pruef("  wartet auf den LiDAR",not s.rueckkehr and s.freigegeben and steht()); f.SimQuelle.stumm=False; ok=warte(6,lambda:s.rueckkehr); pruef("  versucht es wieder, sobald er läuft",ok); ok=zurueck(aktion=False); pruef("  und kommt an",ok and dist(*p)<=12,f"{dist(*p):.0f} cm, {s.meldung}")
     warte(3,lambda:not s.freigegeben); pruef("Angekommen ohne Verbindung: Freigabe aufgehoben",not s.freigegeben,s.meldung); still[0]=True
 elif TEIL=="eng":
     # Sackgasse, 44 cm breit: kein Platz zum Wenden

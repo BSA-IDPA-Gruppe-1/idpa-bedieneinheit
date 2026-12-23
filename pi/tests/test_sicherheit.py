@@ -1,4 +1,5 @@
-"""Phase 2: sichtbare Sicherheit. Nur --sim."""
+"""Phase 2: sichtbare Sicherheit. Nur --sim.
+Abstände zählen ab der geschätzten Kameraspitze, darum steht das Hindernis je 230 mm weiter weg."""
 import json,os,subprocess,sys,tempfile,time,threading,urllib.request,urllib.error,shutil
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -47,16 +48,16 @@ try:
     # ---- Kollisionsschutz im Server
     post("/api/freigabe",{"client":"a"}); pruef("Freigabe mit LiDAR ohne Rückfrage",st()["freigegeben"])
     r=halten("a",0,1,.5); pruef("frei: fährt vorwärts",(r["links_us"],r["rechts_us"])==(1650,1350),r["kollision"]["zustand"])
-    post("/api/sim",{"hindernis_mm":250}); pruef("unter 30 cm: Warnung",warte_zustand("warnung")); r=halten("a",0,1,.3); pruef("Warnung fährt noch",r["links_us"]==1650,r["links_us"])
-    post("/api/sim",{"hindernis_mm":120}); pruef("unter 15 cm: gesperrt",warte_zustand("gesperrt")); r=halten("a",0,1,.2); pruef("vorwärts gesperrt, Neutral",(r["links_us"],r["rechts_us"])==(1500,1500),(r["links_us"],r["rechts_us"]))
+    post("/api/sim",{"hindernis_mm":480}); pruef("unter 30 cm: Warnung",warte_zustand("warnung")); r=halten("a",0,1,.3); pruef("Warnung fährt noch",r["links_us"]==1650,r["links_us"])
+    post("/api/sim",{"hindernis_mm":350}); pruef("unter 15 cm: gesperrt",warte_zustand("gesperrt")); r=halten("a",0,1,.2); pruef("vorwärts gesperrt, Neutral",(r["links_us"],r["rechts_us"])==(1500,1500),(r["links_us"],r["rechts_us"]))
     ev=json.loads(get("/api/ereignisse"))[0:3]; k=[e for e in ev if e["art"]=="Kollision"]; pruef("Kollision rot im Protokoll",k and k[0]["stufe"]=="fehler",ev[0]["text"])
     r=halten("a",0,-1,.5); pruef("rückwärts möglich",r["links_us"]<1500 and r["rechts_us"]>1500,(r["links_us"],r["rechts_us"]))
     r=halten("a",1,0,.4); pruef("drehen möglich",r["links_us"]>1500 and r["rechts_us"]>1500,(r["links_us"],r["rechts_us"],r["zustand"]))
     r=halten("a",0.7,0.7,.4); l,rr=r["links_prozent"],r["rechts_prozent"]; pruef("Bogen: nur Vorwärtsanteil fällt weg",l==-rr and l>0,(l,rr))
-    post("/api/sim",{"hindernis_mm":160}); time.sleep(.3); pruef("Hysterese: 16 cm bleibt gesperrt",st()["kollision"]["zustand"]=="gesperrt")
-    post("/api/sim",{"hindernis_mm":200}); pruef("Sperre löst ab 17 cm",warte_zustand("warnung"))
+    post("/api/sim",{"hindernis_mm":390}); time.sleep(.3); pruef("Hysterese: 16 cm bleibt gesperrt",st()["kollision"]["zustand"]=="gesperrt")
+    post("/api/sim",{"hindernis_mm":430}); pruef("Sperre löst ab 17 cm",warte_zustand("warnung"))
     # Sperre greift ohne neuen Befehl: Hindernis kommt während der Fahrt
-    post("/api/sim",{"hindernis_mm":None}); pruef("frei",warte_zustand("frei")); halten("a",0,1,.4); post("/api/sim",{"hindernis_mm":100}); r=halten("a",0,1,.4); pruef("Hindernis kommt näher: stoppt auch bei gleichem Befehl",r["links_us"]==1500,r["links_us"])
+    post("/api/sim",{"hindernis_mm":None}); pruef("frei",warte_zustand("frei")); halten("a",0,1,.4); post("/api/sim",{"hindernis_mm":330}); r=halten("a",0,1,.4); pruef("Hindernis kommt näher: stoppt auch bei gleichem Befehl",r["links_us"]==1500,r["links_us"])
     # Hindernismodus
     post("/api/hindernismodus",{"client":"b","an":True}); pruef("Hindernismodus nur für das aktive Gerät",st()["kollision"]["zustand"]=="gesperrt")
     post("/api/hindernismodus",{"client":"a","an":True}); r=halten("a",0,1,.4); s=st(); pruef("Hindernismodus hebt Sperre auf, Countdown",r["links_us"]==1650 and 25<=s["kollision"]["rest_s"]<=30,(r["links_us"],s["kollision"]["rest_s"]))
@@ -100,7 +101,7 @@ try:
             pruef(f"{name}: Etikett freigegeben und Sperren",pg.locator("#v-fahren .freietikett").is_visible() and pg.locator("#v-fahren .sperren").is_visible() and not pg.locator("#ffreigabe").is_visible())
             pg.locator("#v-fahren .sperren").click(); pg.wait_for_timeout(250); s=st(); pruef(f"{name}: Sperren hebt Freigabe ohne Alarm auf",not s["freigegeben"] and json.loads(get("/api/ereignisse"))[0]["stufe"]=="",json.loads(get("/api/ereignisse"))[0]["text"]); schieben(pg,"#ffreigabe"); pg.wait_for_timeout(300)
             j=pg.locator("#joy").bounding_box(); cx,cy=j["x"]+j["width"]/2,j["y"]+j["height"]/2
-            post("/api/sim",{"hindernis_mm":120}); warte_zustand("gesperrt"); pg.wait_for_timeout(300)
+            post("/api/sim",{"hindernis_mm":350}); warte_zustand("gesperrt"); pg.wait_for_timeout(300)
             pruef(f"{name}: roter Bildrand und Banner","gefahr" in (pg.locator("#fbildbereich").get_attribute("class") or "") and "gesperrt" in pg.locator("#fbanner").inner_text())
             pg.evaluate("hinweis('Lage')"); hb=pg.locator("#hinweis").bounding_box(); ba=pg.locator("#fbanner").bounding_box(); pruef(f"{name}: Hinweis verdeckt das Banner nicht",hb["y"]>=ba["y"]+ba["height"],(hb["y"],ba["y"]+ba["height"])); pg.evaluate("document.getElementById('hinweis').hidden=true")
             pg.screenshot(path=str(AUS/f"p2_{name}_kollision.png"))

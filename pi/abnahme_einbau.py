@@ -297,6 +297,7 @@ class Livebild:
  '''        self.rueckkehr = False
         self.rk_versuche = 0               # misslungene Rückfahrten seit dem Signalverlust
         self.ek = None                     # Erkundung: Zustand, None wenn keine läuft
+        self.front_schaetzung_mm = 0       # gilt, solange lidar_front_mm nicht gemessen ist
         self.automation = automation.Automation(self, globals(), DATENORDNER.parent / "automationen.json")
         self.heimweg = heimweg.Heimweg(self, globals())
 
@@ -361,6 +362,12 @@ class Livebild:
                            "tun": "Die Uhr stimmt nicht, sie stellt sich mit Internet von selbst. Bis dahin haben Dateien ein falsches Datum."})
         punkte.append(self.betrieb.punkt())
         return punkte
+'''),
+('''                "warnung_mm": konfig["kollision_warnung_mm"], "stopp_mm": konfig["kollision_stopp_mm"],
+                "front_mm": konfig["lidar_front_mm"]}
+''',
+ '''                "warnung_mm": konfig["kollision_warnung_mm"], "stopp_mm": konfig["kollision_stopp_mm"],
+                "front_mm": konfig["lidar_front_mm"] or self.front_schaetzung_mm}
 '''),
 ('''    def video_aktion(self, aktion, client):
         if aktion == "start":
@@ -632,6 +639,14 @@ def ungesendet(verbindung):
                 while rest > 0 and (stueck := f.read(min(256 * 1024, rest))):
                     self.wfile.write(stueck)
                     rest -= len(stueck)
+'''),
+('''    steuerung = Steuerung(sim=args.sim)      # lädt auch die Einstellungen samt PIN
+    if PIN_AKTIV:
+''',
+ '''    steuerung = Steuerung(sim=args.sim)      # lädt auch die Einstellungen samt PIN
+    if "erkunden_max" in KONFIG_SCHEMA:      # Abstände zählen ab der geschätzten Kameraspitze, auch die Kreise im Radar
+        steuerung.front_schaetzung_mm = erkundung.FRONT_MM
+    if PIN_AKTIV:
 '''),
 ]
 # --- Stellen Ende ---
