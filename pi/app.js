@@ -20,6 +20,8 @@ function stil(el, name, wert) {
 }
 // Handy: gleiche Grenze wie in app.css
 const HANDY = window.matchMedia("(max-width:720px), (max-height:520px)");
+// Tablet hoch oder breiter Bildschirm: Der Antrieb hat neben dem Bild Platz (gleiche Grenzen wie in app.css)
+const ANTRIEB_SICHTBAR = window.matchMedia("(min-width:721px) and (min-height:521px) and (orientation:portrait), (min-width:1560px) and (min-height:861px)");
 const ruetteln = ms => { if (navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} };
 
 let gehalten = null;          // aktive Fahreingabe: Richtung oder "joy"
@@ -246,10 +248,6 @@ function abstandAnzeigen(mm) {
   stil($("fskala"), "--gwarn", warn / 20 + "%");
   zeig("fzeiger", !roh);
   if (!roh) stil($("fzeiger"), "transform", "translateX(" + Math.min(100, Math.round(mm / 2) / 10) + "%)");
-  const hud = $("hudabstand");
-  txt(hud, "Abstand " + text);
-  kl(hud, "warn", gelb);
-  kl(hud, "gefahr", rot);
 }
 
 function kollisionAnzeigen(k) {
@@ -690,10 +688,9 @@ document.querySelectorAll(".schieber").forEach(el => {
   });
 });
 document.querySelectorAll(".sperren").forEach(b => b.onclick = () => { allesLoesen(); senden("/api/sperren", {}); });
-// ---------- Handy: Blätter, Menü und Platz der Knöpfe ----------
-// Antippen des Zustands öffnet auf dem Handy alle Werte. Tablet und Laptop zeigen sie schon in der Kopfzeile.
+// ---------- Blätter, Menü und Platz der Knöpfe ----------
+// Antippen des Zustands öffnet alle Werte. Die Kopfzeile zeigt nur die wichtigsten.
 function statusblattOeffnen() {
-  if (!HANDY.matches) return;
   statusblattMalen();
   $("statusblatt").hidden = false;
 }
@@ -713,26 +710,19 @@ $("menuknopf").onclick = () => menue(!document.body.classList.contains("menue"))
 document.addEventListener("pointerdown", e => {
   if (document.body.classList.contains("menue") && !e.target.closest("nav, #menuknopf")) menue(false);
 });
-// Seltene Funktionen, Antrieb, Hilfe und Vollbild: auf dem Handy in den Blättern, sonst direkt sichtbar
+// Seltene Funktionen und Einblendungen liegen überall im Blatt «Mehr». Der Antrieb steht neben dem Bild, wo Platz ist, sonst im Status.
+$("mehrraster").append($("fnacht"), $("fhindernis"), $("fart"), $("fstart"), $("fzurueck"), $("ferkunden"));
+$("mehreinbl").append($("einblmenu"));
+$("einblmenu").hidden = false;
 function platzieren() {
-  const h = HANDY.matches;
   menue(false);
-  if (h) {
-    $("mehrraster").append($("fnacht"), $("fhindernis"), $("fart"), $("fstart"), $("fzurueck"), $("ferkunden"));
-    $("mehreinbl").append($("einblmenu"));
-    $("statusantrieb").append($("fantrieb"));
-    $("statusknoepfe").append($("hilfe"), $("fvoll"));
-  } else {
-    $("faktionen").append($("fnacht"), $("feinbl"), $("fhindernis"), $("fstart"), $("fzurueck"), $("ferkunden"), $("einblmenu"));
-    $("faktionen").before($("fart"));
-    $("fseite").append($("fantrieb"));
-    $("notstopp").before($("fvoll"), $("hilfe"));
-    $("mehrdialog").hidden = $("statusblatt").hidden = true;
-  }
-  $("einblmenu").hidden = !h;
+  if (HANDY.matches) $("statusknoepfe").prepend($("hilfe"), $("fvoll"));
+  else $("notstopp").before($("fvoll"), $("hilfe"));
+  $(ANTRIEB_SICHTBAR.matches ? "fseite" : "statusantrieb").append($("fantrieb"));
   hinweisLage();
 }
 HANDY.addEventListener("change", platzieren);
+ANTRIEB_SICHTBAR.addEventListener("change", platzieren);
 platzieren();
 $("fhindernis").onclick = () => senden("/api/hindernismodus", {an: status.kollision.zustand !== "hindernismodus"});
 // Rückkehr zum Startpunkt (F02)
@@ -816,17 +806,6 @@ function umschalten(schalter, element, name) {
     localStorage.setItem(name, schalter.checked ? "1" : "0");
   };
 }
-// Menü Einblendungen
-function einblMenu(offen) {
-  if (HANDY.matches) return;            // liegt dort fest im Blatt «Mehr»
-  $("einblmenu").hidden = !offen;
-  $("feinbl").setAttribute("aria-expanded", offen);
-  $("feinbl").classList.toggle("an", offen);
-}
-$("feinbl").onclick = e => { e.stopPropagation(); einblMenu($("einblmenu").hidden); };
-$("einblmenu").addEventListener("click", e => e.stopPropagation());
-document.addEventListener("click", () => einblMenu(false));
-
 // Langes Drücken zeigt die Beschriftung, auf dem Laptop zeigt der Tooltip sie
 let langZeit = null, langAktiv = false;
 document.querySelectorAll(".akt, #hilfe, #fvoll, #menuknopf").forEach(b => {
@@ -1464,7 +1443,6 @@ const REITER = document.querySelectorAll("nav button");
 function tabWechseln(name) {
   if (!TABS.includes(name)) name = "fahren";
   loslassen();
-  einblMenu(false);
   menue(false);
   // Der neue Bereich kommt aus der Richtung, in der sein Reiter liegt
   const von = TABS.indexOf(tab), nach = TABS.indexOf(name);
@@ -1972,7 +1950,7 @@ function radarZeichnen() {
   }
   if (tab === "fahren") {
     const c = $("miniradar");
-    if (!HANDY.matches || $("fradarein").checked) { radarMalen(c, 3000, true); strahlSetzen(c, lidarPunkte.length > 0); }
+    if ($("fradarein").checked) { radarMalen(c, 3000, true); strahlSetzen(c, lidarPunkte.length > 0); }
     bogenMalen();
   }
   if (assistArt === "lidar") radarMalen($("assistradar"), ASSIST_BEREICH);
@@ -2641,13 +2619,27 @@ async function wachHalten() {
 document.addEventListener("pointerdown", wachHalten, {once: true});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && (wachSperre || wachVideo)) wachHalten(); });
 
+// ---------- Karten lückenlos stapeln ----------
+// System und Automation haben verschieden hohe Karten. Jede belegt so viele 4-px-Zeilen, wie sie hoch ist,
+// das Raster füllt damit immer die kürzeste Spalte. Auf dem Handy gilt nur eine Spalte (app.css).
+{
+  const messer = new ResizeObserver(liste => {
+    for (const k of liste) {
+      const h = k.borderBoxSize && k.borderBoxSize[0] ? k.borderBoxSize[0].blockSize : k.target.offsetHeight;
+      if (h) stil(k.target, "--zeilen", Math.ceil((h + 16) / 4));
+    }
+  });
+  const anmelden = ziel => ziel.querySelectorAll(".tile, .karte").forEach(k => messer.observe(k));
+  for (const id of ["v-einstellungen", "auliste", "aueditor"]) {
+    anmelden($(id));
+    new MutationObserver(() => anmelden($(id))).observe($(id), {childList: true, subtree: true});
+  }
+}
+
 // Bestätigungen liegen immer vor anderen Dialogen, der Not-Stopp bleibt darüber
 document.body.append($("namedialog"), $("bestaetigung"));
 
 // ---------- Uhr, Grösse, Start ----------
-function uhrzeit() { $("fzeit").textContent = new Date().toLocaleTimeString("de-CH"); }
-setInterval(uhrzeit, 1000);
-uhrzeit();
 new ResizeObserver(kopfhoehe).observe($("kopfzeile"));
 window.addEventListener("resize", () => { kopfhoehe(); hinweisLage(); });
 
@@ -2770,7 +2762,6 @@ $("uebnein").onclick = () => senden("/api/uebernahme", {aktion: "antwort", ja: f
 // ---------- Kameratyp ----------
 function kameraTypZeigen(t) {
   $("kname").textContent = t.name + (t.autofokus ? ", Autofokus kontinuierlich" : "");
-  $("ftag").textContent = "Livebild · " + t.name;
   $("kirhinweis").textContent = t.hinweis;
   $("hilfeir").textContent = t.hinweis;
   $("kfokus").hidden = !t.autofokus;

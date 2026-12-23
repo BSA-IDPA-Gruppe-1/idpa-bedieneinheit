@@ -1,12 +1,9 @@
 """Gemeinsame Handgriffe für die Browser-Tests: bedient die App so, wie man es auf dem jeweiligen Bildschirm tut.
-Auf dem Handy liegen seltene Funktionen im Blatt «Mehr», Hilfe und Vollbild im Blatt «Fahrzeugstatus»."""
+Seltene Funktionen liegen auf allen Geräten im Blatt «Mehr». Hilfe und Vollbild stehen in der Kopfzeile, auf dem Handy im Blatt «Fahrzeugstatus»."""
 MEHR=("#fnacht","#fhindernis","#fart","#fstart","#fzurueck","#ferkunden","#fgitter","#fkreuz","#ffokus","#fbogenein","#fradarein","label[for='fgitter']","label[for='fkreuz']","label[for='fbogenein']","label[for='fradarein']")
 def handy(pg): return pg.evaluate("HANDY.matches")
 def klick(pg,sel):
-    """Tippt sel an und öffnet vorher das Blatt oder Menü, in dem es auf diesem Bildschirm steht."""
-    if not handy(pg):
-        if sel in MEHR[6:] and not pg.locator("#einblmenu").is_visible(): pg.locator("#feinbl").click()
-        pg.locator(sel).click(); return
+    """Tippt sel an und öffnet vorher das Blatt, in dem es auf diesem Bildschirm steht."""
     knopf="#fmehr" if sel in MEHR else "#statusleiste"
     zu="#mehrzu" if sel in MEHR else "#statuszu"
     if not pg.locator(sel).is_visible(): pg.locator(knopf).click(); pg.wait_for_timeout(400)

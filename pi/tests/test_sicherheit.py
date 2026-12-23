@@ -88,9 +88,10 @@ try:
             txt=" ".join(leiste.inner_text().split())
             if w<800 or h<=520:   # Handy: Zustand, Latenz, WLAN-Balken und Akku im Kopf, alles andere im Blatt
                 pruef(f"{name}: wichtigste Werte sichtbar","ms" in txt and ("%" in txt) and pg.locator("#chipzustand").is_visible() and pg.locator("#st-wlan svg").is_visible(),txt.replace("\n"," "))
-                pruef(f"{name}: Details zuerst verborgen",not pg.locator("#st-sp").is_visible()); leiste.click(); pg.wait_for_timeout(400); t2=pg.locator("#statusblatt").inner_text(); pruef(f"{name}: Antippen zeigt alle Werte",pg.locator("#statusblatt").is_visible() and all(x in t2 for x in ("verbunden","Latenz","WLAN","Akku","CPU","Speicher","Aufnahme")),t2.replace("\n"," ")[:160]); pg.screenshot(path=str(AUS/f"p2_{name}_statusdetail.png")); pg.locator("#statuszu").click(); pg.wait_for_timeout(300)
             else:
-                pruef(f"{name}: genug Breite zeigt alles",all(x in txt for x in ("verbunden","Latenz","WLAN","CPU","Speicher","Aufnahme","Akku ~")),txt.replace("\n"," "))
+                pruef(f"{name}: wichtigste Werte sichtbar","ms" in txt and "%" in txt and ("CPU" in txt or w<1100) and pg.locator("#chipzustand").is_visible(),txt.replace("\n"," "))
+            # Alle Geräte: der Rest steht im Fahrzeugstatus
+            pruef(f"{name}: Details zuerst verborgen",not pg.locator("#st-sp").is_visible()); leiste.click(); pg.wait_for_timeout(400); t2=pg.locator("#statusblatt").inner_text(); pruef(f"{name}: Antippen zeigt alle Werte",pg.locator("#statusblatt").is_visible() and all(x in t2 for x in ("verbunden","Latenz","WLAN","Akku","CPU","Speicher","Aufnahme")),t2.replace("\n"," ")[:160]); pg.screenshot(path=str(AUS/f"p2_{name}_statusdetail.png")); pg.locator("#statuszu").click(); pg.wait_for_timeout(300)
             pruef(f"{name}: Latenz gemessen","Latenz –" not in pg.locator("#st-lat").inner_text(),pg.locator("#st-lat").inner_text())
             pg.screenshot(path=str(AUS/f"p2_{name}_bereit.png"))
             ov=pg.evaluate("""(()=>{const ids=['joy','miniradar','fabstand','faktionen','flinks','foben','kopfzeile'];const r=[];const R=ids.map(i=>[i,document.getElementById(i).getBoundingClientRect()]);for(let a=0;a<R.length;a++)for(let b=a+1;b<R.length;b++){const A=R[a][1],B=R[b][1];if(A.left<B.right&&B.left<A.right&&A.top<B.bottom&&B.top<A.bottom)r.push(R[a][0]+'/'+R[b][0])}return r})()"""); pruef(f"{name}: keine Überlappung",not ov,ov)

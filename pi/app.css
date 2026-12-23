@@ -1,7 +1,8 @@
 /* Designsystem Erkundungsfahrzeug
    Handy hoch:  Kopf mit Zustand und Not-Stopp, Bild, Bedienung für zwei Daumen, Navigation unten
    Handy quer:  Bild über die ganze Höhe, Bedienung links und rechts darüber
-   Tablet, Laptop: Schiene links, Bild gross, Dock darunter, Messwerte rechts
+   Tablet quer, Laptop: Schiene links, Bild so gross wie möglich, Joysticks und Messwerte in den Ecken darüber
+   Tablet hoch: Bild über die ganze Breite, darunter Bedienung für zwei Daumen und Messwerte
    Rot nur für Gefahr und Aktionen mit Folgen. Touch Flächen mindestens 56 px.
    Bewegt wird nur mit transform und opacity, damit alles auch auf dem Handy flüssig bleibt. */
 :root {
@@ -33,8 +34,8 @@ svg.s { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.
        grid-template:"top top" auto "rail main" minmax(0, 1fr) / 88px minmax(0, 1fr); }
 
 /* Kopfzeile: Der Not-Stopp hat eine eigene Spalte und bleibt immer oben rechts */
-header { grid-area:top; position:relative; z-index:20; background:var(--bg); display:grid; align-items:center; gap:4px 12px;
-         grid-template:"logo zustand . rechts" auto "leiste leiste leiste leiste" auto "warn warn warn warn" auto / auto auto minmax(0, 1fr) auto;
+header { grid-area:top; position:relative; z-index:20; background:var(--bg); display:grid; align-items:center; gap:4px 16px;
+         grid-template:"logo zustand leiste rechts" auto "warn warn warn warn" auto / auto auto minmax(0, 1fr) auto;
          min-height:64px; padding:max(4px, env(safe-area-inset-top)) calc(16px + var(--ir)) 4px calc(16px + var(--il)); border-bottom:1px solid var(--rand); }
 #menuknopf { display:none; }
 .logo { grid-area:logo; display:flex; align-items:center; gap:12px; min-width:0; }
@@ -43,22 +44,23 @@ header { grid-area:top; position:relative; z-index:20; background:var(--bg); dis
 .marke-text { display:none; flex-direction:column; line-height:1.15; min-width:0; }
 .marke-text b { font-size:15px; font-weight:650; white-space:nowrap; }
 .marke-text small { font-size:12px; color:var(--leise); white-space:nowrap; }
-.chip { grid-area:zustand; display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px; border:1px solid var(--rand); border-radius:999px; background:var(--f1);
-        font-size:13px; white-space:nowrap; min-width:0; }
-.chip b { font-weight:600; overflow:hidden; text-overflow:ellipsis; }
-.dot { width:8px; height:8px; border-radius:50%; background:var(--leise); flex:none; transition:background-color .2s; }
+.chip { grid-area:zustand; display:inline-flex; align-items:center; gap:10px; height:56px; font-size:17px; white-space:nowrap; min-width:0; cursor:pointer; }
+.chip b { font-weight:650; letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; }
+.dot { width:9px; height:9px; border-radius:50%; background:var(--leise); flex:none; transition:background-color .2s; }
 .dot.ok { background:var(--gruen); } .dot.warn { background:var(--gelb); } .dot.bad { background:var(--rot); }
 .rechts { grid-area:rechts; display:flex; align-items:center; gap:8px; justify-self:end; }
 /* Was nicht in die Zeile passt, bricht um und verschwindet ganz, statt angeschnitten zu werden. Wichtiges steht vorne. */
-#statusleiste { grid-area:leiste; display:flex; flex-wrap:wrap; gap:6px; align-items:center; height:30px; white-space:nowrap; overflow:hidden; min-width:0; cursor:default; }
-#st-mehr { display:none; }
-.st { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:1px solid var(--rand); border-radius:999px; background:var(--f1);
-      font-size:12px; color:var(--mittel); flex:none; }
+#statusleiste { grid-area:leiste; display:flex; flex-wrap:wrap; gap:0 18px; align-items:center; justify-content:flex-end; height:32px; white-space:nowrap; overflow:hidden; min-width:0; cursor:pointer; }
+#st-mehr { color:var(--leise); margin-left:-10px; }
+#st-mehr svg { width:16px; height:16px; }
+.st { display:inline-flex; align-items:center; gap:6px; height:32px; font-size:13px; color:var(--mittel); flex:none; }
+/* Speicher und Aufnahme stehen im Fahrzeugstatus, in der Zeile nur, wenn es darauf ankommt */
+#st-sp:not(.warn):not(.fehl), #st-auf:not(.rot) { display:none; }
 .st i { font-style:normal; color:var(--leise); margin-right:-2px; }
 .st b { font-weight:500; }
 .st.warn, .st.warn i { color:var(--gelb); }
 .st.fehl, .st.fehl i { color:var(--rothell); }
-.st.rot { background:var(--rot); border-color:var(--rot); color:#fff; font-weight:600; }
+.st.rot { height:26px; padding:0 10px; border-radius:999px; background:var(--rot); color:#fff; font-weight:600; }
 .st.leise { color:var(--leise); }
 .wlanbild, .akkubild { display:none; fill:currentColor; flex:none; }
 .wlanbild { width:17px; height:12px; }
@@ -214,8 +216,9 @@ canvas.radar { aspect-ratio:1; display:block; touch-action:manipulation; }
 @keyframes drehen { to { transform:rotate(360deg); } }
 
 /* Fahren */
-#v-fahren { grid-template:minmax(0, 1fr) / minmax(0, 1fr) 300px; }
-#fhaupt { display:grid; grid-template-rows:minmax(0, 1fr) auto; gap:16px; min-height:0; min-width:0; }
+#v-fahren { overflow:hidden; }
+#fhaupt { display:contents; }
+body.ohneradar #fradarkachel { display:none; }
 #fbildbereich::after { content:""; position:absolute; inset:0; pointer-events:none; z-index:5; border:6px solid var(--rot); opacity:0; transition:opacity .12s; }
 #fbildbereich.gefahr::after { opacity:1; }
 #fbogen { position:absolute; left:0; right:0; bottom:0; width:100%; height:40px; pointer-events:none; z-index:3; }
@@ -238,9 +241,8 @@ canvas.radar { aspect-ratio:1; display:block; touch-action:manipulation; }
 #fokus i:nth-child(2) { right:0; top:0; border-right-width:1.5px; border-top-width:1.5px; }
 #fokus i:nth-child(3) { left:0; bottom:0; border-left-width:1.5px; border-bottom-width:1.5px; }
 #fokus i:nth-child(4) { right:0; bottom:0; border-right-width:1.5px; border-bottom-width:1.5px; }
-#fhudlinks { left:12px; top:12px; max-width:32%; }
 #fhudrechts { right:12px; top:12px; transition:opacity .2s; }
-#fhudunten { left:12px; bottom:48px; }
+#fhudrechts.mitte { opacity:0; }
 #fzoom { right:12px; bottom:48px; pointer-events:none; }
 #foben { top:12px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; max-width:60%; }
 #fbanner { white-space:nowrap; font-size:14px; font-weight:650; padding:8px 16px; border-radius:999px; text-align:center; background:var(--gelb); color:#000;
@@ -248,15 +250,14 @@ canvas.radar { aspect-ratio:1; display:block; touch-action:manipulation; }
 @keyframes bannerein { from { opacity:0; transform:translateY(-8px); } }
 #fbanner.rot { background:var(--rot); color:#fff; }
 #fmeldung { border-radius:14px; text-align:center; color:#dfe3e8; white-space:normal; }
-#feinsatzbox { left:12px; top:40px; display:flex; align-items:center; gap:8px; max-width:calc(100% - 24px); z-index:7; }
+#feinsatzbox { left:12px; top:0; display:flex; align-items:center; gap:8px; max-width:calc(100% - 24px); z-index:7; }
 #feinsatz { background:none; border:0; padding:0; min-height:56px; min-width:56px; max-width:180px; color:#dfe3e8; display:flex; align-items:center; }
 #feinsatztext { max-width:100%; }
 #frec { background:var(--rot); font-size:12px; font-weight:600; padding:5px 10px; border-radius:999px; white-space:nowrap; }
 
 /* Dock: Joystick oder Steuerkreuz, Freigabe, Tempo, Aktionen, Kamera */
 .dock { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:16px; align-items:center; min-width:0; }
-.mid { display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-width:0; }
-#flinks { flex:1 1 260px; min-width:0; }
+#flinks { min-width:0; }
 #ffeld { display:grid; place-items:center; }
 #joy, #kjoy { position:relative; width:168px; height:168px; border-radius:50%; touch-action:none; cursor:pointer; flex:none;
        background:radial-gradient(circle at 50% 35%, #1e2227, #0a0c0e 70%); border:1px solid var(--rand2);
@@ -300,15 +301,8 @@ body.tasten #joy { display:none; }
 .tempobox button:active { background:var(--f3); }
 .tempobox button:disabled { opacity:.35; }
 .tempobox b { position:absolute; inset:0; display:grid; place-items:center; font-size:16px; font-weight:650; pointer-events:none; }
-#faktionen { position:relative; display:flex; flex-wrap:wrap; gap:4px; max-width:100%; }
-#fmehr { display:none; }
-#einblmenu { position:absolute; right:0; bottom:calc(100% + 8px); width:232px; background:var(--f1); border:1px solid var(--rand2); border-radius:20px; padding:4px 16px; z-index:8;
-             box-shadow:0 16px 40px rgba(0,0,0,.6); animation:menuein .16s var(--raus); transform-origin:100% 100%; }
-@keyframes menuein { from { opacity:0; transform:scale(.94); } }
-#einblmenu .umschalter { margin:0; }
-.nurhandy { display:none; }
 .kpad { display:none; position:relative; }
-.kpad button { position:absolute; right:-16px; bottom:-10px; z-index:2; display:flex; align-items:center; justify-content:center; width:56px; height:56px; border-radius:50%; border:1px solid var(--rand2); background:var(--f1); padding:0; }
+.kpad button { position:absolute; left:-14px; top:-14px; z-index:2; display:flex; align-items:center; justify-content:center; width:56px; height:56px; border-radius:50%; border:1px solid var(--rand2); background:var(--f1); padding:0; }
 .kpad button:active { background:#fff; color:#000; }
 .kpad .c { font-size:11px; color:var(--leise); }
 /* Kamera-Joystick: Ausschlag = Geschwindigkeit, loslassen = Kamera bleibt stehen */
@@ -415,8 +409,7 @@ body.tasten #joy { display:none; }
 #aupalette { margin-top:8px; }
 
 /* System */
-#v-einstellungen { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); grid-auto-flow:dense; align-content:start; align-items:start; }
-#checkkarte { grid-row:span 2; }
+#v-einstellungen { grid-template-columns:repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-content:start; align-items:start; }
 .kspalte, #konfigfelder { display:contents; }
 #konfigwarnung { grid-column:1 / -1; margin:0; }
 .kopf .pfeil { display:none; }
@@ -488,6 +481,18 @@ body.tasten #joy { display:none; }
 .statuszeile b { font-weight:600; text-align:right; }
 .statuszeile b.warn { color:var(--gelb); } .statuszeile b.fehl { color:var(--rothell); } .statuszeile b.gut { color:var(--gruen); }
 #statusknoepfe { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px; }
+/* Seltene Funktionen im Blatt «Mehr»: grosse Kacheln mit ganzem Namen */
+#mehrraster .akt { width:100%; height:78px; gap:8px; padding:0 4px; background:var(--f2); }
+#mehrraster .akt.an { background:#fff; }
+#mehrraster .akt.warn { background:var(--gelb); }
+#mehrraster .wort { font-size:12px; font-weight:600; letter-spacing:-.01em; }
+#mehrraster .kurz, #statusknoepfe .kurz { display:none; }
+#mehrraster .wort .lang, #statusknoepfe .wort .lang { display:inline; }
+#mehreinbl .umschalter { border-bottom:1px solid var(--rand); min-height:52px; }
+#mehreinbl .umschalter:last-child { border-bottom:0; }
+#statusknoepfe .rund { width:auto; height:56px; border-radius:999px; gap:8px; font-size:14px; }
+#statusknoepfe .wort { display:block; font-size:14px; }
+#statusantrieb #fantrieb { background:none; border:0; box-shadow:none; padding:16px 0 0; }
 
 /* Zugang */
 #geraetleiste { position:fixed; left:50%; bottom:calc(16px + var(--schiene)); transform:translateX(-50%); z-index:30; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px;
@@ -504,38 +509,131 @@ body.tasten #joy { display:none; }
   header { padding-top:max(16px, env(safe-area-inset-top)); }
 }
 
-/* Breite Bildschirme: Status in der Kopfzeile, Kamerapad im Dock */
-@media (min-width:1280px) and (min-height:521px) {
-  .kpad { display:grid; }
-}
-@media (min-width:1320px) and (min-height:521px) {
-  header { grid-template:"logo zustand leiste rechts" auto "warn warn warn warn" auto / auto auto minmax(0, 1fr) auto; }
-  #statusleiste { justify-content:flex-end; }
-}
-@media (min-width:1560px) { .marke-text { display:flex; } }
+/* ==================== Tablet und Laptop ==================== */
+@media (min-width:721px) and (min-height:521px) {
+  .marke-text { display:none; }
+  .view.zwei .stage { border:0; }
+  #v-kamera .stage { background:none; border-radius:0; }
+  .bildrahmen, #fbildbereich { border-radius:var(--r); }
+  #fstage { border:0; border-radius:0; background:none; overflow:visible; }
+  /* Die Entfernungsringe laufen am Rand aus, statt hart abzubrechen */
+  #v-lidar .stage { background:#030405; }
+  .radarfeld.gross::after { content:""; position:absolute; inset:0; pointer-events:none;
+                            background:linear-gradient(90deg, #030405, transparent 9%, transparent 91%, #030405); }
 
-/* Schmaler als 900 px oder wenig Höhe: Statuswerte als Textzeile */
-@media (max-width:899px), (max-height:520px) {
-  #statusleiste { gap:0 12px; height:24px; }
-  .st { height:24px; padding:0; border:0; background:none; }
-  .st.rot { padding:0 8px; }
+  /* Fahren: gemeinsame Teile */
+  .akt { width:64px; }
+  .kpad { display:block; }
+  #joy, #kjoy { width:var(--stick); height:var(--stick); }
+  .tempobox { width:152px; }
+  #fbedien { z-index:7; grid-template-columns:auto minmax(0, 1fr) auto; }
+  #hinweis { top:calc(var(--kopf) + 20px); left:calc(50% + 44px); }
+  #stapel { left:calc(50% + 44px); }
+  body.fahren #geraetleiste { left:calc(50% + 44px); }
+
+  /* «Mehr» und «Fahrzeugstatus» kommen von rechts, das Bild bleibt daneben sichtbar */
+  #mehrdialog, #statusblatt { align-items:stretch; justify-content:flex-end; padding:var(--kopf) 0 0; background:rgba(3,4,6,.4); }
+  #mehrdialog .dialog, #statusblatt .dialog { width:min(392px, 60vw); max-height:none; padding:16px calc(20px + var(--ir)) calc(20px + var(--iu)) 20px; border-width:0 0 0 1px; border-radius:24px 0 0 0;
+                                              animation:vonrechts .3s var(--raus); transition-duration:.18s; }
+  #mehrdialog[hidden] .dialog, #statusblatt[hidden] .dialog { transform:translateX(100%); }
+
+  /* Karten lückenlos: app.js trägt die Höhe jeder Karte in 4-px-Zeilen ein */
+  #v-einstellungen, #auliste, #aueditor { grid-auto-rows:4px; grid-auto-flow:row dense; row-gap:0; }
+  #v-einstellungen .tile, #v-einstellungen .karte, #auliste > .tile, #aueditor > .tile { grid-row-end:span var(--zeilen, 60); }
+}
+@keyframes vonrechts { from { transform:translateX(100%); } }
+
+/* ---------- quer: Das Bild füllt die Fläche, Joysticks und Messwerte liegen in den Ecken ---------- */
+@media (min-width:721px) and (min-height:521px) and (orientation:landscape) {
+  :root { --stick:168px; --feld:176px; --dock:56px; }
+  #v-fahren { padding:12px calc(12px + var(--ir)) calc(12px + var(--iu)) 12px; gap:12px; grid-template:minmax(0, 1fr) var(--dock) / minmax(0, 1fr); }
+  #fstage, #fseite { grid-area:1 / 1; }
+  /* Rand neben dem Bild, damit Anzeigen im Bild den Feldern in den Ecken ausweichen */
+  #fbildbereich { --neben:calc((100cqw - min(100cqw, 100cqh * 4 / 3)) / 2); }
+  #feinsatzbox { left:max(12px, calc(var(--feld) + 12px - var(--neben))); }
+  #fhudrechts { right:max(12px, calc(var(--feld) + 12px - var(--neben))); }
+  #fzoom { right:max(12px, calc(var(--stick) + 12px - var(--neben))); }
+  #foben { max-width:44%; }
+  #fbedien { grid-area:2 / 1; grid-template-rows:var(--dock); gap:16px; align-items:end; }
+  #ffeld { place-items:end start; }
+  #joy, #kjoy { box-shadow:inset 0 0 0 9px rgba(7,8,10,.75), inset 0 0 0 10px #2b3038, 0 0 0 6px rgba(0,0,0,.28); }
+  .mid { display:flex; gap:8px; justify-self:center; width:100%; max-width:780px; }
+  #flinks { flex:1 1 0; }
+  #faktionen { display:flex; gap:8px; }
+  #fseite { z-index:6; display:grid; grid-template:auto auto / var(--feld) minmax(0, 1fr) var(--feld); gap:12px; align-content:start; align-items:start; overflow:visible; pointer-events:none; }
+  #fseite > .tile { background:rgba(11,13,16,.86); border-color:rgba(255,255,255,.1); padding:12px 14px; }
+  #fabstand { grid-area:1 / 1; }
+  #fabstand .big { font-size:36px; margin-top:4px; }
+  #fradarkachel { grid-area:1 / 3; pointer-events:auto; }
+  #fradarkachel .kv .klein { display:none; }
+  #fantrieb { grid-area:2 / 3; }
+  .pad button { background:rgba(14,16,19,.88); }
+  body.fahren #geraetleiste { bottom:calc(var(--dock) + 28px + var(--iu)); }
+}
+/* iPad quer: Platz für den Text der Freigabe */
+@media (min-width:1100px) and (max-width:1279px) and (min-height:521px) and (orientation:landscape) {
+  .akt { width:56px; }
+  .tempobox { width:128px; }
+  .mid, #faktionen { gap:6px; }
+  #fbedien { gap:12px; }
+}
+/* Schmal: Freigabe und Knöpfe in zwei Zeilen */
+@media (min-width:721px) and (max-width:1099px) and (min-height:521px) and (orientation:landscape) {
+  :root { --dock:120px; }
+  .mid { flex-wrap:wrap; max-width:420px; }
+  #flinks { flex:1 0 100%; }
+  .tempobox { flex:1 1 auto; }
+  .akt { width:56px; }
+  .mid, #faktionen { gap:8px 6px; }
+}
+@media (min-width:721px) and (max-width:960px) and (min-height:521px) and (orientation:landscape) {
+  :root { --stick:148px; --feld:148px; }
+  #fbedien { gap:10px; }
+  .tempobox { display:none; }
+  .akt { flex:1 1 0; }
+  #faktionen { flex:3 1 0; }
+}
+@media (min-width:1320px) and (min-height:700px) and (orientation:landscape) {
+  :root { --stick:176px; --feld:196px; }
+  .akt { width:72px; }
+  .tempobox { width:168px; }
+  .mid { max-width:860px; }
+}
+@media (min-width:1560px) and (min-height:861px) and (orientation:landscape) {
+  :root { --stick:200px; --feld:268px; }
+  .marke-text { display:flex; }
+  #fseite > .tile { padding:16px; }
+  #fabstand .big { font-size:52px; }
+  #v-einstellungen, #auliste, #aueditor { grid-template-columns:repeat(auto-fill, minmax(380px, 1fr)); }
 }
 
-/* Tablet hoch: Seitenleiste unter Bild und Dock */
-@media (max-width:1000px) and (min-height:521px) {
-  #v-fahren { grid-template:minmax(420px, 1fr) auto / minmax(0, 1fr); }
-  #fseite { flex-direction:row; flex-wrap:wrap; overflow:visible; }
-  #fseite > .tile { flex:1 1 200px; }
-  #fradarkachel .radarfeld { max-width:200px; margin-left:auto; margin-right:auto; }
+/* ---------- Tablet hoch ---------- */
+@media (min-width:721px) and (min-height:521px) and (orientation:portrait) {
+  :root { --stick:clamp(168px, 24vw, 220px); }
+  #v-fahren { padding:12px; gap:14px; overflow:auto; align-content:start; grid-template:auto auto auto / minmax(0, 1fr); }
+  #fstage { height:clamp(280px, calc((100vw - 112px) * .75), calc(100dvh - var(--kopf) - var(--stick) - 300px)); }
+  #fbedien { gap:16px; align-items:center; }
+  .mid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px 8px; }
+  #flinks, .tempobox { grid-column:1 / -1; width:100%; }
+  #faktionen { grid-column:span 3; display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+  .akt { width:100%; }
+  #fseite { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; overflow:visible; }
+  #fradarkachel .kv .klein { display:none; }
   .view.zwei { grid-template:auto auto / minmax(0, 1fr); align-content:start; }
   .view.zwei .side { overflow:visible; }
   #v-kamera .stage { height:min(calc((100vw - 120px) * .75), 60vh); }
   #v-lidar .stage { height:min(calc(100vw - 120px), 60vh); }
   #v-daten { grid-template-columns:minmax(0, 1fr); }
 }
-@media (min-width:721px) and (max-width:1000px) and (min-height:521px) {
-  #faktionen { display:grid; grid-template-columns:repeat(5, minmax(56px, 1fr)); width:100%; }
-  #faktionen .akt { width:100%; }
+/* Übers Internet kommt die Bildrate dazu, dafür weichen Temperatur und Zusatztext in den Fahrzeugstatus */
+@media (min-width:721px) and (max-width:1399px) and (min-height:521px) {
+  #st-fern:not(.fehl) i, #statusleiste:has(#st-fern) #st-cpu:not(.warn):not(.fehl) { display:none; }
+}
+/* Weniger Platz in der Kopfzeile: Zeichen statt Wörter */
+@media (min-width:721px) and (max-width:1099px) and (min-height:521px) {
+  .st i, #st-verb, #st-wlan b, #st-cpu:not(.warn):not(.fehl) { display:none; }
+  .wlanbild, .akkubild { display:block; }
+  #statusleiste { gap:0 14px; }
 }
 
 /* ==================== Handy, hoch und quer ==================== */
@@ -546,18 +644,15 @@ body.tasten #joy { display:none; }
            padding:max(2px, env(safe-area-inset-top)) calc(8px + var(--ir)) 2px calc(16px + var(--il)); }
   .logo, #fvoll, #hilfe { display:none; }
   #statusknoepfe #fvoll, #statusknoepfe #hilfe { display:flex; }
-  .chip { height:24px; padding:0; border:0; background:none; font-size:16px; align-self:end; }
-  .chip b { font-weight:650; letter-spacing:-.01em; }
-  .dot { width:9px; height:9px; }
-  #statusleiste { align-self:start; cursor:pointer; gap:0 10px; height:22px; position:relative; }
+  .chip { height:24px; font-size:16px; align-self:end; }
+  #statusleiste { align-self:start; justify-content:flex-start; gap:0 10px; height:22px; position:relative; }
   #statusleiste::before { content:""; position:absolute; inset:0; }
   .st { height:22px; gap:5px; font-size:12.5px; color:var(--mittel); }
-  .st i, .st .lang, #st-verb, #st-wlan b, #st-cpu, #st-sp, #st-auf { display:none; }
-  #st-cpu.warn, #st-cpu.fehl, #st-sp.warn, #st-sp.fehl { display:inline-flex; }
-  #st-cpu.warn i, #st-cpu.fehl i, #st-sp.warn i, #st-sp.fehl i { display:inline; }
+  .st i, .st .lang, #st-verb, #st-wlan b, #st-cpu, #st-auf { display:none !important; }
+  #st-cpu.warn, #st-cpu.fehl { display:inline-flex !important; }
+  #st-cpu.warn i, #st-cpu.fehl i, #st-sp.warn i, #st-sp.fehl i { display:inline !important; }
   .wlanbild, .akkubild { display:block; }
-  #st-mehr { display:block; color:var(--leise); margin-left:-4px; }
-  #st-mehr svg { width:16px; height:16px; }
+  #st-mehr { margin-left:-4px; }
   #notstopp { min-width:116px; padding:0 16px; font-size:13px; }
   #warnzeile { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
@@ -569,39 +664,20 @@ body.tasten #joy { display:none; }
   .kopf h2 { font-size:17px; }
 
   /* Bild und Bedienung beim Fahren, für beide Lagen gleich */
-  #v-fahren { overflow:hidden; }
-  #fhaupt, .mid { display:contents; }
+  .mid { display:contents; }
   #fstage { border:0; border-radius:0; }
   #fbildbereich::before { content:""; position:absolute; inset:0; z-index:2; pointer-events:none;
                           background:linear-gradient(180deg, rgba(0,0,0,.45), transparent 22%, transparent 62%, rgba(0,0,0,.6)); }
-  #fhudlinks, #fhudunten, #fzeit, #feinbl { display:none; }
   #fhudrechts { top:auto; right:10px; bottom:44px; }
-  #fhudrechts.mitte { opacity:0; }
   #fzoom { right:10px; bottom:76px; }
   #feinsatzbox { left:10px; top:2px; transform:translateY(var(--hud)); transition:transform .2s var(--raus); }
   #fmeldung { font-size:12px; }
   #ffeld { container-type:size; }
   #joy { width:min(100cqw, 100cqh, 200px); height:auto; aspect-ratio:1; }
   .tempobox { width:100%; }
-  #fmehr { display:flex; }
   #faktionen { display:grid; gap:8px; }
   .akt { width:100%; border-radius:18px; }
   .akt .wort { font-size:10.5px; }
-  .nurhandy { display:flex; }
-  /* Seltene Funktionen im Blatt «Mehr»: grosse Kacheln mit ganzem Namen */
-  #mehrraster .akt { width:100%; height:78px; gap:8px; padding:0 4px; background:var(--f2); }
-  #mehrraster .akt.an { background:#fff; }
-  #mehrraster .akt.warn { background:var(--gelb); }
-  #mehrraster .wort { font-size:12px; font-weight:600; letter-spacing:-.01em; }
-  #mehrraster .kurz, #statusknoepfe .kurz { display:none; }
-  #mehrraster .wort .lang, #statusknoepfe .wort .lang { display:inline; }
-  #mehreinbl #einblmenu { position:static; width:auto; background:none; border:0; padding:0; box-shadow:none; animation:none; }
-  #mehreinbl .umschalter { border-bottom:1px solid var(--rand); min-height:52px; }
-  #mehreinbl .umschalter:last-child { border-bottom:0; }
-  #statusknoepfe .rund { width:auto; height:56px; border-radius:999px; gap:8px; font-size:14px; }
-  #statusknoepfe .wort { display:block; font-size:14px; }
-  #statusantrieb #fantrieb { background:none; border:0; box-shadow:none; padding:16px 0 0; }
-
   /* Messwerte liegen im Bild, ausser das Handy ist hoch genug für eigene Karten */
   #fseite { position:relative; z-index:7; pointer-events:none; overflow:visible; display:block; }
   #fabstand { position:absolute; left:12px; bottom:44px; padding:0; background:none; border:0; box-shadow:none; text-shadow:0 1px 6px rgba(0,0,0,.9); }
@@ -614,7 +690,6 @@ body.tasten #joy { display:none; }
                   pointer-events:auto; transform:translateY(var(--hud)); transition:transform .2s var(--raus); }
   #fradarkachel .kv { display:none; }
   #fradarkachel .radarfeld { margin:0; max-width:none; }
-  body.ohneradar #fradarkachel { display:none; }
 
   /* Zuklappbare Karten */
   .mehrzeile { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:56px; padding:0; background:none; border:0; color:var(--mittel); font-size:14px; }
@@ -625,7 +700,6 @@ body.tasten #joy { display:none; }
   .offen > .klappe, .mehrzeile[aria-expanded="true"] + .klappe { grid-template-rows:1fr; }
   .offen > .klappe > .klappinhalt, .mehrzeile[aria-expanded="true"] + .klappe > .klappinhalt { visibility:visible; }
   #v-einstellungen { gap:8px; }
-  #checkkarte { grid-row:auto; }
   #tastaturkarte { display:none; }
   .klappbar { padding:0 16px; }
   .klappbar > .kopf { min-height:56px; margin:0; padding:4px 0; flex-wrap:nowrap; cursor:pointer; }

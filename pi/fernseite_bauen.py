@@ -14,8 +14,8 @@ from pathlib import Path
 FERN_CSS = """#st-fern{cursor:pointer}
 .fernblatt{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 """
-FERN_JS = '''// Anzeige im Statusbalken der App: Bildqualität übers Internet, antippen wechselt.
-// Auf dem Handy steht im Kopf nur die Bildrate, die Knöpfe liegen im Blatt «Fahrzeugstatus».
+FERN_JS = '''// Anzeige im Statusbalken der App: Bildqualität und Bildrate übers Internet.
+// Die Knöpfe dazu liegen im Blatt «Fahrzeugstatus», das sich beim Antippen öffnet.
 let bilder = 0;
 const STUFEN = ["aus", "niedrig", "mittel", "hoch"], STUFENTEXT = {aus: "aus", niedrig: "tief", mittel: "mittel", hoch: "hoch"};
 function bildWechseln() {
@@ -33,10 +33,9 @@ function fernKnopf(text, beiTipp) {
 }
 function fernChip() {
   const leiste = $("statusleiste"); if (!leiste || $("st-fern")) return;
-  const c = document.createElement("span"); c.className = "st"; c.id = "st-fern"; c.title = "Fernzugriff: Bildqualität übers Internet, antippen wechselt";
+  const c = document.createElement("span"); c.className = "st"; c.id = "st-fern"; c.title = "Fernzugriff: Bildqualität übers Internet";
   c.append(document.createElement("i"), document.createElement("b"));
   leiste.insertBefore(c, $("st-mehr"));
-  c.onclick = e => { if (matchMedia("(max-width:720px),(max-height:520px)").matches) return; e.stopPropagation(); bildWechseln(); };
   const blatt = $("statusknoepfe");
   if (blatt) {
     const f = document.createElement("div"); f.className = "fernblatt";
@@ -83,9 +82,11 @@ def bauen(alt, ordner, jetzt):
     s = zwischen(s, "Gebaut: ", "\n", jetzt, "Datum")
     if ".fernblatt{" not in s:
         s = s.replace("#st-fern{cursor:pointer}\n", FERN_CSS, 1)
-        a = s.index("// Anzeige im Statusbalken der App: Bildqualität übers Internet")
-        b = s.index("// ---------------- Anmeldung und Start")
-        s = s[:a] + FERN_JS + "\n" + s[b:]
+    marken = "// Anzeige im Statusbalken der App: Bildqualität ", "// ---------------- Anmeldung und Start"
+    if any(s.count(m) != 1 for m in marken):
+        sys.exit("FEHLER: Anzeige im Statusbalken nicht eindeutig gefunden, nichts geschrieben.")
+    a, b = map(s.index, marken)
+    s = s[:a] + FERN_JS + "\n" + s[b:]
     return s
 
 

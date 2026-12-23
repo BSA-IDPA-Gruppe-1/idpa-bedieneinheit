@@ -95,11 +95,14 @@ try:
                 pruef(f"{name}: Bedienbereich unter dem Bild",j0["y"]>=bild["y"]+bild["height"] and a0["y"]>=bild["y"]+bild["height"] and f0["y"]>=bild["y"]+bild["height"])
                 pruef(f"{name}: Dock: Joystick links, Aktionen rechts davon",j0["x"]+j0["width"]<=f0["x"]+1 and f0["width"]>=120,f0["width"])
             else:
-                rb=pg.locator("#reiter").bounding_box(); pruef(f"{name}: Querformat: Schiene links, Seitenleiste rechts vom Bild",rb["x"]<=1 and rb["width"]<=96 and pg.locator("#fabstand").bounding_box()["x"]>=bild["x"]+bild["width"])
+                rb=pg.locator("#reiter").bounding_box(); pruef(f"{name}: Querformat: Schiene links",rb["x"]<=1 and rb["width"]<=96,rb)
+                pruef(f"{name}: Querformat: Bild nutzt die Höhe",bild["height"]>=.78*(h-pg.locator("#kopfzeile").bounding_box()["height"]),bild["height"])
+                mitte=(bild["x"]+bild["width"]*.2,bild["x"]+bild["width"]*.8); lage={i:pg.locator(i).bounding_box() for i in ("#fabstand","#fradarkachel","#joy","#kjoy")}
+                pruef(f"{name}: Querformat: Messwerte und Joysticks lassen die Bildmitte frei",all(b["x"]+b["width"]<=mitte[0] or b["x"]>=mitte[1] for b in lage.values()),lage)
             pruef(f"{name}: Navigation mit sechs Bereichen",pg.evaluate("[...document.querySelectorAll('#reiter button')].map(b=>b.dataset.tab).join()")=="fahren,kamera,lidar,automation,daten,einstellungen")
             for b0 in pg.locator("#faktionen .rund").all():
                 pass
-            akt=pg.evaluate("[...document.querySelectorAll('#faktionen .rund, #mehrraster .rund')].filter(e=>e.id!=='feinbl'&&e.id!=='fart').map(e=>[e.id,!!(e.getAttribute('aria-label')&&e.title&&e.querySelector('.wort').textContent.trim())])"); pruef(f"{name}: acht Aktionen mit Beschriftung",len(akt)==8 and all(x[1] for x in akt),akt)
+            akt=pg.evaluate("[...document.querySelectorAll('#faktionen .rund, #mehrraster .rund')].filter(e=>e.id!=='fmehr'&&e.id!=='fart').map(e=>[e.id,!!(e.getAttribute('aria-label')&&e.title&&e.querySelector('.wort').textContent.trim())])"); pruef(f"{name}: acht Aktionen mit Beschriftung",len(akt)==8 and all(x[1] for x in akt),akt)
             pg.locator("#miniradar").scroll_into_view_if_needed(); pg.locator("#miniradar").click(); pg.wait_for_timeout(400); pruef(f"{name}: Antippen des Mini Radars öffnet LiDAR",pg.evaluate("tab")=="lidar" and pg.locator("#grossradar").is_visible()); pg.screenshot(path=str(AUS/f"p1_{name}_radar_gross.png")); reiter(pg,"fahren"); pg.wait_for_timeout(1500); pruef(f"{name}: zurück im Bereich Fahren",pg.evaluate("tab")=="fahren" and pg.locator("#joy").is_visible())
             bb=pg.locator("#notstopp").bounding_box(); pruef(f"{name}: Not-Stopp sichtbar",bb["y"]>=0 and bb["y"]+bb["height"]<=h and bb["x"]+bb["width"]<=w)
             pruef(f"{name}: Livebild füllt Fläche",pg.evaluate("document.getElementById('fbild').naturalWidth")==640)
@@ -131,7 +134,6 @@ try:
             pg.mouse.move(mx,my); pg.mouse.wheel(0,-300); pg.wait_for_timeout(100); pruef(f"{name}: Zoom",pg.evaluate("zoom")>1 and pg.locator("#fzoom").is_visible(),pg.evaluate("zoom")); pg.evaluate("zoomSetzen(1)")
             klick(pg,"#fgitter"); klick(pg,"#fkreuz"); pg.wait_for_timeout(100); pruef(f"{name}: Raster und Fadenkreuz im Menü",pg.locator("#gitter").is_visible() and pg.locator("#fadenkreuz").is_visible())
             bb1=pg.locator("#gitter").bounding_box(); bb2=pg.locator("#fbildbereich").bounding_box(); pruef(f"{name}: Raster genau im Bildbereich",abs(bb1["width"]-bb2["width"])<1 and abs(bb1["x"]-bb2["x"])<1)
-            pg.mouse.click(5,h-5) if False else pg.evaluate("einblMenu(false)")
             pg.locator("#ffoto").click(); pg.wait_for_timeout(500); pruef(f"{name}: Foto Hinweis","Foto" in pg.locator("#hinweis").inner_text())
             pg.locator("#fmark").click(); pg.wait_for_timeout(500); pruef(f"{name}: Markierung",json.loads(get("/api/ereignisse"))[0]["art"]=="Markierung")
             klick(pg,"#fnacht"); pg.wait_for_timeout(300); pruef(f"{name}: Sonne schaltet Nachtmodus, aktiv sichtbar",st()["kamera_einstellungen"]["nacht"] and "an" in pg.locator("#fnacht").get_attribute("class")); klick(pg,"#fnacht"); pg.wait_for_timeout(300); pruef(f"{name}: Nachtmodus wieder aus",not st()["kamera_einstellungen"]["nacht"])
@@ -141,7 +143,7 @@ try:
             pg.locator("#hinweis").click(); pg.wait_for_timeout(100); pruef(f"{name}: Hinweis lässt sich schliessen",not pg.locator("#hinweis").is_visible())
             klick(pg,"#hilfe"); pg.wait_for_timeout(100); pruef(f"{name}: Hilfe mit IR und Blindbereich","IR LEDs" in pg.locator("#hilfedialog").inner_text() and "Scanebene" in pg.locator("#hilfedialog").inner_text()); pg.screenshot(path=str(AUS/f"p1_{name}_hilfe.png")); pg.locator("#hilfezu").click()
             pg.locator("#fvideo").click(); pg.wait_for_timeout(1400); pruef(f"{name}: Aufnahmezeit oben",pg.locator("#frec").is_visible(),pg.locator("#frec").inner_text()); pg.screenshot(path=str(AUS/f"p1_{name}_fahren_extras.png")); pg.locator("#fvideo").click(); pg.wait_for_timeout(300)
-            klick(pg,"#fgitter"); klick(pg,"#fkreuz"); pg.evaluate("einblMenu(false)")
+            klick(pg,"#fgitter"); klick(pg,"#fkreuz")
             ab=pg.evaluate("abstandAnzeigen(250);document.getElementById('fabstand').className"); pruef(f"{name}: Abstand gelb unter 30 cm","warn" in ab); ab=pg.evaluate("abstandAnzeigen(120);document.getElementById('fabstand').className"); pruef(f"{name}: Abstand rot unter 15 cm","gefahr" in ab)
             reiter(pg,"kamera"); pg.wait_for_timeout(1800); pg.screenshot(path=str(AUS/f"p1_{name}_kamera.png"),full_page=True); pruef(f"{name}: Reiter Kamera",pg.locator("#kbild").is_visible() and pg.locator("#ksim").is_visible())
             pg.locator("#kaufl button[data-a='800x600']").click(); pg.wait_for_timeout(250); pruef(f"{name}: Auflösung als Pille",st()["kamera_einstellungen"]["aufloesung"]=="800x600" and "aktiv" in pg.locator("#kaufl button[data-a='800x600']").get_attribute("class")); pg.locator("#kaufl button[data-a='640x480']").click(); pg.wait_for_timeout(200)
@@ -162,7 +164,7 @@ try:
             pruef(f"{wn}x{hn}: Abstand einzeilig",pg.locator("#fabstand small").evaluate("e=>e.getClientRects().length")<=2 and pg.locator("#fabstand small").bounding_box()["height"]<24,pg.locator("#fabstand small").bounding_box()["height"])
             pg.evaluate("abstandAnzeigen(1950)"); ab=pg.locator("#fabstandwert"); pruef(f"{wn}x{hn}: Zahl passt in die Fläche",pg.locator("#fabstand").evaluate("e=>e.scrollWidth<=e.clientWidth+1"),pg.locator("#fabstand").evaluate("e=>[e.scrollWidth,e.clientWidth]"))
             if wn<800:
-                pg.locator("#statusleiste").click(); pg.wait_for_timeout(200); draus=pg.evaluate(innen); pruef(f"{wn}x{hn}: nichts ausserhalb mit Statusdetail",not draus,draus); u=pg.evaluate(ueb); pruef(f"{wn}x{hn}: keine Überlappung mit Statusdetail",not u,u)
+                pg.locator("#statusleiste").click(); pg.wait_for_timeout(400); draus=pg.evaluate(innen); pruef(f"{wn}x{hn}: nichts ausserhalb mit Statusdetail",not draus,draus); u=pg.evaluate(ueb); pruef(f"{wn}x{hn}: keine Überlappung mit Statusdetail",not u,u)
                 if (wn,hn)==(375,667): pg.screenshot(path=str(AUS/"p1_handy_klein_status.png"))
             ctx.close()
         # Handy quer
