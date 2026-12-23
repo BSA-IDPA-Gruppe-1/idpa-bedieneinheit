@@ -101,7 +101,7 @@ elif TEIL=="heim":
     hin(-0.45,-0.3,0); s.ausgangsort_setzen("a"); ort=tuple(wahr)
     lenken(0,0.5,30,lambda:math.hypot(wahr[0]-ort[0],wahr[1]-ort[1])>0.7)
     w["heim_akku"]=True; time.sleep(1); pruef("Akku voll: keine Vorwarnung",A.heim is None)
-    s.akku.verbraucht_wh=s.akku.nutzbar_wh()*0.85; ok=warte(2,lambda:A.heim); t=time.time(); pruef("Akku tief: Vorwarnung",ok and "15 %" in A.stand_neben()["heim"]["text"],A.stand_neben()["heim"]); tu("heim_nein"); time.sleep(1); pruef("«Hier bleiben» gilt",A.heim is None)
+    s.akku.verbraucht_wh=s.akku.nutzbar_wh()*0.85; ok=warte(2,lambda:A.heim); t=time.time(); pruef("Akku tief: Vorwarnung",ok and "15 %" in A.stand_neben()["heim"]["text"],A.stand_neben()["heim"] or [s.akku.stand()["prozent"],s.freigegeben,s.signalverlust,s.rueckkehr,s.lidar.daten_frisch,len(s.spur),s.spur_pose[:2],A.heim_ruhe,s.meldung]); tu("heim_nein"); time.sleep(1); pruef("«Hier bleiben» gilt",A.heim is None)
     A.heim_ruhe.clear(); warte(2,lambda:A.heim); time.sleep(5); lenken(0,0.3,0.5); r=A.stand_neben()["heim"]["rest_s"]; pruef("Von Hand fahren verlängert die Frist",r>=7,f"{r} s")
     ok=warte(13,lambda:s.rueckkehr); pruef("Fährt danach selbst zurück",ok,s.meldung); still[0]=False; time.sleep(1.2); weiter=s.rueckkehr and s.signalverlust; still[0]=True; time.sleep(0.4); pruef("Kurzer Signalverlust: Rückkehr läuft weiter",weiter and s.rueckkehr and not s.signalverlust)
     ok=warte(60,lambda:not s.rueckkehr); pruef("Am Startpunkt",ok and "erreicht" in s.meldung and dist(*ort[:2])<25,f"{dist(*ort[:2]):.0f} cm daneben, {s.meldung}"); w["heim_akku"]=False

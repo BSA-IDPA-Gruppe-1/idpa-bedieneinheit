@@ -19,6 +19,7 @@ ZELLE_MM = 50                   # Raster der Wegsuche
 HART_MM = 200                   # so nah am Hindernis führt kein Weg durch (halbe Breite plus Rand)
 WEICH_MM = 350                  # näher ist erlaubt, aber teurer
 STRECKE_FREI_MM = 160           # aufgenommene Strecke gilt näher als versperrt
+STRECKE_ENG_MM = 100            # ausser sie führte schon damals so nah vorbei
 RASTER_MAX = 240                # höchstens 12 x 12 m
 KOERPER_MM = 100                # nähere Punkte gehören zum Fahrzeug selbst
 ORTEN_WEG_MM = 300              # nach so viel Weg oder Drehung den Scan neu vergleichen
@@ -60,8 +61,36 @@ def in_karte(lage, punkte):
 def ausduennen(punkte, mm=40):
     """Höchstens ein Punkt pro Zelle."""
     p = np.asarray(punkte, float).reshape(-1, 2)
-    _, i = np.unique(np.round(p / mm).astype(int), axis=0, return_index=True)
+    z = np.round(p / mm).astype(np.int64)
+    _, i = np.unique(z[:, 0] * 2 ** 31 + z[:, 1], return_index=True)
     return p[np.sort(i)]
+
+
+def zur_spur(ursprung, punkte):
+    """Punkte der Karte -> Punkte der Fahrspur, die Umkehrung von plus()."""
+    p = np.asarray(punkte, float).reshape(-1, 2) - ursprung[:2]
+    c, s = math.cos(ursprung[2]), math.sin(ursprung[2])
+    return np.column_stack((p[:, 0] * c - p[:, 1] * s, p[:, 0] * s + p[:, 1] * c))
+
+
+def laenge(punkte):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(punkte, punkte[1:]))
+
+
+def ohne_schleifen(punkte, nah=120):
+    """Kürzt einen Weg: Kommt er später wieder an derselben Stelle vorbei, fällt die Schleife dazwischen weg.
+    Gibt Punkte mit gleichem Abstand (PUNKT_MM) zurück."""
+    p = np.asarray(punkte, float).reshape(-1, 2)
+    weg, i = [p[0]], 0
+    while i < len(p) - 1:
+        wieder = np.flatnonzero(np.hypot(p[i + 1:, 0] - p[i, 0], p[i + 1:, 1] - p[i, 1]) < nah)
+        i += int(wieder[-1]) + 1 if len(wieder) else 1
+        if np.hypot(*(p[i] - weg[-1])) > 1:
+            weg.append(p[i])
+    w = np.array(weg)
+    s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(w, axis=0).T))))
+    t = np.linspace(0, s[-1], max(2, round(s[-1] / PUNKT_MM) + 1))
+    return np.column_stack((np.interp(t, s, w[:, 0]), np.interp(t, s, w[:, 1])))
 
 
 def _ohne_koerper(punkte):
@@ -196,12 +225,13 @@ class Lotse:
     strecke:  folgt aufgenommenen Punkten und umfährt neue Hindernisse
     aufnahme: der Bediener fährt, gespeichert werden Weg und Karte"""
 
-    def __init__(self, st, m, karte, ursprung=(0.0, 0.0, 0.0), ziel=None, strecke=None, aufnahme=False):
+    def __init__(self, st, m, karte, ursprung=(0.0, 0.0, 0.0), ziel=None, strecke=None, aufnahme=False, punkte=None):
         self.st, self.lage_bestimmen = st, m["lage_bestimmen"]
         self.karte = ausduennen(karte)
         self.ursprung = tuple(ursprung)
         self.ziel, self.aufnahme = ziel, aufnahme
         self.strecke = np.asarray(strecke, float) if strecke is not None else None
+        self.strecke_frei = None            # so viel Platz braucht jeder Punkt der Strecke
         self.fort = 0                       # so weit auf der Strecke
         self.umweg = None                   # Stelle der Strecke hinter dem Hindernis
         self.weg = None                     # [(x, y)] in der Karte, None: kein Weg
@@ -213,9 +243,10 @@ class Lotse:
         self.bilder = [self.lage()[:2]]
         self.letzte_ortung = tuple(st.spur_pose)
         self.gesehen = []                   # [(Zeit, Punkte)] der letzten Sekunden
-        self.punkte = [(0.0, 0.0)] if aufnahme else []
+        self.punkte = list(punkte or [(0.0, 0.0)]) if aufnahme else []
         self.roh = []                       # Fahrspur seit der letzten Ortung
         self.unsicher_mm = 0.0
+        self.geschaetzt_mm = self.gemessen_mm = 0.0   # gleiche Fahrten: nach der Fahrspur und laut LiDAR
         self.fehler = None
         self.an = True
         threading.Thread(target=self._lauf, daemon=True).start()
@@ -261,10 +292,13 @@ class Lotse:
         gedreht = spur[2] - self.letzte_ortung[2]
         nah = self.karte[np.hypot(self.karte[:, 0] - schaetzung[0], self.karte[:, 1] - schaetzung[1]) < 6000]
         lage = None
+        # Zuletzt sicher erkannt und wenig gedreht: ein Versuch genügt, das spart zwei Drittel der Rechenzeit
+        versuche = [(0.0, (0,))] if self.geortet and not self.fehl and abs(gedreht) < math.radians(25) else []
         # Beim Drehen rutscht das Fahrzeug: nach grossen Drehungen auch kleinere Winkel versuchen
-        for anteil in (0.0, -0.3, 0.25) if abs(gedreht) > math.radians(40) else (0.0,):
+        versuche += [(a, (-20, 0, 20)) for a in ((0.0, -0.3, 0.25) if abs(gedreht) > math.radians(40) else (0.0,))]
+        for anteil, winkel in versuche:
             versuch = (schaetzung[0], schaetzung[1], schaetzung[2] + anteil * gedreht)
-            lage = self.lage_bestimmen(scan, nah, versuch) if len(nah) else None
+            lage = self.lage_bestimmen(scan, nah, versuch, winkel) if len(nah) else None
             if lage and not self.geortet and not self._start_sicher(lage, schaetzung, scan, nah):
                 lage = None
             if lage:
@@ -272,6 +306,9 @@ class Lotse:
         with self.st.lock:
             alt = self.ursprung
             if lage:
+                vorher = plus(alt, self.letzte_ortung)
+                self.geschaetzt_mm += math.hypot(spur[0] - self.letzte_ortung[0], spur[1] - self.letzte_ortung[1])
+                self.gemessen_mm += math.hypot(lage[0] - vorher[0], lage[1] - vorher[1])
                 self.ursprung = ursprung_aus(lage, spur)
                 self.fehl = 0
                 self.geortet = True
@@ -328,18 +365,20 @@ class Lotse:
 
     def _strecke_planen(self, lage, sicht, nah):
         s = self.strecke
+        if self.strecke_frei is None:       # wo es schon bei der Aufnahme eng war, darf es wieder so eng sein
+            self.strecke_frei = np.clip(_abstand(s, self.karte) - 60, STRECKE_ENG_MM, STRECKE_FREI_MM)
         if self.umweg is not None and math.hypot(*(s[self.umweg] - lage[:2])) < 200:
             self.fort, self.umweg = self.umweg, None
         if self.umweg is None:
             fenster = s[self.fort:self.fort + 12]
             self.fort += int(np.argmin(np.hypot(fenster[:, 0] - lage[0], fenster[:, 1] - lage[1])))
-            vor = s[self.fort + 1:self.fort + 24]
-            if not len(vor) or _abstand(vor, sicht).min() >= STRECKE_FREI_MM:
+            vor = slice(self.fort + 1, self.fort + 24)
+            if not len(s[vor]) or (_abstand(s[vor], sicht) >= self.strecke_frei[vor]).all():
                 return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
         # Hindernis auf der Strecke: dahinter wieder einsteigen
         ab = self.fort + 1
         d = _abstand(s[ab:ab + 80], nah)
-        zu = np.flatnonzero(d < STRECKE_FREI_MM)
+        zu = np.flatnonzero(d < self.strecke_frei[ab:ab + 80])
         if not len(zu):
             self.umweg = None
             return [tuple(p) for p in s[self.fort:self.fort + 60].tolist()]
@@ -353,7 +392,13 @@ class Lotse:
 
 
 def _abstand(a, b):
-    """Kleinster Abstand jedes Punkts aus a zu den Punkten b."""
-    if not len(b):
+    """Kleinster Abstand jedes Punkts aus a zu den Punkten b (über 1 m genügt ungefähr).
+    In Stücken, damit Speicher und Zeit auch bei langen Wegen und grossen Karten reichen."""
+    if not len(a) or not len(b):
         return np.full(len(a), np.inf)
-    return np.sqrt(((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
+    teile = []
+    for i in range(0, len(a), 100):
+        t = a[i:i + 100]
+        nah = b[((b > t.min(axis=0) - 1000) & (b < t.max(axis=0) + 1000)).all(axis=1)] if len(b) > 3000 else b
+        teile.append(np.sqrt(((t[:, None, :] - nah[None, :, :]) ** 2).sum(axis=2)).min(axis=1) if len(nah) else np.full(len(t), 1000.0))
+    return np.concatenate(teile)

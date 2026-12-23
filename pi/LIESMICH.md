@@ -159,3 +159,38 @@ glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie 
 6. Danach Wand, Punkt, Strecke. Die Rückkehr von selbst erst einschalten, wenn «Zurück zum Startpunkt» gut läuft.
 
 Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/
+
+# Abnahme und neuster Stand (23.12.2026)
+
+`abnahme.sh` bringt den ganzen neusten Stand auf den Pi. Fehlen «Flüssiger fahren» oder «Automation» noch, kommen
+sie gleich mit, `fluessig.sh` und `automation.sh` braucht es dann nicht mehr. Das Skript baut alles zuerst in einer
+Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Dateien. Passt etwas nicht, ändert es nichts.
+
+**Neu:**
+- **Abnahme** (System > Abnahme): führt durch die 19 Tests aus dem Pflichtenheft, misst mit, schreibt das Testprotokoll
+  (Drucken, CSV, LaTeX, ZIP mit Fotos).
+- **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.
+- **Rückkehr (F02):** fährt mit dem LiDAR denselben Weg rückwärts zurück, ohne zu wenden. Kommt die Verbindung wieder,
+  fährt es weiter, bis jemand übernimmt.
+- **Zuverlässigkeit (NF05):** Neustart nach Absturz, Taktwächter für die Regler, Betriebsbuch, «Fahrzeug ausschalten».
+- **Videos (F08)** zusätzlich als MP4. **Kamera (F06)** belichtet im Dunkeln länger. **LiDAR (NF09)** mit Korrektur aus dem Massbandvergleich.
+
+**Nur in der Simulation geprüft.** Der erste Test am Fahrzeug ist immer aufgebockt.
+
+Fahrzeug aufgebockt, beide Regler ausgeschaltet, auf dem Pi:
+
+    cd ~
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi/abnahme.sh
+    bash abnahme.sh
+
+Das Skript fragt einmal, ob es den Knopf «Fahrzeug ausschalten» einrichten soll. Dafür braucht es das Passwort des Pi
+einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starten.
+
+**Danach:**
+1. Aufgebockt: vorwärts, rückwärts, drehen, Not-Stopp.
+2. Abstand LiDAR-Mitte bis Kameraspitze und bis Heck messen, unter System > Kollisionsschutz eintragen.
+3. Am Boden den Knopf «Zurück zum Startpunkt» üben. Erst danach «Rückkehr bei Signalverlust» einschalten:
+   Ohne Verbindung wirkt der Not-Stopp in der App nicht.
+4. System > Abnahme.
+
+`abnahme_einbau.py` enthält nur die Anschlüsse in `fahrzeug.py`. Pins, Drehrichtung und Kamera-Mitte des Pi bleiben.

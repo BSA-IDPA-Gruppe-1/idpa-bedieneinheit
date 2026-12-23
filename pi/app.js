@@ -2508,3 +2508,17 @@ function kameraTypZeigen(t) {
   $("kfokus").hidden = !t.autofokus;
 }
 $("kfokus").onclick = () => senden("/api/kamera_fokus", {});
+
+// ---------- Abnahme: Tests aus dem Pflichtenheft, in eigenen Dateien ----------
+// Per fetch statt im HTML, damit es im WLAN und im Fernmodus gleich geht. Fehlen die Dateien, läuft die App ohne sie.
+(async () => {
+  for (const [datei, art] of [["abnahme.css", "style"], ["abnahme.js", "script"]]) {
+    for (let versuch = 0; versuch < 5; versuch++) {
+      while (!pinOk) await pause(300);
+      const a = await fetch("/static/" + datei).catch(() => null);
+      if (a && a.ok) { const e = document.createElement(art); e.textContent = await a.text(); document.head.append(e); break; }
+      if (a && a.status === 404) return;
+      await pause(3000);
+    }
+  }
+})();
