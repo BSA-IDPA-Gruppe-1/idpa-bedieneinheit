@@ -138,7 +138,7 @@ Der Gang war rund 31 m lang. Das Fahrzeug brauchte 6 min 45 s für ein kurzes St
 
 ## Gesamtkarte einer Fahrt
 
-Am Schluss, auch nach einem Abbruch ab zwei Standorten, steht im Datenordner und damit in der App unter «Daten» zuoberst:
+Am Schluss, auch nach einem Abbruch ab zwei Standorten, steht im Datenordner und damit in der App unter «Einsätze», «Ohne Einsatz», zuoberst:
 
 - `raumkarte_<Datum_Uhrzeit>.png`: Bild mit Boden, Wänden, gefahrenem Weg, Standorten und Massstab
 - `.svg` und `.dxf`: Vektorgrafik und CAD (Meter), `.csv`: alle Wandpunkte
