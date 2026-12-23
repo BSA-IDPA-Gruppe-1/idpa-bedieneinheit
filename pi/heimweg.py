@@ -39,6 +39,7 @@ class Heimweg(Folgen):
         self.anfang = None              # letzter Scan am Startpunkt
         self.abweichung_mm = None       # Abstand zum Startpunkt nach der letzten Rückkehr, laut LiDAR
         self._zuletzt = 0.0
+        self._gewarnt = False
 
     # ---------- Weg aufnehmen ----------
 
@@ -58,6 +59,7 @@ class Heimweg(Folgen):
                 self._zuletzt = jetzt
                 self._am_startpunkt(self._scan())
         elif self.rekorder:
+            self._ausrichtung_pruefen()
             if len(self.rekorder.punkte) * nav.PUNKT_MM > WEG_MAX_M * 1000:
                 self._rekorder_zu()
                 self.anfang = ()                     # nicht wieder beginnen
@@ -66,6 +68,15 @@ class Heimweg(Folgen):
         elif self.anfang is None and abs(self.st.links.ist - self.st.rechts.ist) < 0.12 and (scan := self._scan()):
             # Der LiDAR lief am Startpunkt noch nicht: ab hier aufnehmen, davor gilt die Fahrspur
             self._aufnehmen(nav.in_karte(self.st.spur_pose, scan), punkte=self.st.spur)
+
+    def _ausrichtung_pruefen(self):
+        """Der Kollisionsschutz schaut in die falsche Richtung, wenn der LiDAR verdreht ist. Einmal pro Programmstart melden."""
+        verdreht = None if self._gewarnt else self.rekorder.verdreht()
+        if verdreht is not None:
+            self._gewarnt = True
+            self.st.meldung = (f"LiDAR etwa {abs(verdreht):.0f} Grad verdreht, der Kollisionsschutz schaut schief. "
+                               "«Raum selbst erfassen» misst die Ausrichtung neu ein.")
+            self.st.protokoll.schreiben(self.st.meldung, self.st)
 
     def _am_startpunkt(self, scan):
         if scan is None:

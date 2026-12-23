@@ -323,6 +323,7 @@ class Folgen:
                 self._notiz(f"Ziel zu nah am Hindernis, hält {rest / 10:.0f} cm davor")
                 return True
             if jetzt - z["fortschritt"] > 1.5 and self._platz_schaffen(z, rueckwaerts):
+                lotse.ausweichen()
                 return False
             return self._blockiert(z, jetzt, "Hindernis hinten" if rueckwaerts else "Hindernis vorne") if jetzt - z["fortschritt"] > 2 else False
         z.pop("blockiert", None)
@@ -992,7 +993,7 @@ class Automation(Folgen):
             self.heim["bis"] = jetzt + HEIM_WARTEN_S
         if jetzt < self.heim["bis"]:
             return
-        if st.ek and (st.ek["phase"] not in ("ruhe", "drehen", "orten", "pruefen", "fahren") or st.ek["ortung"]):
+        if st.ek and st.ek["phase"] in ("start", "einmessen", "messen", "abgleich"):
             return                                   # Messung oder Abgleich zuerst fertig
         self.heim = None
         self.heim_ruhe.add(art)

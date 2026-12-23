@@ -411,6 +411,14 @@ class Livebild:
     def spur_daten(self):
         with self.lock:
 '''),
+('''        """Wegpunkte: die Fahrspur rückwärts, alle 10 cm ein Punkt, zuletzt der Startpunkt."""
+        punkte = self.spur[::-1]
+''',
+ '''        """Wegpunkte: die Fahrspur rückwärts, alle 10 cm ein Punkt, zuletzt der Startpunkt."""
+        if self.ek:                        # sonst bliebe sie im Hintergrund stehen und führe danach weiter
+            self._erkunden_beenden(f"Erkundung beendet: {grund}, fährt zurück.")
+        punkte = self.spur[::-1]
+'''),
 ('''        self.protokoll.schreiben(f"Rückkehr gestartet ({grund}), Weg etwa {weg:.1f} m", self, client)
 
 ''',

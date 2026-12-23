@@ -7,7 +7,7 @@ set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
-MODULE="abnahme.py automation.py betrieb.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
+MODULE="abnahme.py automation.py betrieb.py erkundung.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }
 
@@ -21,7 +21,7 @@ read -r -p "Fahrzeug aufgebockt und BEIDE Regler ausgeschaltet? Dann Enter (sons
 echo "1/4 Laden ..."
 NEU=$(mktemp -d) || exit 1
 mkdir "$NEU/static"
-for d in fluessig.py automation_einbau.py abnahme_einbau.py $MODULE; do
+for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py $MODULE; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || halt "$d nicht geladen. Internet da?"
 done
 for d in $APP; do
@@ -33,7 +33,7 @@ done
 echo "2/4 Einbauen, in einer Kopie ..."
 cp fahrzeug.py "$NEU/fahrzeug.py"
 for d in static/*; do [ -e "$NEU/$d" ] || cp -r "$d" "$NEU/static/"; done
-for s in fluessig automation_einbau abnahme_einbau; do
+for s in fluessig automation_einbau abnahme_einbau erkundung_einbau; do
   python3 "$NEU/$s.py" "$NEU/fahrzeug.py"; r=$?
   [ $r -eq 0 ] || [ $r -eq 2 ] || halt "$s passt nicht zu diesem fahrzeug.py. Bitte die Meldung oben an Claude geben."
 done
@@ -51,6 +51,7 @@ for _ in $(seq 40); do
   kill -0 $PROBE 2>/dev/null || break
 done
 kill $PROBE 2>/dev/null; wait $PROBE 2>/dev/null
+grep -q "FEHLER: erkundung" "$NEU/probe.log" && gut=""
 [ -n "$gut" ] || { tail -15 "$NEU/probe.log"; halt "Der Probelauf antwortet nicht. Bitte die Meldung oben an Claude geben."; }
 
 echo "4/4 Sichern und kopieren ..."

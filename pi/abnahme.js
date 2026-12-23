@@ -36,14 +36,23 @@ async function abnHolen(test) {
 }
 
 // ---------- Aufbau ----------
-const karte = el("div", "tile"), dialog = el("div", "schleier"), inhalt = el("div", "dialog"), leiste = el("div");
+const karte = el("div", "tile"), dialog = el("div", "schleier"), inhalt = el("div", "dialog"), leiste = el("div", "leiste");
 karte.id = "abnkarte"; dialog.id = "abn"; dialog.hidden = true; leiste.id = "abnleiste"; leiste.hidden = true;
 dialog.setAttribute("role", "dialog"); dialog.setAttribute("aria-modal", "true"); dialog.setAttribute("aria-label", "Abnahme");
-dialog.append(inhalt);
+// Der Kopf bleibt immer derselbe, damit Herunterziehen auf dem Handy geht
+const titel = el("h2"), rumpf = el("div"), uebersicht = knopf("Übersicht", () => oeffnen(null)), zu = el("button", "rund");
+zu.id = "abnzu"; zu.type = "button"; zu.title = "Schliessen"; zu.setAttribute("aria-label", "Abnahme schliessen");
+zu.innerHTML = '<svg class="s"><use href="#i-zu"/></svg>'; zu.onclick = () => schliessen();
+inhalt.append(el("div", "kopf", undefined, titel, uebersicht, zu), rumpf);
+dialog.dataset.zu = "abnzu"; dialog.append(inhalt);
 $("bestaetigung").before(dialog);                 // Rückfragen und «Verbindung verloren» liegen darüber
 $("verlust").before(dialog);
-$("kopfzeile").append(leiste);
+dialogAnmelden(dialog);
+$("stapel").append(leiste);
+const karteninhalt = el("div");
+karte.append(el("div", "kopf", undefined, el("h2", "", "Abnahme"), knopf("Tests öffnen", () => oeffnen(null), "weiss")), karteninhalt);
 $("v-einstellungen").querySelector(".tile").after(karte);
+klappbar(karte);
 if ($("gkexport") && !$("gkexport").querySelector('[href="/karte/export.pdf"]')) {
   const a = el("a", "pille", "PDF mit Massen"); a.href = "/karte/export.pdf"; $("gkexport").prepend(a);
 }
@@ -54,11 +63,10 @@ function karteZeigen() {
   if (!liste) return;
   const p = liste.tests.filter(t => t.primaer), gut = p.filter(t => t.stand === "erfuellt").length;
   const balken = el("div", "abnbalken", undefined, el("i")); balken.firstChild.style.width = 100 * gut / p.length + "%";
-  const kopf = el("div", "kopf", undefined, el("h2", "", "Abnahme"), knopf("Tests öffnen", () => oeffnen(null), "weiss"));
-  karte.replaceChildren(kopf, el("div", "", gut + " von " + p.length + " Primärzielen erfüllt"), balken,
+  karteninhalt.replaceChildren(el("div", "", gut + " von " + p.length + " Primärzielen erfüllt"), balken,
     klein("Führt durch alle " + liste.tests.length + " Tests aus dem Pflichtenheft, misst mit und schreibt das Testprotokoll."));
   if (status && status.ausschalten) {
-    karte.append(el("div", "pillen", undefined, knopf("Fahrzeug ausschalten", () => system("ausschalten")), knopf("Neu starten", () => system("neustart"))),
+    karteninhalt.append(el("div", "pillen", undefined, knopf("Fahrzeug ausschalten", () => system("ausschalten")), knopf("Neu starten", () => system("neustart"))),
       klein("Ausschalten, bevor der Akku getrennt wird. Das schont die Speicherkarte."));
   }
 }
@@ -73,18 +81,17 @@ async function system(aktion) {
 let offen = null, bloecke = {}, entwurf = {};      // offen: null = Übersicht, sonst die Nummer des Tests
 function oeffnen(test) {
   loslassen();
-  offen = test; bloecke = {}; inhalt.replaceChildren(); entwurf = {};
+  offen = test; bloecke = {}; rumpf.replaceChildren(); entwurf = {}; titel.textContent = "Abnahme"; uebersicht.hidden = !test;
   dialog.hidden = false; inhalt.scrollTop = 0;
   return laden();
 }
 function schliessen() { dialog.hidden = true; }
-dialog.addEventListener("pointerdown", e => { if (e.target === dialog) schliessen(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !dialog.hidden && $("bestaetigung").hidden) schliessen(); });
 
 /* Ein Block wird nur neu gebaut, wenn sich seine Daten geändert haben, und nie, während jemand darin tippt. */
 function block(name, daten, bauen) {
   let b = bloecke[name];
-  if (!b) { b = bloecke[name] = {el: el("div"), stand: null}; inhalt.append(b.el); }
+  if (!b) { b = bloecke[name] = {el: el("div"), stand: null}; rumpf.append(b.el); }
   const stand = JSON.stringify(daten), a = document.activeElement;
   if (stand === b.stand || (b.stand !== null && a && a.matches("input, textarea") && b.el.contains(a))) return;
   b.stand = stand;
@@ -94,17 +101,13 @@ function block(name, daten, bauen) {
 let ladeNr = 0;
 async function laden() {
   const test = offen, nr = ++ladeNr, d = await abnHolen(test);
-  if (!d) { if (!dialog.hidden && !inhalt.children.length) inhalt.append(klein("Keine Verbindung."), knopf("Schliessen", schliessen)); return; }
+  if (!d) { if (!dialog.hidden && !rumpf.children.length) rumpf.append(klein("Keine Verbindung. Schliessen und nochmals öffnen.")); return; }
   if (!test) { liste = d; karteZeigen(); }
   if (nr !== ladeNr || test !== offen || dialog.hidden) return;
-  if (!Object.keys(bloecke).length) inhalt.replaceChildren();
+  if (!Object.keys(bloecke).length) rumpf.replaceChildren();
   test ? testZeigen(d) : uebersichtZeigen(d);
 }
 
-function kopf(titel, zurueck) {
-  const x = knopf("Schliessen", schliessen);
-  return el("div", "kopf", undefined, el("h2", "", titel), zurueck ? knopf("Übersicht", () => oeffnen(null)) : "", x);
-}
 let feldFertig = Promise.resolve();               // Knöpfe warten darauf, bis die letzte Eingabe gespeichert ist
 function eingabe(id, titel, wert, beispiel, zahl, sichern) {
   const i = el("input", "eingabe"); i.id = id; i.value = wert ?? ""; i.placeholder = beispiel || ""; i.autocomplete = "off"; i.maxLength = 120;
@@ -117,7 +120,7 @@ function eingabe(id, titel, wert, beispiel, zahl, sichern) {
 
 // ---------- Übersicht ----------
 function uebersichtZeigen(d) {
-  block("kopf", 0, () => [kopf("Abnahme"), klein("Tests aus dem Pflichtenheft. «Fertig» ist das Projekt, wenn alle Primärziele erfüllt sind und alle vier zustimmen.")]);
+  block("kopf", 0, () => [klein("Tests aus dem Pflichtenheft. «Fertig» ist das Projekt, wenn alle Primärziele erfüllt sind und alle vier zustimmen.")]);
   block("person", d.kopf, () => el("div", "abnfelder", undefined,
     eingabe("abnpruefer", "Durchgeführt von", d.kopf.pruefer, "Kürzel", false, w => abnSenden("kopf", {pruefer: w})),
     eingabe("abnort", "Ort", d.kopf.ort, "z. B. Werkstatt", false, w => abnSenden("kopf", {ort: w}))));
@@ -156,7 +159,8 @@ async function tun(aktion, daten) {
 
 // ---------- Ein Test ----------
 function testZeigen(d) {
-  block("kopf", 0, () => [kopf(d.id + " " + d.titel, true), klein((d.primaer ? "Primärziel" : "Sekundärziel") + ", " + d.methode), el("p", "", d.vorgehen),
+  titel.textContent = d.id + " " + d.titel;
+  block("kopf", 0, () => [klein((d.primaer ? "Primärziel" : "Sekundärziel") + ", " + d.methode), el("p", "", d.vorgehen),
     ...d.hinweise.map(klein)]);
   block("start", [d.aktiv, d.fahrt, !!d.ergebnis], () => el("div", "pillen", undefined,
     d.aktiv ? (d.fahrt ? knopf("Zum Fahren", () => { schliessen(); tabWechseln("fahren"); }, "weiss") : "") : knopf("Test starten", () => tun("start", {art: geraeteart()}), "weiss"),
@@ -274,7 +278,7 @@ $("notstopp").addEventListener("click", verbinden, true);
 let leisteStand = "";
 function leisteZeigen() {
   const a = status && status.abnahme, weg = Date.now() < getrenntBis;
-  const zeigen = !!(a && a.test && ((a.fahrt && dialog.hidden && !status.anderes_geraet) || weg));
+  const zeigen = !!(a && a.test && ((a.fahrt && dialog.hidden && tab === "fahren" && !status.anderes_geraet) || weg));
   const stand = zeigen ? JSON.stringify([a.test, a.fertig, a.von, a.naechstes, a.wert, a.haken, a.trennen, a.beschaeftigt, weg]) : "";
   if (stand === leisteStand) return;
   leisteStand = stand;
@@ -283,7 +287,7 @@ function leisteZeigen() {
   if (zeigen) {
     const text = weg ? "Verbindung getrennt. Der Not-Stopp wirkt weiter."
       : a.beschaeftigt || (a.naechstes ? "Als Nächstes: " + a.naechstes + (a.wert ? " (" + a.wert + ")" : "") : "Alle Punkte sind erfüllt. Jetzt abschliessen.");
-    const teile = [el("div", "", undefined, el("b", "", a.test + " " + a.titel + ", " + a.fertig + " von " + a.von), el("span", "", text))];
+    const teile = [el("span", "", undefined, el("b", "", a.test + " " + a.titel + ", " + a.fertig + " von " + a.von), el("span", "", text))];
     if (weg) teile.push(knopf("Verbinden", verbinden, "weiss"));
     else {
       if (a.trennen && !window.FERN_LAEUFT) teile.push(knopf("Trennen", trennen));
@@ -292,7 +296,7 @@ function leisteZeigen() {
     }
     leiste.replaceChildren(...teile);
   }
-  kopfhoehe();
+  hinweisLage();
 }
 
 // ---------- Takt ----------

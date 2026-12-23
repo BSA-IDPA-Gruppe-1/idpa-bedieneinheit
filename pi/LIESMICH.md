@@ -163,7 +163,7 @@ Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/
 # Abnahme und neuster Stand (23.12.2026)
 
 `abnahme.sh` bringt den ganzen neusten Stand auf den Pi. Fehlen «Flüssiger fahren» oder «Automation» noch, kommen
-sie gleich mit, `fluessig.sh` und `automation.sh` braucht es dann nicht mehr. Das Skript baut alles zuerst in einer
+sie gleich mit, `fluessig.sh`, `automation.sh` und `erkundung.sh` braucht es dann nicht mehr. Das Skript baut alles zuerst in einer
 Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Dateien. Passt etwas nicht, ändert es nichts.
 
 **Neu:**
@@ -172,6 +172,11 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
 - **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.
 - **Rückkehr (F02):** fährt mit dem LiDAR denselben Weg rückwärts zurück, ohne zu wenden. Kommt die Verbindung wieder,
   fährt es weiter, bis jemand übernimmt.
+- **Raum selbst erfassen, Version 2** (`erkundung.py`, unverändert aus dem Zweig `erkundung-2`): misst die LiDAR-Ausrichtung
+  selbst ein, zählt Abstände ab der Kameraspitze. Neu im Zusammenspiel: Reisst die Verbindung ab und ist F02 eingeschaltet,
+  oder wird der Akku tief, endet die Erfassung und das Fahrzeug fährt heim.
+- **Warnung bei verdrehtem LiDAR** ab 15°, auch beim Fahren von Hand.
+- **Neue Bedienoberfläche**, vor allem auf dem Handy (nächster Abschnitt).
 - **Zuverlässigkeit (NF05):** Neustart nach Absturz, Taktwächter für die Regler, Betriebsbuch, «Fahrzeug ausschalten».
 - **Videos (F08)** zusätzlich als MP4. **Kamera (F06)** belichtet im Dunkeln länger. **LiDAR (NF09)** mit Korrektur aus dem Massbandvergleich.
 
@@ -189,8 +194,30 @@ einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starte
 **Danach:**
 1. Aufgebockt: vorwärts, rückwärts, drehen, Not-Stopp.
 2. Abstand LiDAR-Mitte bis Kameraspitze und bis Heck messen, unter System > Kollisionsschutz eintragen.
-3. Am Boden den Knopf «Zurück zum Startpunkt» üben. Erst danach «Rückkehr bei Signalverlust» einschalten:
+3. LiDAR-Ausrichtung einmessen: «Raum selbst erfassen» starten, es fährt zuerst 20 cm vor und zurück. Nur in Räumen ohne Treppe.
+4. Am Boden den Knopf «Zurück zum Startpunkt» üben. Erst danach «Rückkehr bei Signalverlust» einschalten:
    Ohne Verbindung wirkt der Not-Stopp in der App nicht.
-4. System > Abnahme.
+5. System > Abnahme.
 
 `abnahme_einbau.py` enthält nur die Anschlüsse in `fahrzeug.py`. Pins, Drehrichtung und Kamera-Mitte des Pi bleiben.
+
+# Neue Bedienoberfläche, vor allem Handy (23.12.2026), nur in der Simulation getestet
+
+Geändert sind nur `app.js`, `app.css` und `index.html`. `fahrzeug.py` und das Fahren (Sendetakt, Watchdog) bleiben gleich.
+
+- **Handy hoch:** Bild, Freigabe, Joystick, Tempo, Foto, Video und Marke passen ohne Scrollen auf den Bildschirm.
+  Seltene Funktionen liegen im Blatt «Mehr», alle Messwerte im Blatt «Fahrzeugstatus» (Zustand oben links antippen).
+  Blätter schliessen durch Herunterziehen, Tippen daneben oder das Kreuz. Der Not-Stopp bleibt immer frei.
+- **Handy quer:** Bild über den ganzen Bildschirm, Joystick links, Knöpfe rechts, Bereiche über den Menüknopf.
+- **System:** Karten auf dem Handy zuklappbar.
+- **Drehen des Handys beim Fahren** hält das Fahrzeug an, weil der Joystick danach an anderer Stelle liegt.
+- **Flüssiger:** Es wird nur neu gezeichnet, was sich ändert. Gemessen in Chrome mit 4× gebremstem Prozessor, 390×664:
+  Rechenzeit beim Fahren 867 auf 378 ms pro Sekunde, Ansicht LiDAR 42 auf 60 Bilder pro Sekunde.
+
+Kommt mit `abnahme.sh` (siehe oben) auf den Pi. Nur die Oberfläche ohne den Rest bringt `handy.sh` aus dem Zweig `handy-ui`.
+
+Fernmodus-Seite nach einer Änderung an den drei Dateien neu bauen: `python3 pi/fernseite_bauen.py index.html pi index.html`.
+Testseite: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/handy/
+
+Für neue Karten und Dialoge in `app.js`: `klappbar(karte)` macht eine Karte im Bereich System zuklappbar,
+`dialogAnmelden(schleier)` meldet einen später eingesetzten Dialog an. Leisten gehören als `.leiste` in `#stapel`.

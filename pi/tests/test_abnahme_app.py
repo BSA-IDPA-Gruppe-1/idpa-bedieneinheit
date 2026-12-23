@@ -1,13 +1,15 @@
 """Abnahme in der App: Karte, Übersicht, Test führen, Testleiste, Verbindung trennen (F02), Fotos, Protokoll. Nur --sim.
-Aufruf: python3 tests/test_abnahme_app.py [handy|tablet|laptop]   ohne Angabe laufen alle gleichzeitig."""
+Aufruf: python3 tests/test_abnahme_app.py [handy|handy_quer|tablet|laptop]   ohne Angabe laufen alle gleichzeitig."""
 import json,os,subprocess,sys,tempfile,threading,time,urllib.request
 from pathlib import Path
-GERAETE={"handy":(390,844,True),"tablet":(1180,820,True),"laptop":(1366,768,False)}
+GERAETE={"handy":(390,844,True),"handy_quer":(844,390,True),"tablet":(1180,820,True),"laptop":(1366,768,False)}
 if len(sys.argv)<2:
     ps=[subprocess.Popen([sys.executable,__file__,t],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) for t in GERAETE]
     aus=[p.communicate()[0] for p in ps]; print("".join(aus)); sys.exit(any(p.returncode for p in ps))
 from playwright.sync_api import sync_playwright
 from PIL import Image
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from bedienung import aufklappen
 NAME=sys.argv[1]; w,h,touch=GERAETE[NAME]
 PROJ=Path(__file__).resolve().parents[1]; AUS=Path(__file__).resolve().parent/"ausgabe"; AUS.mkdir(exist_ok=True)
 PORT=8110+list(GERAETE).index(NAME); B=f"http://127.0.0.1:{PORT}"; fehler=[]
@@ -36,8 +38,8 @@ try:
         pg.goto(B); pg.locator("#startcheck").wait_for(state="visible",timeout=8000); pg.locator("label[for='checkregler']").click(); tippen(pg,"#checkfertig"); pg.wait_for_timeout(300)
         if not pg.evaluate("!!window.abnahme"):       # solange app.js die Datei noch nicht selbst lädt
             pg.add_style_tag(path=str(PROJ/"static"/"abnahme.css")); pg.add_script_tag(path=str(PROJ/"static"/"abnahme.js"))
-        pruef("Gerät erkannt",pg.evaluate("abnahme.geraeteart()")=={"laptop":"computer"}.get(NAME,NAME),pg.evaluate("abnahme.geraeteart()"))
-        pg.evaluate("tabWechseln('einstellungen')"); pg.locator("#abnkarte .kopf").wait_for(timeout=4000); pruef("Karte im Bereich System","0 von 13 Primärzielen" in pg.locator("#abnkarte").inner_text()); bild(pg,"1_karte")
+        pruef("Gerät erkannt",pg.evaluate("abnahme.geraeteart()")=={"laptop":"computer","handy_quer":"handy"}.get(NAME,NAME),pg.evaluate("abnahme.geraeteart()"))
+        pg.evaluate("tabWechseln('einstellungen')"); pg.locator("#abnkarte .kopf").wait_for(timeout=4000); aufklappen(pg); pg.locator("#abnkarte .abnbalken").wait_for(timeout=4000); pruef("Karte im Bereich System","0 von 13 Primärzielen" in pg.locator("#abnkarte").inner_text()); bild(pg,"1_karte")
         tippen(pg,"#abnkarte .pille.weiss"); pg.locator("#abn .abntest").first.wait_for(); pruef("Übersicht mit 19 Tests",pg.locator("#abn .abntest").count()==19); messen(pg,"Übersicht"); bild(pg,"2_uebersicht")
         pg.fill("#abnpruefer","T1"); pg.fill("#abnort","Testraum"); pg.keyboard.press("Enter"); pg.wait_for_timeout(500); pruef("Kopf gespeichert",ansicht()["kopf"]=={"pruefer":"T1","ort":"Testraum"},ansicht()["kopf"])
         # NF02: Felder, Haken, Foto, Abschluss
@@ -47,12 +49,12 @@ try:
         foto=Path(heim)/"handy.jpg"; ex=Image.Exif(); ex[0x0112]=6; Image.effect_noise((3000,2000),60).convert("RGB").save(foto,"JPEG",quality=90,exif=ex); pg.locator("#abn input[type=file]").set_input_files(str(foto)); pg.locator(".abnfotos img").first.wait_for(timeout=15000)
         n=ansicht("NF02")["fotos"][0]; q=Path(heim)/"erkundung"/"abnahme"; q=next(q.rglob(n)); im=Image.open(q); pruef("Foto verkleinert und richtig gedreht",im.size==(1067,1600),f"{im.size}, {q.stat().st_size//1024} kB")
         messen(pg,"Test"); bild(pg,"3_test"); pg.evaluate("document.querySelector('#abn .dialog').scrollTop=1e5"); pg.wait_for_timeout(300); bild(pg,"4_test_unten")
-        pg.locator("#abn >> text='Erfüllt'").last.click(); pg.locator("#bestaetigung").wait_for(state="visible"); pruef("Offene Punkte: Rückfrage liegt obenauf",pg.evaluate("(()=>{const b=document.getElementById('bestja').getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2).id})()")=="bestja"); tippen(pg,"#bestnein")
+        pg.locator("#abn >> text='Erfüllt'").last.click(); pg.locator("#bestaetigung").wait_for(state="visible"); pg.wait_for_timeout(500); pruef("Offene Punkte: Rückfrage liegt obenauf",pg.evaluate("(()=>{const b=document.getElementById('bestja').getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2).id})()")=="bestja"); tippen(pg,"#bestnein")
         pg.locator("#abn >> text='Nicht erfüllt'").last.click(); pg.wait_for_timeout(500); pruef("Nicht erfüllt braucht eine Begründung",ansicht("NF02")["ergebnis"] is None and "begründen" in pg.locator("#hinweis").inner_text(),pg.locator("#hinweis").inner_text())
         pg.fill("#abnbemerkung","Höhe mit Kamera 21 cm"); pg.locator("#abn >> text='Nicht erfüllt'").last.click(); pg.locator("[data-test=NF02] .etikett.fehler").wait_for(timeout=4000); e=ansicht("NF02")["ergebnis"]; pruef("Ergebnis im Protokoll",e["erfuellt"] is False and e["bemerkung"]=="Höhe mit Kamera 21 cm" and e["messwert"].startswith("27,5"),e["messwert"])
         # F01: Testleiste beim Fahren
         tippen(pg,"[data-test=F01]"); pg.locator("text=Test starten").click(); pg.locator("text=Zum Fahren").click(); pg.locator("#abnleiste").wait_for(state="visible"); pg.wait_for_timeout(400); pruef("Testleiste zeigt den nächsten Schritt","F01 Fernsteuerung" in pg.locator("#abnleiste").inner_text() and "Als Nächstes" in pg.locator("#abnleiste").inner_text(),pg.locator("#abnleiste").inner_text().replace("\n"," | "))
-        r=pg.evaluate("""()=>{const l=document.getElementById('abnleiste').getBoundingClientRect(),n=document.getElementById('notstopp').getBoundingClientRect(),v=document.getElementById('v-fahren').getBoundingClientRect();return {ueber:l.bottom<=v.top+1,frei:l.top>=n.bottom-1||l.right<=n.left,rand:l.left>=0&&l.right<=innerWidth}}"""); pruef("Leiste verdeckt nichts",all(r.values()),r); bild(pg,"5_leiste")
+        r=pg.evaluate("""()=>{const l=document.getElementById('abnleiste').getBoundingClientRect(),n=document.getElementById('notstopp').getBoundingClientRect(),j=['#joy','#ffreigabe','#fbanner'].map(s=>document.querySelector(s)).filter(e=>e&&e.offsetParent).map(e=>e.getBoundingClientRect());return {frei:l.top>=n.bottom-1||l.right<=n.left||l.left>=n.right,steuerung:j.every(q=>l.bottom<=q.top||l.top>=q.bottom||l.right<=q.left||l.left>=q.right),rand:l.left>=0&&l.right<=innerWidth}}"""); pruef("Leiste verdeckt nichts",all(r.values()),r); bild(pg,"5_leiste")
         pg.evaluate("senden('/api/freigabe',{ohne_schutz:true})"); pg.wait_for_timeout(300)
         art=pg.evaluate("abnahme.geraeteart()"); pg.evaluate("(async()=>{for(let i=0;i<14;i++){await senden('/api/fahren',{x:0,y:0.6,seq:++seq,neu:true});await pause(90)} await senden('/api/fahren',{richtung:'stopp',seq:++seq})})()"); pg.wait_for_timeout(700)
         s=[x for x in ansicht("F01")["schritte"] if x["id"]==f"{art}_vor"]; pruef("Fahrbefehl zählt für dieses Gerät",art=="computer" or (s and s[0]["stand"]!="offen"),s)
@@ -64,7 +66,7 @@ try:
         # Protokoll, Ausschalten
         pg.evaluate("abnahme.oeffnen(null)"); pg.locator("#abn >> text='Excel (CSV)'").wait_for()
         with pg.expect_download() as d: pg.locator("#abn >> text='Excel (CSV)'").click()
-        pruef("Protokoll laden","NF02" in Path(d.value.path()).read_text(encoding="utf-8-sig"),d.value.suggested_filename); pg.locator("#abn >> text=Schliessen").first.click()
+        pruef("Protokoll laden","NF02" in Path(d.value.path()).read_text(encoding="utf-8-sig"),d.value.suggested_filename); tippen(pg,"#abnzu")
         pg.evaluate("tabWechseln('einstellungen')"); pg.locator("#abnkarte >> text=Fahrzeug ausschalten").click(); tippen(pg,"#bestja"); pg.wait_for_timeout(500); pruef("Ausschalten (Simulation)","fährt herunter" in json.loads(hol("/api/status"))["meldung"])
         pruef("Keine Fehler in der Konsole",not [m for m in meldungen if "Verbindung für den Test" not in m and "ERR_ABORTED" not in m and "status of 400" not in m],meldungen[:3]); br.close()
 finally: proc.terminate(); proc.wait()

@@ -23,7 +23,7 @@ def boden():
     while an[0]:
         time.sleep(0.01); neu=tuple(s.spur_pose)
         if neu==alt: continue
-        if neu==(0.0,0.0,0.0): alt=neu; continue
+        if neu==(0.0,0.0,0.0) or (math.hypot(*neu[:2])<40 and abs(neu[2])<0.06 and (math.dist(alt[:2],neu[:2])>60 or abs(neu[2]-alt[2])>0.12)): alt=neu; continue    # neuer Startpunkt, auch wenn die Null verpasst wurde
         dx,dy,da=f.pose_differenz(alt,neu); alt=neu
         wahr[2]+=DREH[0]*math.degrees(da)/A.faktor_dreh; r=math.radians(wahr[2])
         wahr[0]+=WEG[0]/A.faktor_weg*dy*math.sin(r)/1000; wahr[1]+=WEG[0]/A.faktor_weg*dy*math.cos(r)/1000; f.SimQuelle.standort=tuple(wahr)
