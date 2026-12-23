@@ -43,30 +43,36 @@
   <symbol id="i-erkunden" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12 18.400 5.600"/></symbol>
   <symbol id="i-heim" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/></symbol>
   <symbol id="i-kreuz" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></symbol>
+  <symbol id="i-mehr" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-zu" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-hilfe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.500 9.300a2.600 2.600 0 1 1 3.700 2.400c-.8.400-1.200 1-1.200 1.900M12 16.700v.1"/></symbol>
 </svg>
 <div id="app">
 <header id="kopfzeile">
+  <button class="rund" id="menuknopf" aria-label="Bereiche" title="Bereiche" aria-expanded="false" aria-controls="reiter"><svg class="s"><use href="#i-menu"/></svg></button>
   <div class="logo"><span class="logobild"><svg class="s"><use href="#i-logo"/></svg></span><span class="marke-text"><b>Erkundungsfahrzeug</b><small id="simzeile"></small></span></div>
   <span class="chip" id="chipzustand"><i class="dot" id="zustandpunkt"></i><b id="zustandtext">Verbinde</b></span>
-  <div id="statusleiste" role="status" tabindex="0" aria-label="Fahrzeugstatus">
+  <div id="statusleiste" role="button" tabindex="0" aria-label="Fahrzeugstatus, antippen zeigt alle Werte" aria-haspopup="dialog">
     <span class="st" id="st-verb"><span id="punkt"></span><span id="verbindung">keine Verbindung</span></span>
-    <span class="st" id="st-lat">Latenz –</span>
-    <span class="st" id="st-wlan">WLAN –</span>
-    <span class="st" id="st-cpu">CPU –</span>
-    <span class="st st-b" id="st-sp">Speicher –</span>
-    <span class="st st-b" id="st-auf">Keine Aufnahme</span>
-    <span class="st st-b" id="st-akku" title="Geschätzt, kein Messwert">Akku –</span>
-    <span id="st-mehr">mehr</span>
+    <span class="st" id="st-lat"><i>Latenz </i><b>–</b></span>
+    <span class="st" id="st-wlan"><svg class="wlanbild" viewBox="0 0 17 12" aria-hidden="true"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="4.600" y="5.500" width="3" height="6.500" rx="1"/><rect x="9.200" y="3" width="3" height="9" rx="1"/><rect x="13.800" y="0" width="3" height="12" rx="1"/></svg><i>WLAN </i><b>–</b></span>
+    <span class="st" id="st-cpu"><i>CPU </i><b>–</b></span>
+    <span class="st st-b" id="st-sp"><i>Speicher </i><b>–</b></span>
+    <span class="st st-b" id="st-auf"><b>Keine Aufnahme</b></span>
+    <span class="st st-b" id="st-akku" title="Geschätzt, kein Messwert"><svg class="akkubild" viewBox="0 0 24 12" aria-hidden="true"><rect class="rahmen" x=".6" y=".6" width="20" height="10.800" rx="3"/><rect class="stand" x="2.400" y="2.400" width="16.400" height="7.200" rx="1.500"/><path d="M22.400 4v4" /></svg><i>Akku </i><b>–</b></span>
+    <span id="st-mehr" aria-hidden="true"><svg class="s"><use href="#i-rechts"/></svg></span>
   </div>
   <div class="rechts">
-    <button class="rund" id="fvoll" aria-label="Vollbild" title="Vollbild"><svg class="s"><use href="#i-voll"/></svg></button>
-    <button class="rund" id="hilfe" aria-label="Hilfe" title="Hilfe"><b>?</b></button>
+    <button class="rund" id="fvoll" aria-label="Vollbild" title="Vollbild"><svg class="s"><use href="#i-voll"/></svg><span class="wort"><span class="kurz">Vollbild</span><span class="lang">Vollbild</span></span></button>
+    <button class="rund" id="hilfe" aria-label="Hilfe" title="Hilfe"><svg class="s"><use href="#i-hilfe"/></svg><span class="wort"><span class="kurz">Hilfe</span><span class="lang">Hilfe</span></span></button>
     <button id="notstopp" title="Esc">Not-Stopp</button>
   </div>
   <p id="warnzeile" hidden></p>
 </header>
 
 <nav aria-label="Bereiche" id="reiter">
+  <i id="reitermarke" aria-hidden="true"></i>
   <button data-tab="fahren"><svg class="s"><use href="#i-fahren"/></svg><span>Fahren</span></button>
   <button data-tab="kamera"><svg class="s"><use href="#i-foto"/></svg><span>Kamera</span></button>
   <button data-tab="lidar"><svg class="s"><use href="#i-lidar"/></svg><span>LiDAR</span></button>
@@ -81,8 +87,9 @@
       <div class="stage" id="fstage">
         <div id="fbildbereich">
           <div id="fflaeche" aria-label="Kamerabild, ziehen richtet die Kamera aus">
-            <img id="fbild" alt="Livebild" hidden>
+            <canvas class="standbild" id="fstand" aria-hidden="true" hidden></canvas>
             <div id="fkeinbild">Livebild nicht verfügbar. Fahren ist trotzdem möglich.</div>
+            <img id="fbild" alt="Livebild" hidden>
           </div>
           <div id="gitter" hidden></div>
           <div id="fadenkreuz" hidden></div>
@@ -124,27 +131,29 @@
           </div>
           <div class="tempobox" title="Tempolimit">
             <button id="ftempominus" aria-label="Tempo tiefer" title="Tempo tiefer"><svg class="s"><use href="#i-minus"/></svg></button>
-            <b id="ftempo">–</b>
             <button id="ftempoplus" aria-label="Tempo höher" title="Tempo höher"><svg class="s"><use href="#i-plus"/></svg></button>
+            <b id="ftempo">–</b>
           </div>
-          <button class="rund" id="fart" aria-label="Steuerkreuz statt Joystick" title="Steuerkreuz statt Joystick" aria-pressed="false"><svg class="s"><use href="#i-kreuz"/></svg></button>
+          <button class="rund akt" id="fart" aria-label="Steuerkreuz statt Joystick" title="Steuerkreuz statt Joystick" aria-pressed="false"><svg class="s"><use href="#i-kreuz"/></svg><span class="wort"><span class="kurz">Kreuz</span><span class="lang">Steuerkreuz</span></span></button>
           <div id="faktionen">
-            <button class="rund" id="ffoto" aria-label="Foto" title="Foto"><svg class="s"><use href="#i-foto"/></svg></button>
-            <button class="rund" id="fvideo" aria-label="Video" title="Video"><svg class="s"><use href="#i-video"/></svg></button>
-            <button class="rund" id="fmark" aria-label="Markierung setzen" title="Markierung setzen"><svg class="s"><use href="#i-mark"/></svg></button>
-            <button class="rund" id="fnacht" aria-label="Nachtmodus" title="Nachtmodus" aria-pressed="false"><svg class="s"><use href="#i-sonne"/></svg></button>
-            <button class="rund" id="feinbl" aria-label="Einblendungen" title="Einblendungen" aria-haspopup="true" aria-expanded="false"><svg class="s"><use href="#i-ebenen"/></svg></button>
-            <button class="rund" id="fhindernis" aria-label="Hindernismodus" title="Hindernismodus" aria-pressed="false" disabled><svg class="s"><use href="#i-huerde"/></svg></button>
-            <button class="rund" id="fstart" aria-label="Startpunkt setzen" title="Startpunkt setzen"><svg class="s"><use href="#i-start"/></svg></button>
-            <button class="rund" id="fzurueck" aria-label="Zurück zum Startpunkt" title="Zurück zum Startpunkt" aria-pressed="false" disabled><svg class="s"><use href="#i-heim"/></svg></button>
-            <button class="rund" id="ferkunden" aria-label="Raum selbst erfassen" title="Raum selbst erfassen" aria-pressed="false" disabled><svg class="s"><use href="#i-erkunden"/></svg></button>
+            <button class="rund akt" id="ffoto" aria-label="Foto" title="Foto"><svg class="s"><use href="#i-foto"/></svg><span class="wort"><span class="kurz">Foto</span><span class="lang">Foto</span></span></button>
+            <button class="rund akt" id="fvideo" aria-label="Video" title="Video"><svg class="s"><use href="#i-video"/></svg><span class="wort"><span class="kurz">Video</span><span class="lang">Video</span></span></button>
+            <button class="rund akt" id="fmark" aria-label="Markierung setzen" title="Markierung setzen"><svg class="s"><use href="#i-mark"/></svg><span class="wort"><span class="kurz">Marke</span><span class="lang">Markierung</span></span></button>
+            <button class="rund akt" id="fnacht" aria-label="Nachtmodus" title="Nachtmodus" aria-pressed="false"><svg class="s"><use href="#i-sonne"/></svg><span class="wort"><span class="kurz">Nacht</span><span class="lang">Nachtmodus</span></span></button>
+            <button class="rund akt" id="feinbl" aria-label="Einblendungen" title="Einblendungen" aria-haspopup="true" aria-expanded="false"><svg class="s"><use href="#i-ebenen"/></svg><span class="wort"><span class="kurz">Anzeige</span><span class="lang">Einblendungen</span></span></button>
+            <button class="rund akt" id="fhindernis" aria-label="Hindernismodus" title="Hindernismodus" aria-pressed="false" disabled><svg class="s"><use href="#i-huerde"/></svg><span class="wort"><span class="kurz">Hindernis</span><span class="lang">Hindernismodus</span></span></button>
+            <button class="rund akt" id="fstart" aria-label="Startpunkt setzen" title="Startpunkt setzen"><svg class="s"><use href="#i-start"/></svg><span class="wort"><span class="kurz">Start</span><span class="lang">Startpunkt setzen</span></span></button>
+            <button class="rund akt" id="fzurueck" aria-label="Zurück zum Startpunkt" title="Zurück zum Startpunkt" aria-pressed="false" disabled><svg class="s"><use href="#i-heim"/></svg><span class="wort"><span class="kurz">Zurück</span><span class="lang">Zurück zum Start</span></span></button>
+            <button class="rund akt" id="ferkunden" aria-label="Raum selbst erfassen" title="Raum selbst erfassen" aria-pressed="false" disabled><svg class="s"><use href="#i-erkunden"/></svg><span class="wort"><span class="kurz">Raum</span><span class="lang">Raum erfassen</span></span></button>
             <div id="einblmenu" hidden>
               <label class="umschalter" for="ffokus"><span>Fokusrahmen</span><input type="checkbox" class="schalter" id="ffokus"></label>
               <label class="umschalter" for="fgitter"><span>Raster</span><input type="checkbox" class="schalter" id="fgitter"></label>
               <label class="umschalter" for="fkreuz"><span>Fadenkreuz</span><input type="checkbox" class="schalter" id="fkreuz"></label>
               <label class="umschalter" for="fbogenein"><span>Abstandsbogen</span><input type="checkbox" class="schalter" id="fbogenein"></label>
+              <label class="umschalter nurhandy" for="fradarein"><span>Radar im Bild</span><input type="checkbox" class="schalter" id="fradarein"></label>
             </div>
           </div>
+          <button class="rund akt" id="fmehr" aria-label="Weitere Funktionen" title="Weitere Funktionen" aria-haspopup="dialog"><svg class="s"><use href="#i-mehr"/></svg><span class="wort"><span class="kurz">Mehr</span><span class="lang">Mehr</span></span></button>
         </div>
         <div class="kpad" id="kpad">
           <div id="kjoy" role="application" aria-label="Kamera-Joystick: gedrückt halten und ziehen schwenkt und neigt die Kamera" title="Kamera ausrichten: ziehen und halten"><div id="kknauf"></div><span>Kamera</span></div>
@@ -157,21 +166,21 @@
       <div class="tile" id="fabstand">
         <small class="label">Abstand<span class="lang"> vorne</span></small>
         <b class="big" id="fabstandwert">–</b>
-        <div class="gauge" id="fskala"><i id="fzeiger" hidden></i></div>
+        <div class="gauge" id="fskala"><span id="fzeiger" hidden><i></i></span></div>
         <div class="kv skala"><span>0</span><span>1 m</span><span>2 m</span></div>
         <div class="state" id="fabstandtext">–</div>
       </div>
       <div class="tile" id="fradarkachel">
-        <div class="kv"><span class="label" style="white-space:nowrap">Radar 3 m</span><span class="klein" style="white-space:nowrap">LiDAR öffnen</span></div>
-        <canvas id="miniradar" width="288" height="288" role="button" tabindex="0" aria-label="Kleines Radar, Fahrtrichtung oben. Antippen öffnet den Bereich LiDAR."></canvas>
+        <div class="kv"><span class="label">Radar 3 m</span><span class="klein">LiDAR öffnen</span></div>
+        <div class="radarfeld"><i class="strahl" aria-hidden="true"><b></b></i><canvas id="miniradar" width="288" height="288" role="button" tabindex="0" aria-label="Kleines Radar, Fahrtrichtung oben. Antippen öffnet den Bereich LiDAR."></canvas></div>
       </div>
       <div class="tile" id="fantrieb">
-        <div class="label" style="margin-bottom:12px">Antrieb</div>
+        <div class="label">Antrieb</div>
         <div class="kv"><span>A1 links <b id="a1p">0 %</b></span><b id="a1">1500 µs</b></div>
         <div class="bspur"><i class="bfuell" id="a1b"></i></div>
-        <div class="kv" style="margin-top:14px"><span>A2 rechts <b id="a2p">0 %</b></span><b id="a2">1500 µs</b></div>
+        <div class="kv"><span>A2 rechts <b id="a2p">0 %</b></span><b id="a2">1500 µs</b></div>
         <div class="bspur"><i class="bfuell" id="a2b"></i></div>
-        <div class="kv" style="margin-top:14px"><span>Fahrzeit</span><b id="fahrzeit">0<span>:00</span></b></div>
+        <div class="kv"><span>Fahrzeit</span><b id="fahrzeit">0<span>:00</span></b></div>
         <div class="kv"><span>Betriebszeit</span><b id="betrieb">–</b></div>
         <div class="kv"><span>Akku (geschätzt)</span><b id="akku">–</b></div>
       </div>
@@ -181,26 +190,30 @@
   <section class="view zwei" id="v-kamera" hidden>
     <div class="stage">
       <div class="bildrahmen">
-        <img id="kbild" alt="Livebild" hidden>
-        <div class="keinbild" id="kkeinbild">Livebild nicht verfügbar</div>
-        <div class="ov hud" style="left:12px;top:12px"><span class="tag" id="ktag">–</span><span class="tag rot" id="rec" hidden></span></div>
-        <div class="ov hud" style="right:12px;top:12px"><span class="tag" id="kptz">S 0° · N 0°</span></div>
+        <div id="kflaeche" aria-label="Kamerabild, ziehen richtet die Kamera aus">
+          <canvas class="standbild" id="kstand" aria-hidden="true" hidden></canvas>
+          <div class="keinbild" id="kkeinbild">Livebild nicht verfügbar</div>
+          <img id="kbild" alt="Livebild" hidden>
+        </div>
+        <div class="ov hud obenlinks"><span class="tag" id="ktag">–</span><span class="tag rot" id="rec" hidden></span></div>
+        <div class="ov hud obenrechts"><span class="tag" id="kptz">S 0° · N 0°</span></div>
       </div>
     </div>
     <aside class="side">
+      <div class="tile knopfzeile">
+        <button class="pille" id="foto"><svg class="s"><use href="#i-foto"/></svg><span>Foto</span></button><button class="pille" id="video"><svg class="s"><use href="#i-video"/></svg><span>Video</span></button>
+        <p class="klein" id="ksim" hidden>Simulation: Das Testbild bleibt unverändert. Die Einstellungen wirken erst mit echter Kamera.</p>
+      </div>
       <div class="tile">
+        <div class="kopf"><h2>Ausrichten</h2><button class="pille" id="mitte">Kameramitte</button></div>
         <label for="schwenken">Schwenken <span id="schwenkenwert"></span></label>
         <input type="range" id="schwenken" min="-60" max="60" step="5" value="0">
         <label for="neigen">Neigen <span id="neigenwert"></span></label>
         <input type="range" id="neigen" min="-30" max="30" step="5" value="0">
-        <button class="pille" id="mitte" style="width:100%;margin-top:8px">Kameramitte</button>
+        <p class="klein">Im Bild ziehen richtet die Kamera ebenfalls aus.</p>
       </div>
       <div class="tile">
-        <div class="pillen" style="margin-top:0"><button class="pille" id="foto" style="flex:1">Foto</button><button class="pille" id="video" style="flex:1">Video</button></div>
-        <p class="klein" id="ksim" hidden>Simulation: Das Testbild bleibt unverändert. Die Einstellungen wirken erst mit echter Kamera.</p>
-      </div>
-      <div class="tile">
-        <div class="label">Bild</div>
+        <div class="kopf"><h2>Bild</h2></div>
         <label for="khell">Helligkeit <span id="khellw"></span></label>
         <div class="regler"><i class="marke"></i><input type="range" id="khell" min="-1" max="1" step="0.05"></div>
         <label for="kkontrast">Kontrast <span id="kkontrastw"></span></label>
@@ -213,10 +226,10 @@
         <button class="pille" id="kfokus" hidden>Fokus neu</button>
       </div>
       <div class="tile">
-        <div class="label" style="margin-bottom:8px">Livebild</div>
-        <div class="klein" style="margin-bottom:8px">Auflösung</div>
+        <div class="kopf"><h2>Livebild</h2></div>
+        <div class="feldname">Auflösung</div>
         <div class="wahl" id="kaufl" role="group" aria-label="Auflösung"></div>
-        <div class="klein" style="margin:12px 0 8px">Bildrate</div>
+        <div class="feldname">Bildrate</div>
         <div class="wahl" id="kfps" role="group" aria-label="Bildrate"></div>
         <label for="kqual">Qualität <span id="kqualw"></span></label>
         <div class="regler"><i class="marke"></i><input type="range" id="kqual" min="30" max="95" step="5"></div>
@@ -227,28 +240,40 @@
 
   <section class="view zwei" id="v-lidar" hidden>
     <div class="stage">
-      <canvas class="radar" id="grossradar" width="900" height="900"></canvas>
+      <div class="radarfeld gross"><i class="strahl" aria-hidden="true"><b></b></i><canvas class="radar" id="grossradar" width="900" height="900"></canvas></div>
       <div id="lidar3d" hidden></div>
       <div class="ov" id="leer3d" hidden></div>
-      <div class="ov hud" style="left:12px;top:12px"><span class="tag lidarinfo"></span><span class="tag" id="punktzahl">–</span><span class="tag" id="fpstag" title="Bilder pro Sekunde der Anzeige">– FPS</span></div>
-      <div class="ov hud" id="messanzeige" style="right:12px;top:12px" hidden><span class="tag" id="messtag">–</span></div>
-      <div class="ov hud" id="nahanzeige" style="left:50%;top:12px;transform:translateX(-50%)" hidden><span class="tag rot" id="nahtag">Hindernis</span></div>
+      <div class="ov hud obenlinks"><span class="tag lidarinfo"></span><span class="tag" id="punktzahl">–</span><span class="tag" id="fpstag" title="Bilder pro Sekunde der Anzeige">– FPS</span></div>
+      <div class="ov hud obenrechts" id="messanzeige" hidden><span class="tag" id="messtag">–</span></div>
+      <div class="ov hud" id="nahanzeige" hidden><span class="tag rot" id="nahtag">Hindernis</span></div>
       <div class="ov" id="farblegende" hidden><div class="klein" id="legendetitel">Abstand zum Fahrzeug</div><div class="balken"></div><div class="zeile"><span>0 m</span><span id="legendebis">5 m</span></div></div>
-      <div class="ov hud" id="hinweis3d" style="left:12px;bottom:12px" hidden><span class="tag">Höhe angenommen, 40 cm</span></div>
+      <div class="ov hud" id="hinweis3d" hidden><span class="tag">Höhe angenommen, 40 cm</span></div>
     </div>
     <aside class="side">
-      <div class="tile">
+      <div class="tile" id="nahkarte">
         <div class="label">Nächstes Hindernis</div>
         <b class="big" id="nahwert">–</b>
         <div class="state" id="nahtext">–</div>
-        <div class="zeile" style="margin-top:8px"><span>Abstand vorne</span><span id="vorne">–</span></div>
+        <div class="zeile"><span>Abstand vorne</span><span id="vorne">–</span></div>
+      </div>
+      <div class="tile" id="ansichtkarte">
+        <div class="kopf"><h2>Ansicht</h2></div>
+        <div class="wahlzeile">
+          <div class="wahl" id="kartenmodus" role="group" aria-label="Ansicht"><button data-k="live" class="aktiv">Live</button><button data-k="gesamt">Gesamtkarte</button></div>
+          <div class="wahl" id="darstellung" role="group" aria-label="Darstellung"><button data-d="2d" class="aktiv">2D</button><button data-d="3d">3D</button></div>
+        </div>
+        <div class="feldname">Reichweite</div>
+        <div class="wahl bereich" role="group" aria-label="Reichweite"><button data-m="1000">1 m</button><button data-m="2000">2 m</button><button data-m="5000" class="aktiv">5 m</button><button data-m="12000">12 m</button></div>
+        <div class="pillen zweier"><button class="pille" id="messen" aria-pressed="false">Abstand messen</button><button class="pille" id="hinfahren" aria-pressed="false">Hinfahren</button></div>
+        <p class="klein" id="hinhilfe" hidden>Punkt in der Karte antippen. Das Fahrzeug muss stehen und freigegeben sein.</p>
+        <div id="messfeld" hidden>
+          <p class="klein" id="messhilfe">Zwei Punkte in der Karte antippen.</p>
+          <div class="big" id="messwert">–</div>
+          <div class="pillen"><button class="pille weiss" id="messspeichern" disabled>Im Einsatz speichern</button></div>
+        </div>
       </div>
       <div class="tile">
-        <div class="label" style="margin-bottom:8px">Ansicht</div>
-        <div class="wahl" id="kartenmodus" role="group" aria-label="Ansicht"><button data-k="live" class="aktiv">Live</button><button data-k="gesamt">Gesamtkarte</button></div>
-        <div class="label" style="margin:12px 0 8px">Darstellung</div>
-        <div class="wahl" id="darstellung" role="group" aria-label="Darstellung"><button data-d="2d" class="aktiv">2D</button><button data-d="3d">3D</button></div>
-        <div class="label" style="margin:12px 0 0">Einblendungen</div>
+        <div class="kopf"><h2>Einblendungen</h2></div>
         <label class="umschalter" for="farbenein"><span>Regenbogenfarben</span><input type="checkbox" class="schalter" id="farbenein"></label>
         <label class="umschalter" for="spurein"><span>Fahrspur</span><input type="checkbox" class="schalter" id="spurein"></label>
         <div id="spurfeld" hidden>
@@ -259,18 +284,9 @@
         <div id="nahfeld" hidden>
           <div class="wahl" id="nahgrenze" role="group" aria-label="Grenze für Hindernisse"><button data-n="100">10 cm</button><button data-n="200" class="aktiv">20 cm</button><button data-n="300">30 cm</button><button data-n="500">50 cm</button></div>
         </div>
-        <div class="label" style="margin:12px 0 8px">Reichweite</div>
-        <div class="wahl bereich"><button data-m="1000">1 m</button><button data-m="2000">2 m</button><button data-m="5000" class="aktiv">5 m</button><button data-m="12000">12 m</button></div>
-        <div class="pillen"><button class="pille" id="messen" aria-pressed="false">Abstand messen</button><button class="pille" id="hinfahren" aria-pressed="false">Hinfahren</button></div>
-        <p class="klein" id="hinhilfe" hidden>Punkt in der Karte antippen. Das Fahrzeug muss stehen und freigegeben sein.</p>
-        <div id="messfeld" hidden>
-          <p class="klein" id="messhilfe">Zwei Punkte in der Karte antippen.</p>
-          <div class="big" id="messwert">–</div>
-          <div class="pillen"><button class="pille weiss" id="messspeichern" disabled>Im Einsatz speichern</button></div>
-        </div>
       </div>
       <div class="tile">
-        <div class="label">Karte am Standort</div>
+        <div class="kopf"><h2>Karte am Standort</h2></div>
         <div class="zeile"><span>Letzte Karte</span><span id="kartezeit">–</span></div>
         <div class="zeile"><span>Streuung</span><span id="kartestreuung">–</span></div>
         <div class="pillen"><button class="pille weiss" id="mitteln">Karte messen</button></div>
@@ -281,12 +297,12 @@
         </div>
       </div>
       <div class="tile">
-        <div class="label">Gesamtkarte</div>
+        <div class="kopf"><h2>Gesamtkarte</h2></div>
         <div class="zeile"><span>Standorte</span><span id="gkstandorte">0</span></div>
         <p class="klein" id="gkhilfe"></p>
         <div class="pillen"><button class="pille weiss" id="gkhinzu" disabled>Zur Gesamtkarte hinzufügen</button><button class="pille" id="gkneu" disabled>Neu beginnen</button></div>
         <p class="warnung" id="gkfehler" role="alert" hidden></p>
-        <div class="zeile" style="margin-top:16px"><span>Raum selbst erfassen</span><span id="ekstand">–</span></div>
+        <div class="zeile"><span>Raum selbst erfassen</span><span id="ekstand">–</span></div>
         <p class="klein">Das Fahrzeug misst, fügt den Standort ein, fährt bis 80 cm in eine freie, neue Richtung und misst wieder. Am Schluss fährt es zum Startpunkt zurück. Joystick oder Not-Stopp brechen ab. Die App offen lassen.</p>
         <div class="pillen"><button class="pille weiss" id="ekstart" disabled>Raum selbst erfassen</button></div>
         <div class="ergebniskarte" id="gkvorschlag" hidden>
@@ -297,8 +313,8 @@
         </div>
       </div>
       <div class="tile">
-        <div class="label" style="margin-bottom:8px">Export</div>
-        <div class="pillen" id="gkexport" style="margin-top:0">
+        <div class="kopf"><h2>Export</h2></div>
+        <div class="pillen" id="gkexport">
           <a class="pille" href="/karte/export.png">PNG</a><a class="pille" href="/karte/export.svg">SVG</a><a class="pille" href="/karte/export.csv">CSV</a><a class="pille" href="/karte/export.ply">PLY</a><a class="pille" href="/karte/export.dxf">DXF</a>
         </div>
         <p class="klein">Ursprung ist der Ausgangsort, Achsen in Metern, mit Massstab und Fahrtrichtung.</p>
@@ -380,12 +396,15 @@
         <div id="einsatzneu">
           <label for="einsatzname">Name</label>
           <input class="eingabe" id="einsatzname" maxlength="60" placeholder="zum Beispiel Hohlboden Raum 12" autocomplete="off">
-          <label for="einsatzobjekt">Objekt oder Ort, freiwillig</label>
+          <button class="mehrzeile" id="einsatzmehr" aria-expanded="false" aria-controls="einsatzfrei"><span>Weitere Angaben, freiwillig</span><svg class="s"><use href="#i-runter"/></svg></button>
+          <div class="klappe" id="einsatzfrei"><div class="klappinhalt">
+          <label for="einsatzobjekt">Objekt oder Ort</label>
           <input class="eingabe" id="einsatzobjekt" maxlength="100" autocomplete="off">
-          <label for="einsatzbediener">Bediener, freiwillig</label>
+          <label for="einsatzbediener">Bediener</label>
           <input class="eingabe" id="einsatzbediener" maxlength="60" autocomplete="off">
-          <label for="einsatznotiz">Notiz, freiwillig</label>
+          <label for="einsatznotiz">Notiz</label>
           <textarea class="eingabe" id="einsatznotiz" rows="2" maxlength="1000"></textarea>
+          </div></div>
           <div class="pillen"><button class="pille weiss" id="einsatzstart">Einsatz starten</button></div>
         </div>
         <div id="einsatzlauf" hidden>
@@ -395,10 +414,10 @@
           <div class="pillen"><button class="pille" id="einsatzende">Einsatz beenden</button></div>
         </div>
       </div>
-      <div class="tile">
+      <div class="tile" id="speicherkarte">
         <div class="kopf"><h2>Speicher microSD</h2></div>
         <div class="big" id="speicherfrei">–</div>
-        <div class="fuell"><i id="speicherbalken" style="width:0"></i></div>
+        <div class="fuell"><i id="speicherbalken"></i></div>
         <div class="klein" id="speicherinfo"></div>
         <p class="klein">Unter 1 GB frei stoppen Aufnahmen automatisch.</p>
       </div>
@@ -409,10 +428,10 @@
       </div>
     </div>
     <div class="dspalte2">
-      <div class="kopf"><input class="eingabe" id="suche" type="search" placeholder="Einsätze suchen" aria-label="Einsätze suchen" autocomplete="off"></div>
+      <div class="kopf suchzeile"><input class="eingabe" id="suche" type="search" placeholder="Einsätze suchen" aria-label="Einsätze suchen" autocomplete="off"></div>
       <div id="einsatzliste" class="kartenraster"></div>
       <p class="klein" id="einsatzleer" hidden>Noch kein Einsatz gespeichert.</p>
-      <div class="tile" style="margin-top:16px">
+      <div class="tile" id="dateikarte">
         <div class="kopf"><h2>Ohne Einsatz</h2><span class="klein" id="dateianzahl"></span><a class="pille" href="/daten/alle.zip">Alles als ZIP</a></div>
         <div id="dateien"></div>
       </div>
@@ -420,7 +439,7 @@
   </section>
 
   <section class="view" id="v-einstellungen" hidden>
-    <div class="tile">
+    <div class="tile offen" id="checkkarte">
       <div class="kopf"><h2>Startcheck</h2><button class="pille" id="checkoeffnen">Startcheck öffnen</button></div>
       <div id="checkinline"></div>
       <p class="klein">Prüft das Fahrzeug vor der Fahrt und fragt nach den Reglerschaltern.</p>
@@ -470,7 +489,7 @@
       <div id="verlauf"><svg id="cpusvg" viewBox="0 0 300 112" preserveAspectRatio="none" role="img" aria-label="CPU Temperatur der letzten 5 Minuten"></svg><div id="cpuzeiger" hidden></div></div>
       <div class="achse"><span>vor 5 min</span><span id="cpubereich"></span><span>jetzt</span></div>
     </div>
-    <div class="tile">
+    <div class="tile" id="tastaturkarte">
       <div class="kopf"><h2>Tastatur</h2></div>
       <div class="check">Fahren<span>W A S D oder Pfeiltasten</span></div>
       <div class="check">Tempo<span>1 2 3</span></div>
@@ -482,10 +501,13 @@
 </main>
 </div>
 <div id="hinweis" role="status" hidden></div>
-<div id="heimleiste" role="alert" hidden><span id="heimtext">–</span><button class="pille" id="heimnein">Hier bleiben</button></div>
-<div id="aufnahmeleiste" role="status" hidden><span id="aufnahmetext">–</span><button class="pille" id="aufnahmeweg">Verwerfen</button><button class="pille weiss" id="aufnahmestopp">Speichern</button></div>
+<div id="stapel">
+  <div class="leiste" id="heimleiste" role="alert" hidden><span id="heimtext">–</span><button class="pille" id="heimnein">Hier bleiben</button></div>
+  <div class="leiste" id="laufleiste" role="status" hidden><span id="lauftext">–</span><button class="pille weiss" id="laufstopp">Stoppen</button></div>
+  <div class="leiste" id="aufnahmeleiste" role="status" hidden><span id="aufnahmetext">–</span><button class="pille" id="aufnahmeweg">Verwerfen</button><button class="pille weiss" id="aufnahmestopp">Speichern</button></div>
+</div>
 <div id="etikettfeld" role="tooltip" hidden></div>
-<div class="schleier" id="markdialog" role="dialog" aria-modal="true" aria-label="Markierung" hidden>
+<div class="schleier" id="markdialog" data-zu="marknein" role="dialog" aria-modal="true" aria-label="Markierung" hidden>
   <div class="dialog">
     <div class="kopf"><h2>Markierung gesetzt</h2></div>
     <p id="markinfo"></p>
@@ -494,7 +516,7 @@
     <div class="pillen"><button class="pille" id="marknein">Ohne Notiz</button><button class="pille weiss" id="markja">Notiz speichern</button></div>
   </div>
 </div>
-<div class="schleier" id="namedialog" role="alertdialog" aria-modal="true" aria-label="Löschen bestätigen" hidden>
+<div class="schleier" id="namedialog" data-zu="namenein" role="alertdialog" aria-modal="true" aria-label="Löschen bestätigen" hidden>
   <div class="dialog">
     <div class="kopf"><h2 id="nametitel">–</h2></div>
     <p id="nametext"></p>
@@ -503,9 +525,9 @@
     <div class="pillen"><button class="pille" id="namenein">Abbrechen</button><button class="pille rot" id="nameja" disabled>Löschen</button></div>
   </div>
 </div>
-<div class="schleier" id="einsatzdialog" role="dialog" aria-modal="true" aria-label="Einsatz" hidden>
+<div class="schleier" id="einsatzdialog" data-zu="edzu" role="dialog" aria-modal="true" aria-label="Einsatz" hidden>
   <div class="dialog breit">
-    <div class="kopf"><h2 id="edname">–</h2><button class="rund" id="edzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-plus" transform="rotate(45 12 12)"/></svg></button></div>
+    <div class="kopf"><h2 id="edname">–</h2><button class="rund" id="edzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
     <p class="klein" id="edinfo"></p>
     <p id="ednotiz" hidden></p>
     <div class="pillen">
@@ -540,7 +562,7 @@
     <div class="pillen"><button class="pille weiss" id="pinok">Anmelden</button></div>
   </div>
 </div>
-<div class="schleier" id="startcheck" role="dialog" aria-modal="true" aria-label="Startcheck" hidden>
+<div class="schleier" id="startcheck" data-zu="checkzu" role="dialog" aria-modal="true" aria-label="Startcheck" hidden>
   <div class="dialog">
     <div class="kopf"><h2>Startcheck</h2></div>
     <div id="checkliste"></div>
@@ -549,9 +571,9 @@
     <div class="pillen"><button class="pille" id="checkzu">Später</button><button class="pille weiss" id="checkfertig" disabled>Check abschliessen</button></div>
   </div>
 </div>
-<div class="schleier" id="assist" role="dialog" aria-modal="true" aria-label="Kalibrieren" hidden>
+<div class="schleier" id="assist" data-zu="assistzu" role="dialog" aria-modal="true" aria-label="Kalibrieren" hidden>
   <div class="dialog breit">
-    <div class="kopf"><h2 id="assisttitel">–</h2><button class="rund" id="assistzu" aria-label="Assistent schliessen" title="Schliessen"><svg class="s"><use href="#i-plus" transform="rotate(45 12 12)"/></svg></button></div>
+    <div class="kopf"><h2 id="assisttitel">–</h2><button class="rund" id="assistzu" aria-label="Assistent schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
     <div id="as-lidar" hidden>
       <p>Einen Gegenstand genau vor das Fahrzeug stellen, etwa 1 m entfernt. Dann den Gegenstand im Radar antippen.</p>
       <canvas class="radar" id="assistradar" width="600" height="600" aria-label="Radar zum Antippen des Gegenstands"></canvas>
@@ -561,7 +583,7 @@
     <div id="as-kamera" hidden>
       <p>Langsam an die Grenze fahren und anhalten, bevor der Servo oder die Halterung anschlägt.</p>
       <p class="ergebnis" id="askziel">–</p>
-      <div class="gross" id="askwert" style="font-size:48px;text-align:center">–</div>
+      <div class="gross" id="askwert">–</div>
       <div class="pillen schritte">
         <button class="pille" data-d="-5">−5°</button><button class="pille" data-d="-1">−1°</button>
         <button class="pille" data-d="1">+1°</button><button class="pille" data-d="5">+5°</button>
@@ -592,19 +614,35 @@
     </div>
   </div>
 </div>
+<div class="schleier" id="mehrdialog" data-zu="mehrzu" role="dialog" aria-modal="true" aria-label="Weitere Funktionen" hidden>
+  <div class="dialog">
+    <div class="kopf"><h2>Funktionen</h2><button class="rund" id="mehrzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <div id="mehrraster"></div>
+    <div class="label">Im Bild einblenden</div>
+    <div id="mehreinbl"></div>
+  </div>
+</div>
+<div class="schleier" id="statusblatt" data-zu="statuszu" role="dialog" aria-modal="true" aria-label="Fahrzeugstatus" hidden>
+  <div class="dialog">
+    <div class="kopf"><h2>Fahrzeugstatus</h2><button class="rund" id="statuszu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <div id="statuswerte"></div>
+    <div id="statusantrieb"></div>
+    <div id="statusknoepfe"></div>
+  </div>
+</div>
 <div class="schleier" id="verlust" role="alertdialog" aria-label="Verbindung verloren" hidden>
   <div class="verlusttext"><b>Verbindung verloren, Fahrzeug steht</b><span id="verlustzeit">Verbinde neu</span></div>
 </div>
-<div class="schleier" id="bestaetigung" role="alertdialog" aria-label="Kollisionsschutz inaktiv" hidden>
+<div class="schleier" id="bestaetigung" data-zu="bestnein" role="alertdialog" aria-label="Kollisionsschutz inaktiv" hidden>
   <div class="dialog">
     <div class="kopf"><h2 id="besttitel">–</h2></div>
     <p id="besttext"></p>
     <div class="pillen"><button class="pille" id="bestnein">Abbrechen</button><button class="pille warn" id="bestja">Bestätigen</button></div>
   </div>
 </div>
-<div class="schleier" id="hilfedialog" role="dialog" aria-modal="true" aria-label="Hilfe" hidden>
+<div class="schleier" id="hilfedialog" data-zu="hilfezu" role="dialog" aria-modal="true" aria-label="Hilfe" hidden>
   <div class="dialog">
-    <div class="kopf"><h2>Hilfe</h2><button class="rund" id="hilfezu" aria-label="Hilfe schliessen" title="Schliessen"><svg class="s"><use href="#i-plus" transform="rotate(45 12 12)"/></svg></button></div>
+    <div class="kopf"><h2>Hilfe</h2><button class="rund" id="hilfezu" aria-label="Hilfe schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
     <h3>Fahren</h3>
     <p>Joystick mit dem linken Daumen, die Mitte ist Stopp. Kleine Ausschläge fahren fein. Im Bild ziehen richtet die Kamera aus, doppelt tippen zentriert, zwei Finger zoomen. Ohne aktive Eingabe stoppt das Fahrzeug nach 0,5 s.</p>
     <h3>Not-Stopp und Sperren</h3>

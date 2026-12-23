@@ -159,3 +159,28 @@ glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie 
 6. Danach Wand, Punkt, Strecke. Die Rückkehr von selbst erst einschalten, wenn «Zurück zum Startpunkt» gut läuft.
 
 Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/
+
+# Neue Bedienoberfläche, vor allem Handy (23.12.2026), nur in der Simulation getestet
+
+Geändert sind nur `app.js`, `app.css` und `index.html`. `fahrzeug.py` und das Fahren (Sendetakt, Watchdog) bleiben gleich.
+
+- **Handy hoch:** Bild, Freigabe, Joystick, Tempo, Foto, Video und Marke passen ohne Scrollen auf den Bildschirm.
+  Seltene Funktionen liegen im Blatt «Mehr», alle Messwerte im Blatt «Fahrzeugstatus» (Zustand oben links antippen).
+  Blätter schliessen durch Herunterziehen, Tippen daneben oder das Kreuz. Der Not-Stopp bleibt immer frei.
+- **Handy quer:** Bild über den ganzen Bildschirm, Joystick links, Knöpfe rechts, Bereiche über den Menüknopf.
+- **System:** Karten auf dem Handy zuklappbar.
+- **Drehen des Handys beim Fahren** hält das Fahrzeug an, weil der Joystick danach an anderer Stelle liegt.
+- **Flüssiger:** Es wird nur neu gezeichnet, was sich ändert. Gemessen in Chrome mit 4× gebremstem Prozessor, 390×664:
+  Rechenzeit beim Fahren 867 auf 378 ms pro Sekunde, Ansicht LiDAR 42 auf 60 Bilder pro Sekunde.
+
+Nur die Oberfläche einspielen (`automation.sh` muss schon drauf sein, kein Neustart nötig):
+
+    cd ~
+    curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/handy-ui/pi/handy.sh
+    bash handy.sh
+
+Fernmodus-Seite nach einer Änderung an den drei Dateien neu bauen: `python3 pi/fernseite_bauen.py index.html pi index.html`.
+Testseite: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/handy/
+
+Für neue Karten und Dialoge in `app.js`: `klappbar(karte)` macht eine Karte im Bereich System zuklappbar,
+`dialogAnmelden(schleier)` meldet einen später eingesetzten Dialog an. Leisten gehören als `.leiste` in `#stapel`.
