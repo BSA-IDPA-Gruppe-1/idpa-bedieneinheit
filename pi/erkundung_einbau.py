@@ -33,6 +33,7 @@ EINBAU = '''    # ---------- Raum selbst erfassen, Version 2 (erkundung.py) ----
 BRAUCHT_STEUERUNG = ("_alles_neutral", "spur_loeschen", "erkunden_aktion", "_erkunden_beenden", "_erkunden_stand",
                      "_erkunden_takt", "_erkunden_pose")
 BRAUCHT_LIDAR = ("daten_frisch", "mittel_starten", "mittel_abbrechen")
+BRAUCHT_PROGRAMM = ("KARTE_FORMATE", "_schrift", "ablage_ordner", "handler_erstellen", "Regler", "Gesamtkarte", "konfig")
 BRAUCHT_TEXT = ("self.fahrtenbuch", "self.testfahrt_bis", "self.rueckkehr", "self.signalverlust", "self.spur_pose",
                 "self.letzte_umdrehung", "self.karte_info", "self.scan_nr", "SPUR_VMAX_MM_S", "SPURBREITE_MM")
 
@@ -54,6 +55,7 @@ def testen(pfad):
         return 1
     fehlt = [n for n in BRAUCHT_STEUERUNG if not hasattr(m.Steuerung, n)]
     fehlt += [n for n in BRAUCHT_LIDAR if not hasattr(m.Lidar, n)]
+    fehlt += [n for n in BRAUCHT_PROGRAMM if not hasattr(m, n)]
     fehlt += [n for n in BRAUCHT_TEXT if n not in text]
     if fehlt:
         print("FEHLER: In dieser fahrzeug.py fehlt:", ", ".join(fehlt))
