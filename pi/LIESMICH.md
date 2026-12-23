@@ -104,7 +104,7 @@ Einspielen (Fahrzeug aufgebockt, beide Regler ausgeschaltet):
     bash fluessig.sh
 
 Das Skript baut fehlende frühere Teile aus `fahren_einspielen.py` mit ein, legt eine Sicherung an und startet
-`fahrzeug.py` neu. Fernmodus zum Testen: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/neu/
+`fahrzeug.py` neu. Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/
 
 # Automation (21./22.12.2026), nur in der Simulation getestet
 
@@ -141,7 +141,7 @@ glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie 
    rutscht. Ohne das verfehlt die Rückkehr den Startpunkt deutlich.
 6. Danach Wand, Punkt, Strecke. Die Rückkehr von selbst erst einschalten, wenn «Zurück zum Startpunkt» gut läuft.
 
-Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/auto/
+Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/
 
 # Abnahme und neuster Stand (23.12.2026)
 
@@ -203,7 +203,7 @@ Geändert sind nur `app.js`, `app.css` und `index.html`. `fahrzeug.py` und das F
 Kommt mit `abnahme.sh` (siehe oben) auf den Pi. Nur die Oberfläche ohne den Rest bringt `handy.sh` aus dem Zweig `handy-ui`.
 
 Fernmodus-Seite nach einer Änderung an den drei Dateien neu bauen: `python3 pi/fernseite_bauen.py index.html pi index.html`.
-Testseite: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/handy/
+Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/ (seit 23.12.2026 mit dieser Ansicht)
 
 Für neue Karten und Dialoge in `app.js`: `klappbar(karte)` macht eine Karte im Bereich System zuklappbar,
 `dialogAnmelden(schleier)` meldet einen später eingesetzten Dialog an. Leisten gehören als `.leiste` in `#stapel`.

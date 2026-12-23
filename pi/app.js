@@ -1557,7 +1557,7 @@ function auMalen() {
   if (gleich($("auliste"), [auDaten, !status || status.automation === undefined])) { if (status) automationAnzeigen(status); return; }
   const alt = status && status.automation === undefined;      // Fahrzeug noch ohne Automation
   const h = $("auhinweis");
-  h.textContent = alt ? "Auf dem Fahrzeug fehlt die Automation noch. Zuerst automation.sh einspielen." :
+  h.textContent = alt ? "Auf dem Fahrzeug fehlt die Automation noch. Zuerst die neue Software einspielen." :
     !auDaten ? "Automationen nicht geladen: keine Verbindung." : auDaten.fehler ? auDaten.fehler :
     !auDaten.front_gemessen ? "Abstand von der LiDAR-Mitte bis zur Front und zum Heck ist noch nicht gemessen, gerechnet wird mit 25 cm. Unter System > Kollisionsschutz eintragen." : "";
   h.hidden = !h.textContent;
