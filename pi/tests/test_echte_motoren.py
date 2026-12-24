@@ -38,7 +38,7 @@ def hand(welt,seed,winkel,sek):
     return {"cm":math.hypot(s.x-x0,s.y-y0)/10,"weg_m":weg,"s":t,"kontakte":len(s.kontakte)-k,"text":st.meldung}
 def ablauf(welt,seed):
     s=simulation(welt,seed); st,A=s.st,s.st.automation; aus=[]
-    for art,feld,wert in (("drehen","grad",90),("fahren","cm",100),("drehen","grad",-90),("fahren","cm",-60),("drehen","grad",180)):
+    for art,feld,wert in (("drehen","grad",90),("fahren","cm",100),("drehen","grad",-90),("fahren","cm",-50),("drehen","grad",180)):
         x,y,a=s.x,s.y,s.a
         nr=A.aktion({"aktion":"speichern","automation":{"name":"Test","schritte":[{"art":art,feld:wert}],"wiederholen":1,"hindernis":"stopp","tempo":25}},"app"); A.aktion({"aktion":"start","id":nr},"app")
         t=selbst(s,lambda:A.lauf,60)

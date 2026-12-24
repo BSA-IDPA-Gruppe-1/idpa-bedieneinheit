@@ -1,14 +1,15 @@
 #!/bin/bash
-# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 23.12.2026):
+# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 24.12.2026):
 # Abnahme mit Testprotokoll, Grundriss, Rückkehr mit LiDAR, Betriebsbuch mit Neustart, MP4 und neue Oberfläche.
 # Fehlen «Flüssiger fahren» oder «Automation» noch, kommen sie gleich mit.
-# Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum alten Stand: siehe Meldung am Schluss
+# Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum alten Stand:  bash zurueck.sh
 set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
 MODULE="abnahme.py automation.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
+KONFIG="$HOME/erkundung/einstellungen.json"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }
 
 [ -f fahrzeug.py ] && [ -d static ] || halt "fahrzeug.py oder static/ fehlt hier."
@@ -27,6 +28,7 @@ done
 for d in $APP; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/static/$d" || halt "$d nicht geladen. Internet da?"
 done
+curl -fsSL "$QUELLE/zurueck.sh" -o "$NEU/zurueck.sh" || halt "zurueck.sh nicht geladen. Internet da?"
 
 [ -f static/sim.jpg ] || curl -fsSL "$QUELLE/sim.jpg" -o "$NEU/static/sim.jpg"    # nur fuer den Probelauf
 
@@ -59,19 +61,23 @@ SICH="sicherung_$(date +%Y%m%d_%H%M%S)_abnahme"
 mkdir -p "$SICH/static" && cp fahrzeug.py "$SICH/" || halt "Sicherung nicht moeglich."
 for d in $MODULE; do [ ! -f "$d" ] || cp "$d" "$SICH/" || halt "Sicherung nicht moeglich."; done
 for d in $APP; do [ ! -f "static/$d" ] || cp "static/$d" "$SICH/static/" || halt "Sicherung nicht moeglich."; done
+[ ! -f "$KONFIG" ] || cp -p "$KONFIG" "$SICH/einstellungen.json" || halt "Sicherung nicht moeglich."
+for d in $MODULE; do [ -f "$d" ] || echo "$d"; done > "$SICH/neue_dateien.txt"       # raeumt zurueck.sh wieder weg
+for d in $APP; do [ -f "static/$d" ] || echo "static/$d"; done >> "$SICH/neue_dateien.txt"
+cp "$NEU/zurueck.sh" zurueck.sh || halt "Sicherung nicht moeglich."
 zurueck() { cp "$SICH"/*.py . ; cp "$SICH"/static/* static/; }
 for d in $MODULE; do cp "$NEU/$d" . || { zurueck; halt "Kopieren abgebrochen, alter Stand ist wieder da."; }; done
 for d in $APP; do cp "$NEU/static/$d" static/ || { zurueck; halt "Kopieren abgebrochen, alter Stand ist wieder da."; }; done
 cp "$NEU/fahrzeug.py" fahrzeug.py || { zurueck; halt "Kopieren abgebrochen, alter Stand ist wieder da."; }
 rm -rf "$NEU"
 echo "OK. Sicherung: $HIER/$SICH"
-echo "Zurueck:  cd $HIER && cp $SICH/*.py . && cp $SICH/static/* static/   und den Pi neu starten"
+echo "Falls etwas nicht laeuft, zurueck zum alten Stand mit:  cd $HIER; bash zurueck.sh"
 [ -n "${OHNE_START:-}" ] && exit 0
 
 # Neustart nach einem Absturz: cron schaut jede Minute nach
 if ! crontab -l 2>/dev/null | grep -q "waechter.py"; then
   (crontab -l 2>/dev/null; echo "* * * * * cd $HIER && python3 waechter.py > /dev/null 2>&1") | crontab - \
-    && echo "Neustart nach Absturz eingerichtet (crontab)."
+    && touch "$SICH/waechter_neu" && echo "Neustart nach Absturz eingerichtet (crontab)."
 fi
 # Knopf «Fahrzeug ausschalten»: dieser Benutzer darf nur herunterfahren und neu starten, sonst nichts
 if ! sudo -n /usr/sbin/shutdown --help > /dev/null 2>&1; then
@@ -85,8 +91,13 @@ if ! sudo -n /usr/sbin/shutdown --help > /dev/null 2>&1; then
 fi
 python3 -c "import av" 2>/dev/null || echo "Hinweis: Fuer MP4-Videos fehlt ein Paket:  sudo apt install -y python3-av"
 
+pkill -f "waechter.py"                 # sonst startet er das Programm mitten im Wechsel, cron holt ihn wieder
 pkill -f "fahrzeug.py"
 for _ in $(seq 20); do pgrep -f "fahrzeug.py" > /dev/null || break; sleep 0.5; done
+pkill -9 -f "fahrzeug.py" && sleep 1
 setsid nohup python3 fahrzeug.py > fahrzeug_start.log 2>&1 < /dev/null &
-sleep 8; grep -E "FEHLER|Error|Traceback|GESPERRT" fahrzeug_start.log
+laeuft=""
+for _ in $(seq 30); do sleep 1; if curl -s -o /dev/null "http://127.0.0.1:8080/"; then laeuft=1; break; fi; done
+sleep 2; grep -E "FEHLER|Error|Traceback|GESPERRT" fahrzeug_start.log
+[ -n "$laeuft" ] || { echo "Das neue Programm antwortet nicht. Zurueck zum alten Stand mit:  cd $HIER; bash zurueck.sh"; exit 1; }
 echo "Laeuft. Jetzt Regler einschalten, Piepsen abwarten, App neu laden und zuerst aufgebockt testen."

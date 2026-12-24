@@ -161,7 +161,12 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
 - **Raum selbst erfassen, Version 2.1** (`erkundung.py`, unverändert aus dem Zweig `erkundung-2`): misst die LiDAR-Ausrichtung
   selbst ein, zählt Abstände ab der Kameraspitze. Neu im Zusammenspiel: Reisst die Verbindung ab und ist F02 eingeschaltet,
   oder wird der Akku tief, endet die Erfassung und das Fahrzeug fährt heim.
-- **Warnung bei verdrehtem LiDAR** ab 15°, auch beim Fahren von Hand.
+- **Verdrehter LiDAR** (24.12.): Rückkehr und Automation korrigieren die Einstellung «LiDAR Ausrichtung» jetzt selbst, auch beim
+  Fahren von Hand. Die erste Automation nach dem Programmstart fährt dafür zuerst 20 cm vor und zurück. In der Simulation mit
+  21° bis 44° Verdrehung: Rückkehr 3 bis 6 cm neben dem Start, vorher 87 cm und Abbruch.
+- **Absicherung** (24.12.): Eine neue Freigabe direkt nach dem Not-Stopp beendet, was von selbst fuhr. Nach einem Fehler in der
+  Regelschleife bleibt kein alter Fahrbefehl übrig. Fällt der LiDAR vor einem Hindernis aus, bleibt vorwärts bis zum Loslassen
+  gesperrt. Die Stopp-Taste gilt auch in der Testfahrt. Steckt das Fahrzeug bei einer Automation fest, bricht sie ab.
 - **Neue Bedienoberfläche**, vor allem auf dem Handy (nächster Abschnitt).
 - **Zuverlässigkeit (NF05):** Neustart nach Absturz, Taktwächter für die Regler, Betriebsbuch, «Fahrzeug ausschalten».
 - **Videos (F08)** zusätzlich als MP4. **Kamera (F06)** belichtet im Dunkeln länger. **LiDAR (NF09)** mit Korrektur aus dem Massbandvergleich.
@@ -174,13 +179,22 @@ Fahrzeug aufgebockt, beide Regler ausgeschaltet, auf dem Pi:
     curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi/abnahme.sh
     bash abnahme.sh
 
+**Zurück zum alten Stand**, ohne Internet, Regler wieder ausgeschaltet:
+
+    cd ~
+    bash zurueck.sh
+
+Das holt Programm, App, Einstellungen und Autostart von vor dem Einspielen zurück. Der neue Stand bleibt in der Sicherung im
+Ordner `neu` liegen. Geprüft mit `pi/tests/test_einspielen.sh` an einem nachgebauten Pi.
+
 Das Skript fragt einmal, ob es den Knopf «Fahrzeug ausschalten» einrichten soll. Dafür braucht es das Passwort des Pi
 einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starten.
 
 **Danach:**
 1. Aufgebockt: vorwärts, rückwärts, drehen, Not-Stopp.
 2. Abstand LiDAR-Mitte bis Kameraspitze und bis Heck messen, unter System > Kollisionsschutz eintragen.
-3. LiDAR-Ausrichtung einmessen: «Raum selbst erfassen» starten, es fährt zuerst 20 cm vor und zurück. Nur in Räumen ohne Treppe.
+3. Am Boden rund 1 m geradeaus fahren und anhalten. Ist der LiDAR verdreht, korrigiert das Programm die Ausrichtung und meldet es.
+   Unter System > LiDAR Ausrichtung mit einem Karton vor dem Fahrzeug nachprüfen.
 4. Am Boden den Knopf «Zurück zum Startpunkt» üben. Erst danach «Rückkehr bei Signalverlust» einschalten:
    Ohne Verbindung wirkt der Not-Stopp in der App nicht.
 5. System > Abnahme.

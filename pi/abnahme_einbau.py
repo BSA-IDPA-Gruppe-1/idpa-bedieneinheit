@@ -696,27 +696,133 @@ def ungesendet(verbindung):
     if PIN_AKTIV:
 '''),
 ]
+
+# Stand 24.12.2026, kommt nach PY: LiDAR-Ausrichtung auch für die Rückkehr, Not-Stopp, Stopp und Kollisionsschutz in
+# seltenen Abfolgen. Steht PY schon in fahrzeug.py, kommt nur noch das dazu.
+SICHER = [
+('''            self.hindernis_bis = 0.0
+            self.warte_auf_druck = True
+            self._alles_neutral()
+            self.rueckkehr = False
+''',
+ '''            self.hindernis_bis = 0.0
+            self.warte_auf_druck = True
+            self._alles_neutral()
+            # Freigabe gleich nach einem Not-Stopp: Was von selbst fuhr, darf nicht weiterfahren
+            if self.automation.lauf:
+                self.automation.beenden("Automation abgebrochen: neu freigegeben.", client)
+            if self.ek:
+                self._erkunden_beenden("Erkundung abgebrochen: neu freigegeben.", client)
+            self.rueckkehr = False
+'''),
+('''        """Stopp im Steuerkreuz und Leertaste: ohne Bremsrampe."""
+        with self.lock:
+            if self.rueckkehr and self.freigegeben and client and client == self.aktiver_client:
+                self._rueckkehr_beenden("Rückkehr gestoppt.", client)
+            self._befehl_ausfuehren(0.0, 0.0, client, seq, True)
+            if client and client == self.aktiver_client and not self.testfahrt_bis:
+''',
+ '''        """Stopp im Steuerkreuz und Leertaste: ohne Bremsrampe. Gilt immer, auch verspätet und in der Testfahrt."""
+        with self.lock:
+            if self.rueckkehr and self.freigegeben and client and client == self.aktiver_client:
+                self._rueckkehr_beenden("Rückkehr gestoppt.", client)
+            if self.testfahrt_bis and client and client == self.aktiver_client:
+                self._alles_neutral()
+                self.protokoll.schreiben("Testfahrt abgebrochen", self, client)
+            self._befehl_ausfuehren(0.0, 0.0, client, seq, True)
+            if self.automation.lauf and client and client == self.aktiver_client:       # Laufnummer war veraltet
+                self.automation.beenden("Automation abgebrochen, manuelle Steuerung", client)
+            if self.ek and client and client == self.aktiver_client:
+                self._erkunden_beenden("Erkundung abgebrochen, manuelle Steuerung", client)
+            if client and client == self.aktiver_client:
+'''),
+('''        elif not frisch:
+            self.kollision_sperre = False
+            zustand = "inaktiv"
+''',
+ '''        elif not frisch:
+            # Fällt der LiDAR genau vor dem Hindernis aus, bleibt vorne gesperrt, bis der Joystick losgelassen wird
+            self.kollision_sperre = vorher and self.richtung != "stopp"
+            zustand = "inaktiv"
+'''),
+('''            self.freigegeben = False
+            self.rueckkehr = False
+            self.richtung = "stopp"
+            self.fehler = text
+''',
+ '''            self.freigegeben = False
+            self.rueckkehr = False
+            self.testfahrt_bis = 0.0
+            self.richtung = "stopp"
+            self.eingabe = (0.0, 0.0)      # sonst führe es los, sobald sich der Kollisionsschutz ändert
+            self.fehler = text
+'''),
+('''        links, rechts = self.eingabe
+        tempo = min(self.tempo, TESTFAHRT_TEMPO) if self.testfahrt_bis else self.tempo
+''',
+ '''        links, rechts = self.eingabe if self.freigegeben else (0.0, 0.0)
+        tempo = min(self.tempo, TESTFAHRT_TEMPO) if self.testfahrt_bis else self.tempo
+'''),
+('''                    with steuerung.lock:
+                        steuerung.spur_loeschen()
+''',
+ '''                    steuerung.fahrspur_loeschen(client)
+'''),
+('''    def rueckkehr_aktion(self, aktion, client):
+''',
+ '''    def fahrspur_loeschen(self, client):
+        """Knopf «Spur löschen». Nicht während es selbst fährt: Der Startpunkt läge sonst plötzlich hier."""
+        with self.lock:
+            if self.rueckkehr or self.ek or self.automation.lauf:
+                self.meldung = "Während das Fahrzeug selbst fährt, lässt sich die Fahrspur nicht löschen."
+                return
+            self.spur_loeschen()
+
+    def rueckkehr_aktion(self, aktion, client):
+'''),
+('''            return
+        if self.heimweg.lauf:
+            self.heimweg.takt(jetzt)
+''',
+ '''            return
+        if self.fahrspur.ausrichtung.haelt_an():       # LiDAR war verdreht, wird im Stillstand korrigiert
+            rk["fortschritt"] = jetzt
+            return
+        if self.heimweg.lauf:
+            self.heimweg.takt(jetzt)
+'''),
+]
 # --- Stellen Ende ---
+
+
+def einbauen(t, stellen):
+    """Gibt den neuen Text zurück, None, wenn etwas nicht passt."""
+    fehlt = [alt for alt, _ in stellen if t.count(alt) != 1]
+    if fehlt:
+        print(f"FEHLER, nichts geändert. {len(fehlt)} von {len(stellen)} Stellen passen nicht:")
+        for alt in fehlt:
+            print("  " + next((z.strip() for z in alt.splitlines() if z.strip()), "?")[:100])
+        return None
+    for alt, neu in stellen:
+        t = t.replace(alt, neu)
+    return t
 
 
 def main():
     argumente = [a for a in sys.argv[1:] if not a.startswith("--")]
     datei = Path(argumente[0] if argumente else "fahrzeug.py")
     t = datei.read_text(encoding="utf-8")
-    if "abnahme.Abnahme(" in t:
+    if "def fahrspur_loeschen(" in t:
         print("Abnahme ist schon eingebaut.")
         return 2
     if "automation.Automation(" not in t:
         print("FEHLER: Zuerst «Automation» einspielen. Nichts geändert.")
         return 1
-    fehlt = [alt for alt, _ in PY if t.count(alt) != 1]
-    if fehlt:
-        print(f"FEHLER, nichts geändert. {len(fehlt)} von {len(PY)} Stellen passen nicht:")
-        for alt in fehlt:
-            print("  " + next((z.strip() for z in alt.splitlines() if z.strip()), "?")[:100])
+    if "abnahme.Abnahme(" not in t:
+        t = einbauen(t, PY)
+    t = t and einbauen(t, SICHER)
+    if not t:
         return 1
-    for alt, neu in PY:
-        t = t.replace(alt, neu)
     compile(t, str(datei), "exec")
     if "--pruefen" not in sys.argv:
         datei.write_text(t, encoding="utf-8")

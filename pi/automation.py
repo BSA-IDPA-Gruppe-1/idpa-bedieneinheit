@@ -36,6 +36,7 @@ RUHE_S = 0.6                 # stillstehen, bevor ein Scan verglichen wird
 WARTEN_HINDERNIS_S = 10.0    # so lange wartet «warten» auf einen freien Weg
 ETAPPE_MM = 1000             # längere Fahrten in Etappen, dazwischen misst der LiDAR nach
 ETAPPE_GRAD = 60
+MESSFAHRT_MM = 200           # so weit fährt es hin und zurück, um die Ausrichtung des LiDAR zu messen
 WACHE_SEKTOR = 5             # Grad
 WACHE_NAEHER_MM = 300        # so viel näher als der Ruhezustand gilt als Bewegung
 WACHE_PAUSE_S = 6.0          # nach einem Alarm
@@ -78,6 +79,7 @@ ARTEN = {
     "erkunden": ("Raum selbst erfassen", {}),
 }
 NUR_AM_SCHLUSS = ("rueckkehr", "erkunden")
+FAHRTEN = ("fahren", "bis_hindernis", "wand", "strecke", "ziel")      # davor muss der LiDAR nach vorne schauen
 HINDERNIS = ("warten", "weiter", "stopp")
 
 
@@ -246,6 +248,15 @@ class Folgen:
         if self.lotse:
             self.lotse.stopp()
             self.lotse = None
+
+    def _folgen_gedreht(self, z, abw):
+        """Der LiDAR ist neu ausgerichtet: Der Winkel zum nächsten Punkt wird neu bestimmt."""
+        z.update(dreh=None, fest=None)
+        if "ort_vorher" in z:
+            x, y, a = z["ort_vorher"]
+            z["ort_vorher"] = (x, y, a + abw)
+        if "nr" in z and self.lotse:
+            z["nr"] = self.lotse.weg_nr              # einen Weg mit der neuen Richtung abwarten
 
     def _orten_verlangen(self, z, jetzt):
         """Bleibt stehen, bis der Lotse einen Scan im Stillstand verglichen hat. True, wenn fertig."""
@@ -583,9 +594,16 @@ class Automation(Folgen):
             return self.beenden("Automation abgebrochen: LiDAR fehlt.")
         if jetzt - l["start"] > MAX_S:
             return self.beenden("Automation beendet: länger als eine Stunde.")
+        if st.fahrspur.ausrichtung.haelt_an():       # LiDAR war verdreht, wird im Stillstand korrigiert
+            return
         schritt = l["a"]["schritte"][l["i"]]
+        if schritt["art"] in FAHRTEN and not l.get("eingemessen"):
+            if not self._einmessen(l, jetzt):
+                return
         if getattr(self, "_" + schritt["art"])(schritt, l["schritt"], jetzt) and self.lauf is l:
             self._weiter(jetzt)
+        elif self.lauf is l and st.antrieb.haengt and schritt["art"] in ("fahren", "bis_hindernis", "drehen", "wand"):
+            self.beenden("Automation abgebrochen: Das Fahrzeug steckt fest.")      # Strecke und Punkt weichen selbst aus
 
     def _weiter(self, jetzt):
         l = self.lauf
@@ -614,7 +632,97 @@ class Automation(Folgen):
             threading.Thread(target=lauf, daemon=True).start()
         return z["auftrag"]["fertig"]
 
-    # ---------- Abstände ----------
+    # ---------- LiDAR einmessen ----------
+
+    def _einmessen(self, l, jetzt):
+        """Vor der ersten Fahrt: Schaut der LiDAR nach vorne? Ist das seit dem Programmstart noch nicht geprüft, fährt das
+        Fahrzeug 20 cm geradeaus und wieder zurück. True, wenn der Ablauf beginnen kann."""
+        ausrichtung = self.st.fahrspur.ausrichtung
+        e = l.setdefault("messfahrt", {"schritt": "beginn", "seit": jetzt, "teile": []})
+        if (e["schritt"] == "beginn" and ausrichtung.bekannt) or nav.np is None:
+            l["eingemessen"] = True
+            return True
+        l["text"] = "misst den LiDAR ein"
+        lage = self.st.spur_pose
+        if e["schritt"] in ("beginn", "pause"):
+            self._halt()
+            if not self._steht():
+                e["seit"] = jetzt
+            if jetzt - e["seit"] < RUHE_S:
+                return False
+            if e["schritt"] == "pause":
+                e["teile"].append(tuple(ausrichtung.lang))
+            if len(e["teile"]) == 2 or (e["teile"] and e["teile"][0][2] < 1):
+                return self._einmessen_fertig(l, e, jetzt)
+            if not e["teile"]:
+                # Wo vorne ist, steht noch nicht fest: Rundum müssen die ersten Zentimeter frei sein
+                weit = sorted(d for d in (math.hypot(*p) for p in self.st.lidar.scan_punkte()) if d > erkundung.EIGEN_MM)
+                if len(weit) < 2 or weit[1] < self._rand("lidar_front_mm") + 60 or max(self._frei(True), self._frei(False)) < 190:
+                    self._notiz("zu eng zum Einmessen, die Ausrichtung des LiDAR wird unterwegs geprüft")
+                    l["eingemessen"] = True
+                    return True
+                e["sinn"] = 1 if self._frei(True) >= self._frei(False) else -1
+                e["soll"] = MESSFAHRT_MM
+            else:
+                e["sinn"], e["soll"] = -e["sinn"], e["weit"]
+            ausrichtung.lang = [0.0, 0.0, 0.0]
+            ausrichtung.unterbrochen()
+            e.update(schritt="fahrt", seit=jetzt, ab=tuple(lage))
+            return False
+        x, y = lage[0] - e["ab"][0], lage[1] - e["ab"][1]
+        e["weit"] = math.hypot(x, y)
+        if e["weit"] >= e["soll"] or jetzt - e["seit"] > 8 or self.st.antrieb.haengt or self._messfahrt_platz(x, y, lage[2], e) < 60:
+            self._halt()
+            e.update(schritt="pause", seit=jetzt)
+            return False
+        self.st._rk_setzen(e["sinn"] * 0.15, e["sinn"] * 0.15)
+        return False
+
+    def _messfahrt_platz(self, x, y, blick, e):
+        """Freier Weg in mm in die Richtung, in die sich das Fahrzeug wirklich bewegt."""
+        if e["weit"] < 30:
+            return math.inf
+        w = math.atan2(x, y) - blick
+        c, s = math.cos(w), math.sin(w)
+        rand = self._rand("lidar_front_mm" if e["sinn"] > 0 else "lidar_heck_mm")
+        vor = sorted(px * s + py * c for px, py in self.st.lidar.scan_punkte()
+                     if abs(px * c - py * s) < erkundung.HALB_MM + 25 and px * s + py * c > KOERPER_MM)
+        return vor[1] - rand if len(vor) > 1 else math.inf
+
+    def _einmessen_fertig(self, l, e, jetzt):
+        hin, her = (e["teile"] + [(0.0, 0.0, 0.0)])[:2]
+        l["eingemessen"], l["seit"] = True, jetzt
+        if self.st.fahrspur.ausrichtung.einmessen(hin, her):
+            self._notiz("LiDAR eingemessen")
+        else:
+            self._notiz("Einmessen ohne Ergebnis, die Ausrichtung des LiDAR wird unterwegs geprüft")
+        return False
+
+    def gedreht(self, abw, am_start):
+        """Der LiDAR ist neu ausgerichtet, das Fahrzeug schaut abw (rad) weiter nach rechts als gedacht."""
+        if am_start:
+            x, y, a = self.karte_ursprung
+            self.karte_ursprung = (x, y, a + abw)
+        if self.aufnahme:
+            lotse = self.aufnahme["lotse"]
+            lotse.gedreht(abw, am_start)
+            if not self.aufnahme["ausgerichtet"]:    # der LiDAR war schon am Anfang verdreht
+                lotse.ab_hier_neu(abw)
+                self.aufnahme["ausgerichtet"] = True
+        if not self.lauf:
+            return
+        z = self.lauf["schritt"]
+        if self.lotse:
+            self.lotse.gedreht(abw, am_start)
+            self._folgen_gedreht(z, abw)
+        for name in ("ab", "alt"):                   # Lagen, mit denen der Schritt vergleicht
+            if isinstance(z.get(name), tuple):
+                z[name] = (z[name][0], z[name][1], z[name][2] + abw)
+        if "scan_ab" in z:
+            z["scan_ab"] = [tuple(p) for p in nav.zur_spur((0.0, 0.0, abw), z["scan_ab"]).tolist()]
+        if "scan_neu" in z:                          # noch einmal messen
+            z.pop("scan_neu")
+            z.pop("auftrag", None)
 
     # ---------- Fahren und Drehen, mit Nachmessen ----------
 
@@ -931,7 +1039,8 @@ class Automation(Folgen):
                 karte = [p for p in st.lidar.scan_punkte() if KOERPER_MM < math.hypot(*p) < nav.SICHT_MM]
                 if len(karte) < 60:
                     raise ValueError("Der LiDAR sieht hier zu wenig, um den Weg wiederzufinden")
-                self.aufnahme = {"name": name, "start": time.monotonic(), "client": client, "lotse": nav.Lotse(
+                self.aufnahme = {"name": name, "start": time.monotonic(), "client": client,
+                                 "ausgerichtet": st.fahrspur.ausrichtung.bekannt, "lotse": nav.Lotse(
                     st, self.m, karte, nav.ursprung_aus((0.0, 0.0, 0.0), st.spur_pose), aufnahme=True)}
                 st.meldung = "Aufnahme läuft. Jetzt die Strecke von Hand fahren."
                 st.protokoll.schreiben(f"Aufnahme der Strecke «{name}» gestartet", st, client)

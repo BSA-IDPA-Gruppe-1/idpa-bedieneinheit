@@ -29,8 +29,6 @@ RASTER_MAX = 240                # höchstens 12 x 12 m
 KOERPER_MM = 100                # nähere Punkte gehören zum Fahrzeug selbst
 ORTEN_WEG_MM = 300              # nach so viel Weg oder Drehung den Scan neu vergleichen
 ORTEN_WINKEL = math.radians(15)
-VERDREHT_WEG_MM = 900           # so viel gerade gefahrener Weg, bis die Ausrichtung des LiDAR beurteilt wird
-VERDREHT_AB = math.radians(15)
 BILD_ABSTAND_MM = 700           # so weit vom letzten Bild: Scan in die Karte aufnehmen
 SICHT_MM = 4000                 # weiter entfernte Punkte sind für die Karte zu ungenau
 START_MM = 500                  # so weit neben dem Anfang einer Strecke darf das Fahrzeug stehen
@@ -274,9 +272,9 @@ class Lotse:
         self.punkte = list(punkte or [(0.0, 0.0)]) if aufnahme else []
         self.roh = []                       # Fahrspur seit der letzten Ortung
         self.unsicher_mm = 0.0
-        self.richtung = [0.0, 0.0, 0.0]     # sin, cos, Weg: gefahrene Richtung gegen Blickrichtung des LiDAR
         self.geschaetzt_mm = self.gemessen_mm = 0.0   # gleiche Fahrten: nach der Fahrspur und laut LiDAR
         self.scan_vorher = None
+        self.rahmen = 0                     # zählt, wie oft die Karte gedreht wurde
         self.fehler = None
         self.an = True
         threading.Thread(target=self._lauf, daemon=True).start()
@@ -299,6 +297,8 @@ class Lotse:
     def _runde(self):
         st = self.st
         with st.lock:
+            if st.fahrspur.ausrichtung.wartet:       # LiDAR eben neu ausgerichtet, neue Umdrehungen abwarten
+                return
             anfrage, spur = self.anfrage, tuple(st.spur_pose)
             scan = st.lidar.scan_punkte()
             ruhig = abs(st.links.ist - st.rechts.ist) < 0.12     # beim Drehen ist der Scan verzerrt
@@ -321,7 +321,8 @@ class Lotse:
     # ---------- Wo steht das Fahrzeug? ----------
 
     def _orten(self, scan, spur):
-        schaetzung = plus(self.ursprung, spur)
+        with self.st.lock:
+            rahmen, schaetzung = self.rahmen, plus(self.ursprung, spur)
         gedreht = spur[2] - self.letzte_ortung[2]
         nah = self.karte[np.hypot(self.karte[:, 0] - schaetzung[0], self.karte[:, 1] - schaetzung[1]) < 6000]
         lage = None
@@ -337,13 +338,13 @@ class Lotse:
             if lage:
                 break
         with self.st.lock:
+            if rahmen != self.rahmen:       # die Karte wurde inzwischen gedreht
+                return False
             alt = self.ursprung
             if lage:
                 vorher = plus(alt, self.letzte_ortung)
                 self.geschaetzt_mm += math.hypot(spur[0] - self.letzte_ortung[0], spur[1] - self.letzte_ortung[1])
                 self.gemessen_mm += math.hypot(lage[0] - vorher[0], lage[1] - vorher[1])
-                if self.geortet and not self.fehl:
-                    self._richtung_merken(vorher, lage, self.letzte_ortung, spur)
                 self.ursprung = ursprung_aus(lage, spur)
                 self.fehl = 0
                 self.geortet = True
@@ -355,26 +356,12 @@ class Lotse:
             if self.aufnahme:
                 self._ablegen(alt)
         if lage and min(math.hypot(lage[0] - x, lage[1] - y) for x, y in self.bilder) > BILD_ABSTAND_MM:
-            self.bilder.append(lage[:2])
-            self.karte = ausduennen(np.vstack((self.karte, in_karte(lage, scan[np.hypot(scan[:, 0], scan[:, 1]) < SICHT_MM]))))
+            karte = ausduennen(np.vstack((self.karte, in_karte(lage, scan[np.hypot(scan[:, 0], scan[:, 1]) < SICHT_MM]))))
+            with self.st.lock:
+                if rahmen == self.rahmen:
+                    self.bilder.append(lage[:2])
+                    self.karte = karte
         return lage is not None
-
-    def _richtung_merken(self, vorher, lage, spur_vorher, spur):
-        dx, dy = lage[0] - vorher[0], lage[1] - vorher[1]
-        weg, dreh = math.hypot(dx, dy), rund(lage[2] - vorher[2])
-        if weg < 150 or abs(dreh) > 0.15:
-            return
-        a = spur_vorher[2]
-        vor = (spur[0] - spur_vorher[0]) * math.sin(a) + (spur[1] - spur_vorher[1]) * math.cos(a)
-        w = math.atan2(dx, dy) - vorher[2] - dreh / 2 + (math.pi if vor < 0 else 0.0)
-        r = self.richtung
-        r[0], r[1], r[2] = r[0] + weg * math.sin(w), r[1] + weg * math.cos(w), r[2] + weg
-
-    def verdreht(self):
-        """So viel Grad neben der Fahrtrichtung schaut der LiDAR. None: unauffällig oder noch zu wenig gefahren."""
-        s, c, weg = self.richtung
-        w = math.atan2(s, c) if weg >= VERDREHT_WEG_MM else 0.0
-        return math.degrees(w) if abs(w) >= VERDREHT_AB else None
 
     def _start_sicher(self, lage, schaetzung, scan, karte):
         """Vor dem Losfahren strenger: Rechteckige Räume sehen von mehreren Orten ähnlich aus."""
@@ -399,6 +386,25 @@ class Lotse:
             self._ablegen(self.ursprung)
         self.ursprung = self.lage()
         self.letzte_ortung = (0.0, 0.0, 0.0)
+
+    def gedreht(self, abw, am_start):
+        """Der LiDAR ist neu ausgerichtet, das Fahrzeug schaut abw (rad) weiter nach rechts als gedacht (mit gesperrtem st.lock).
+        am_start: Die Fahrspur steht noch auf null, dann steckt die Drehung im Ursprung."""
+        if am_start:
+            self.ursprung = (self.ursprung[0], self.ursprung[1], self.ursprung[2] + abw)
+        else:
+            x, y, a = self.letzte_ortung
+            self.letzte_ortung = (x, y, a + abw)
+        self.scan_vorher = None
+
+    def ab_hier_neu(self, abw):
+        """Eine Aufnahme begann mit verdrehtem LiDAR: Karte und Weg so drehen, dass das Fahrzeug am Anfang nach vorne schaute."""
+        null = (0.0, 0.0, abw)
+        self.rahmen += 1
+        self.karte = zur_spur(null, self.karte)
+        self.punkte = [tuple(p) for p in zur_spur(null, self.punkte).tolist()]
+        self.bilder = [tuple(p) for p in zur_spur(null, self.bilder).tolist()]
+        self.ursprung = ursprung_aus(plus(ursprung_aus((0.0, 0.0, 0.0), null), self.lage()), self.st.spur_pose)
 
     # ---------- Wohin? ----------
 

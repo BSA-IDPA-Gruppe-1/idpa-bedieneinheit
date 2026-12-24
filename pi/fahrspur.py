@@ -4,12 +4,14 @@
 Das Fahrzeug hat keine Radsensoren. Aus den Reglersignalen allein ist nur ungenau bekannt, wie weit es fährt.
 Hier wird jede Umdrehung des LiDAR (10 pro Sekunde) mit den Umdrehungen vorher verglichen. Daraus folgen
   Spurmesser: die Lage seit dem Startpunkt, das Tempo und die Drehrate, auch beim Fahren von Hand,
-  Antrieb:    so viel Gas, dass Rückkehr und Automation das gewünschte Tempo wirklich fahren.
+  Antrieb:    so viel Gas, dass Rückkehr und Automation das gewünschte Tempo wirklich fahren,
+  Ausrichtung: ob der LiDAR dorthin schaut, wohin das Fahrzeug fährt. Ist er verdreht, korrigiert sie die Einstellung.
 Ohne LiDAR gilt die Schätzung aus den Reglersignalen, mit den Faktoren, die vorher gelernt wurden.
 """
 import math
 import threading
 import time
+import types
 from collections import deque
 
 import erkundung as ek
@@ -33,6 +35,17 @@ GESEHEN_MM = 60              # ab dieser Bewegung laut LiDAR steht das Fahrzeug 
 GESEHEN_RAD = 0.10
 NACHLAUF_S = 1.0             # so lange nach dem Anhalten wird noch verglichen
 
+# Ausrichtung des LiDAR: gefahrene Richtung gegen Blickrichtung
+STUECK_MM = 80               # so lange Wegstücke werden ausgewertet
+BLOCK_MM = 300               # nach so viel geradem Weg gilt ein Ergebnis, eine Abweichung erst beim zweiten Mal
+SCHIEF_RAD = math.radians(11)       # ab hier hält es auch unterwegs an und korrigiert
+SCHIEF_FEIN_RAD = math.radians(6)   # nach LANG_MM geradem Weg auch kleinere Abweichungen, beim nächsten Halt
+LANG_MM = 2000
+EINIG_RAD = math.radians(8)
+KORREKTUR_AB_RAD = math.radians(3)  # beim Einmessen
+STILL_S = 0.4                # so lange steht es vor der Korrektur
+NEUE_SCANS_S = 0.6           # danach sind alle Umdrehungen mit der neuen Ausrichtung gemessen
+
 
 def modell(links, rechts):
     """Gas der beiden Seiten -> (Tempo mm/s, Drehrate rad/s im Uhrzeigersinn), wie am Fahrzeug gemessen."""
@@ -55,6 +68,7 @@ class Spurmesser:
         self.v_ist = self.om_ist = 0.0           # laut LiDAR, sonst Modell
         self.scan_nr = None
         self.fehler = None
+        self.ausrichtung = Ausrichtung(st, m)
         self.neu()
         if ek.np is not None and not SYNCHRON:
             threading.Thread(target=self._lauf, daemon=True).start()
@@ -71,6 +85,20 @@ class Spurmesser:
         self.gesehen = False                     # der LiDAR hat seither eine Bewegung gesehen, also nicht aufgebockt
         self.fehl = self.fremd = 0
         self.bewegt_t = self.geprueft_t = -math.inf
+        self.ausrichtung.unterbrochen()
+
+    def gedreht(self, abw):
+        """Der LiDAR ist neu ausgerichtet: Das Fahrzeug steht am gleichen Ort, schaut aber abw (rad) weiter nach rechts.
+        Karte und Weg bleiben gültig. Aufruf im Stillstand mit gesperrtem st.lock."""
+        self.epoche += 1                         # ein Vergleich, der gerade rechnet, gilt nicht mehr
+        x, y, a = self.st.spur_pose
+        self.K = ursprung_aus((x, y, a + abw), self.roh)
+        self.st.spur_pose = [x, y, a + abw]
+        self.mess = deque(((t, (l[0], l[1], l[2] + abw), weg, dreh) for t, l, weg, dreh in self.mess), maxlen=self.mess.maxlen)
+        if self.bild is not None:
+            self.bild = (self.bild[0], self.bild[1], self.bild[2] + abw)
+        self.pts_alle = None
+        self.v_ist = self.om_ist = 0.0
 
     @property
     def folgt(self):
@@ -114,6 +142,7 @@ class Spurmesser:
         elif getattr(self, "war_ek", False):
             self.war_ek = False
             self.neu(st.spur_pose)
+        self.ausrichtung.takt(jetzt)
         if SYNCHRON:
             self.rechne()
 
@@ -141,6 +170,8 @@ class Spurmesser:
         if nr == self.scan_nr or self.st.ek or ek.np is None:
             return False
         self.scan_nr = nr
+        if self.ausrichtung.wartet:              # diese Umdrehung ist teils mit der alten Ausrichtung gemessen
+            return True
         try:
             self._umdrehung(scan, ende)
             self.fehler = None
@@ -206,6 +237,9 @@ class Spurmesser:
             if abs(rund(soll[2] - l[2])) > 0.08 or math.dist(soll[:2], l[:2]) > 60:
                 starts += [(l[0] - mx, l[1] - my, l[2]), ((soll[0] + l[0]) / 2 - mx, (soll[1] + l[1]) / 2 - my, (soll[2] + l[2]) / 2)]
         erg = self._einpassen(karte, p, starts)
+        if self.mess and not self.gesehen and self._steht_noch(karte, p, erg):
+            self.fehl = 0
+            return
         if erg is None:
             self.fehl += 1
             return
@@ -220,10 +254,20 @@ class Spurmesser:
             self.fehl = 0
             self.mess.append((t, lage, weg, dreh))
             self._tempo(guete > 0.5)
+            self.ausrichtung.dazu(t, lage, weg, guete > 0.5)
         b = self.bild
         if guete > 0.5 and abs(self.om_ist) < 0.35 and abs(self.om_n) < 0.35 and (math.dist(lage[:2], b[:2]) > BILD_MM or abs(rund(lage[2] - b[2])) > BILD_RAD):
             karte.dazu((lage[0] - mx, lage[1] - my, lage[2]), p, ek.normalen(p))
             self.bild = lage
+
+    def _steht_noch(self, karte, p, erg):
+        """Aufgebockt drehen die Räder, aber der LiDAR sieht immer das Gleiche. Passt der Anfang deutlich besser als jede
+        andere Lage, hat es sich nicht bewegt, auch wenn anderswo etwas zufällig ähnlich aussieht."""
+        x, y, a = self.mess[0][1]
+        start = (x - self.mitte[0], y - self.mitte[1], a)
+        e = karte.einpassen(p, start)
+        return bool(e and e[1] >= 0.45 and e[2] < 38 and e[3] > (erg[1] if erg else 0.4) + 0.05
+                    and math.dist(e[0][:2], start[:2]) <= GESEHEN_MM and abs(rund(e[0][2] - a)) <= GESEHEN_RAD)
 
     @staticmethod
     def _einpassen(karte, p, starts):
@@ -278,6 +322,147 @@ class Spurmesser:
             return
 
 
+class Ausrichtung:
+    """Schaut der LiDAR dorthin, wohin das Fahrzeug fährt? Der Sensor kann sich auf seiner Halterung verdrehen. Dann schaut
+    der Kollisionsschutz schief, und Rückkehr und Automation fahren schief. Beim Geradeausfahren, von Hand oder selbst,
+    vergleicht das Programm darum die gefahrene Richtung mit der Blickrichtung. Weichen sie ab, korrigiert es im Stillstand
+    die Einstellung «LiDAR Ausrichtung», so wie es «Raum selbst erfassen» beim Einmessen macht.
+    Alle Aufrufe mit gesperrtem st.lock."""
+
+    def __init__(self, st, m):
+        self.st, self.m = st, m
+        self.offset = m["konfig"]["lidar_offset"]
+        self.wartet_bis = -math.inf
+        self._von_vorn()
+
+    def _von_vorn(self):
+        self.bekannt = False                     # seit der letzten Änderung geprüft
+        self.abw = None                          # so viel (rad) ist zu korrigieren, sobald es steht
+        self.eilig = False                       # so schief, dass es dafür unterwegs anhält
+        self.still_seit = None
+        self.lang = [0.0, 0.0, 0.0]              # Summe von sin, cos und Weg
+        self.unterbrochen()
+
+    def unterbrochen(self):
+        """Das nächste Stück schliesst nicht an das letzte an."""
+        self.ab = self.zuletzt = None
+        self.alarm = None
+        self.summe = [0.0, 0.0, 0.0]
+
+    @property
+    def wartet(self):
+        """Gerade korrigiert: Die letzte Umdrehung des LiDAR ist teils noch mit der alten Ausrichtung gemessen."""
+        return self.m["time"].monotonic() < self.wartet_bis
+
+    # ---------- messen ----------
+
+    def dazu(self, t, lage, weg, sicher):
+        """Neue Lage laut LiDAR. weg: gefahrener Weg nach den Reglersignalen, daraus folgt vorwärts oder rückwärts."""
+        vorher, self.zuletzt = self.zuletzt, (t, lage, weg)
+        if not sicher or vorher is None or t - vorher[0] > 0.35 or (self.ab and (weg - vorher[2]) * (vorher[2] - self.ab[2]) < 0):
+            self.ab = None                       # unsicher, Lücke oder Richtung gewechselt
+        if self.ab is None:
+            self.ab = self.zuletzt if sicher else None
+            return
+        a, b = ek.achse(self.ab[1]), ek.achse(lage)
+        d = math.dist(a, b)
+        if d < STUECK_MM:
+            return
+        dreh, gas = lage[2] - self.ab[1][2], weg - self.ab[2]
+        w = math.atan2(b[0] - a[0], b[1] - a[1]) - self.ab[1][2] - dreh / 2 + (math.pi if gas < 0 else 0.0)
+        self.ab = self.zuletzt
+        if abs(dreh) > 0.2 or abs(gas) < 0.3 * d:            # Kurve, oder jemand schiebt das Fahrzeug
+            return
+        for s in (self.summe, self.lang):
+            s[0], s[1], s[2] = s[0] + d * math.sin(w), s[1] + d * math.cos(w), s[2] + d
+        self._beurteilen()
+
+    def _beurteilen(self):
+        if self.abw is not None or self.summe[2] < BLOCK_MM:
+            return
+        abw = self._mittel(self.summe)
+        self.summe = [0.0, 0.0, 0.0]
+        if abs(abw) < SCHIEF_RAD:
+            self.alarm, self.bekannt = None, True
+        elif self.alarm is None or abs(rund(self.alarm - abw)) > EINIG_RAD:
+            self.alarm = abw                     # erst glauben, wenn es sich gleich nochmals zeigt
+        else:
+            self.abw, self.eilig = self.alarm + rund(abw - self.alarm) / 2, True
+            return
+        if self.lang[2] >= LANG_MM:
+            fein = self._mittel(self.lang)
+            if SCHIEF_FEIN_RAD <= abs(fein) < SCHIEF_RAD and self.alarm is None:
+                self.abw, self.eilig = fein, False
+            self.lang = [k / 2 for k in self.lang]
+
+    @staticmethod
+    def _mittel(s):
+        return math.atan2(s[0], s[1])
+
+    def einmessen(self, hin, her):
+        """Ergebnis der Messfahrt der Automation, je (sin, cos, Weg). True, wenn es stimmig ist."""
+        teile = [s for s in (hin, her) if s[2] >= 1.5 * STUECK_MM]
+        if not teile or (len(teile) == 2 and abs(rund(self._mittel(hin) - self._mittel(her))) > math.radians(14)):
+            return False
+        abw = self._mittel([sum(k) for k in zip(*teile)])
+        self.bekannt, self.alarm = True, None
+        if abs(abw) >= KORREKTUR_AB_RAD:
+            self.abw, self.eilig = abw, True
+        return True
+
+    # ---------- korrigieren ----------
+
+    def haelt_an(self):
+        """Für Rückkehr und Automation: True, solange sie für die Korrektur stehen bleiben sollen."""
+        if (self.abw is not None and self.eilig) or self.wartet:
+            self.st._rk_setzen(0.0, 0.0)
+            return True
+        return False
+
+    def takt(self, jetzt):
+        st, offset = self.st, self.m["konfig"]["lidar_offset"]
+        if offset != self.offset:                # in den Einstellungen oder beim Raumerfassen geändert
+            abw, self.offset = math.radians(self.offset - offset), offset
+            self._von_vorn()
+            self._uebernehmen(rund(abw), jetzt)
+            return
+        if self.abw is None:
+            return
+        steht = not (st.links.signal or st.rechts.signal or st.links.soll or st.rechts.soll) and not st.fahrspur.v_n
+        if not steht or st.ek or st.lidar.mittel is not None or st.gesamtkarte.laeuft:
+            self.still_seit = None
+        elif self.still_seit is None:
+            self.still_seit = jetzt
+        elif jetzt - self.still_seit >= STILL_S:
+            self._korrigieren(jetzt)
+
+    def _korrigieren(self, jetzt):
+        """Einstellung ändern und speichern, wie «Raum selbst erfassen»."""
+        st, abw = self.st, self.abw
+        eigen = ek.GEMESSEN.get("eigen")
+        wer = types.SimpleNamespace(g=self.m, eigen=eigen, _protokoll=lambda text: st.protokoll.schreiben(text, st))
+        ek.Erkunder._ausrichten(wer, math.degrees(abw), "beim Fahren")
+        if eigen is not None:
+            ek.GEMESSEN["eigen"] = wer.eigen
+        st.meldung = wer.hinweis
+        alt, self.offset = self.offset, self.m["konfig"]["lidar_offset"]
+        self._von_vorn()
+        self.bekannt = True
+        self._uebernehmen(rund(math.radians(alt - self.offset)), jetzt)
+
+    def _uebernehmen(self, abw, jetzt):
+        """Alles nachführen, was die alte Blickrichtung kennt. Der Ort des Fahrzeugs ändert sich nicht."""
+        st = self.st
+        self.wartet_bis = jetzt + NEUE_SCANS_S
+        am_start = not any(st.spur_pose) and not st.automation.lauf
+        if am_start:                             # noch nicht losgefahren: Fahrspur und Karte beginnen einfach neu
+            st.fahrspur.neu()
+        elif not st.ek:                          # «Raum selbst erfassen» führt die Fahrspur selbst nach
+            st.fahrspur.gedreht(abw)
+        st.heimweg.gedreht(abw, am_start)
+        st.automation.gedreht(abw, am_start)
+
+
 class Antrieb:
     """Fährt für Rückkehr und Automation das Tempo, das verlangt ist. Der LiDAR meldet, was die Motoren wirklich tun:
     Ist es zu langsam, gibt es mehr Gas. Ohne LiDAR gilt das Modell."""
@@ -292,16 +477,21 @@ class Antrieb:
         self.st, self.m = st, m
         self.gas_i = {1: 0.0, -1: 0.0}           # gelernter Zuschlag, vorwärts und rückwärts
         self.dreh_i = 0.0
-        self.haengt = False
+        self.fest = False
         self.halt()
         self.gier = [1.0, 1.0]                   # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und rechts
+
+    @property
+    def haengt(self):
+        """Gas, aber keine Bewegung. Gilt nur für die laufende Fahrt, nicht mehr nach einem Abbruch."""
+        return self.fest and self.m["time"].monotonic() - self.t < 0.3
 
     def halt(self):
         self.art = None
         self.t = self.seit = 0.0
         self.v_soll = self.lenk_i = 0.0
-        if self.haengt:                          # das viele Gas galt dem Hindernis
-            self.gas_i, self.dreh_i, self.haengt = {1: 0.0, -1: 0.0}, 0.0, False
+        if self.fest:                            # das viele Gas galt dem Hindernis
+            self.gas_i, self.dreh_i, self.fest = {1: 0.0, -1: 0.0}, 0.0, False
         self.bewegt = 0.0
 
     def setzen(self, links, rechts):
@@ -312,6 +502,8 @@ class Antrieb:
         jetzt, spur = self.m["time"].monotonic(), self.st.fahrspur
         m, d = (links + rechts) / 2, (links - rechts) / 2
         art = ("drehen", d > 0) if abs(m) < 0.02 else ("rollen", m > 0)
+        if jetzt - self.t > 0.3:                 # die letzte Fahrt wurde abgebrochen, das hier ist eine neue
+            self.halt()
         if art != self.art:
             self.art, self.seit, self.t, self.v_soll = art, jetzt, jetzt, 0.0
             self.lenk_i, self.bewegt = 0.0, jetzt
@@ -320,7 +512,7 @@ class Antrieb:
         messbar = spur.folgt and dauer > 0.35    # vorher hat der LiDAR die Bewegung noch nicht gesehen
         if not spur.folgt or abs(spur.v_ist) > 25 or abs(spur.om_ist) > 0.15:
             self.bewegt = jetzt
-        self.haengt = jetzt - self.bewegt > self.HAENGT_S
+        self.fest = jetzt - self.bewegt > self.HAENGT_S
         om_soll = math.radians(d * self.DREH_GRAD_S)
         if art[0] == "drehen":
             grund = DREH_TOT + math.degrees(abs(om_soll)) / GRAD_S_JE_GAS
