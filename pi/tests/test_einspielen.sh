@@ -19,7 +19,10 @@ if [ "\$1" = -l ]; then [ -f $W/cron ] && cat $W/cron; else cat > $W/cron.neu; m
 E
 printf '#!/bin/bash\nexit 0\n' > "$W/bin/sudo"; chmod +x "$W"/bin/*; export PATH="$W/bin:$PATH"
 echo "@reboot sleep 20 && cd $HOME && python3 fahrzeug.py" > "$W/cron"; cp "$W/cron" "$W/cron.alt"
-cp "$ALT" "$HOME/fahrzeug.py"; [ -z "$MODULE" ] || cp "$MODULE"/*.py "$HOME/"
+cp "$ALT" "$HOME/fahrzeug.py"
+# wie auf dem echten Pi (12.12.): Kamera um 180 Grad gedreht
+grep -q "hflip=1" "$HOME/fahrzeug.py" || sed -i 's/main={"size": self.groesse},/main={"size": self.groesse}, transform=__import__("libcamera").Transform(hflip=1, vflip=1),/' "$HOME/fahrzeug.py"
+[ -z "$MODULE" ] || cp "$MODULE"/*.py "$HOME/"
 for d in app.js app.css index.html; do echo "alt $d" > "$HOME/static/$d"; done; cp "$PI/sim.jpg" "$HOME/static/"
 echo '{"lidar_offset": 7, "tempo_max": 0.6}' > "$HOME/erkundung/einstellungen.json"
 cd "$HOME"; (setsid python3 fahrzeug.py > alt.log 2>&1 &); sleep 5

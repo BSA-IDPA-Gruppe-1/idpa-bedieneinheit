@@ -9,6 +9,7 @@ heimweg.py, videos.py). Eigene Werte des Pi wie Pins, Drehrichtung und Kamera-Mi
 Aufruf:  python3 abnahme_einbau.py fahrzeug.py [--pruefen]
 Braucht vorher automation_einbau.py. Ende: 0 geändert, 1 passt nicht (nichts geändert), 2 schon drin.
 """
+import difflib
 import sys
 from pathlib import Path
 
@@ -198,16 +199,12 @@ class Livebild:
     """MJPEG Livebild mit picamera2 an CAM/DISP 0, OV5647 oder Camera Module 3. Optional.
 '''),
 ('''        dauer = int(1_000_000 / self.einstellungen.get("bildrate", KAMERA_FPS))
-        self.kamera.configure(self.kamera.create_video_configuration(
-            main={"size": self.groesse},
-            controls={"FrameDurationLimits": (dauer, dauer)}))
 ''',
  '''        dauer = int(1_000_000 / self.einstellungen.get("bildrate", KAMERA_FPS))
         laengste = max(dauer, KAMERA_NACHT_US if self.einstellungen["nacht"] else KAMERA_DUNKEL_US)
-        self.kamera.configure(self.kamera.create_video_configuration(
-            main={"size": self.groesse},
-            controls={"FrameDurationLimits": (dauer, laengste)}))
 '''),
+# Nur dieser Wert: Der Pi hat in create_video_configuration noch die Drehung der Kamera um 180 Grad
+('''"FrameDurationLimits": (dauer, dauer)''', '''"FrameDurationLimits": (dauer, laengste)'''),
 ('''        regler = {"Brightness": e["helligkeit"], "Contrast": e["kontrast"],
                   "ExposureValue": e["belichtung"]}
 ''',
@@ -801,7 +798,14 @@ def einbauen(t, stellen):
     if fehlt:
         print(f"FEHLER, nichts geändert. {len(fehlt)} von {len(stellen)} Stellen passen nicht:")
         for alt in fehlt:
-            print("  " + next((z.strip() for z in alt.splitlines() if z.strip()), "?")[:100])
+            erste = next((z for z in alt.splitlines() if z.strip()), "?")
+            print("  " + erste.strip()[:100])
+            zeilen = t.splitlines()                     # zeigt, was an dieser Stelle wirklich steht
+            nah = difflib.get_close_matches(erste, zeilen, 1, 0.5)
+            if nah:
+                i = zeilen.index(nah[0])
+                print(f"  Im Programm ab Zeile {i + 1}:")
+                print("\n".join("    | " + z for z in zeilen[i:i + len(alt.splitlines()) + 2]))
         return None
     for alt, neu in stellen:
         t = t.replace(alt, neu)
