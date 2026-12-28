@@ -61,6 +61,11 @@ time.sleep(1.5); frei(); s.tempo_setzen(60,"a")
 if TEIL=="wand":
     pruef("Abgewiesen: Seite fehlt",raises(lambda:au.pruefen(ablauf(S("wand",abstand_cm=30,cm=100)))))
     f.SimQuelle.HINDERNISSE=()
+    # Erster Scan ungünstig: Wand gemessen, die freie Richtung liegt aber quer (gab KeyError 'ecke' in der Regelschleife)
+    echt=au.nav.wand_richtung; mal=[]
+    def quer(*w): mal.append(1); return 60 if len(mal)==1 else echt(*w)
+    au.nav.wand_richtung=quer; hin(1.45,-0.4,8); start(ablauf(S("wand",seite="rechts",abstand_cm=30,cm=60))); ok=warte(25); au.nav.wand_richtung=echt
+    pruef("Wand: erster Scan ungünstig, fährt trotzdem",ok and mal and "fertig" in s.meldung,s.meldung)
     hin(1.45,-0.4,8); start(ablauf(S("wand",seite="rechts",abstand_cm=30,cm=150))); ok=warte(40); q=[(2-x)*100-15 for x,y,w in SPUR if y>0.2]
     pruef("Wand rechts: hält 30 cm Abstand",ok and "fertig" in s.meldung and max(abs(d-30) for d in q)<8,f"{min(q):.0f} bis {max(q):.0f} cm, {s.meldung}")
     hin(-1.5,-0.5,0); start(ablauf(S("wand",seite="links",abstand_cm=30,cm=700))); ok=warte(75); drin=[p for p in SPUR]
@@ -68,7 +73,7 @@ if TEIL=="wand":
     f.SimQuelle.HINDERNISSE=((-0.4,0.6,0.1,0.9),); hin(-0.85,0.1,0); start(ablauf(S("wand",seite="rechts",abstand_cm=30,cm=260))); ok=warte(45)
     pruef("Aussenecke: fährt um die Kiste herum",ok and "fertig" in s.meldung and wahr[0]>0.0 and wahr[1]>1.0,f"Ende {wahr[0]:.1f}/{wahr[1]:.1f}, {s.meldung}"); pruef("  ohne anzustossen",platz[0]>0.03,f"{platz[0]*100:.0f} cm Luft")
 elif TEIL=="punkt":
-    hin(-0.45,0.2,0); tu("ziel",x=1300,y=300,tempo=35); ok=warte(5,lambda:A.stand() and A.stand()["weg"] and A.stand()["weg"]["punkte"]); pruef("Weg für die Anzeige",ok and len(A.stand()["weg"]["punkte"])>1); ok=warte(50); pruef("Punkt live angetippt: erreicht",ok and "fertig" in s.meldung and dist(0.85,0.5)<10,f"{dist(0.85,0.5):.0f} cm daneben, {s.meldung}")
+    hin(-0.45,0.2,0); tu("ziel",x=1300,y=300,tempo=35); bild=lambda:((A.stand() or {}).get("weg") or {}).get("punkte") or []; pruef("Weg für die Anzeige",warte(5,lambda:len(bild())>1),s.meldung); ok=warte(50); pruef("Punkt live angetippt: erreicht",ok and "fertig" in s.meldung and dist(0.85,0.5)<10,f"{dist(0.85,0.5):.0f} cm daneben, {s.meldung}")
     hin(0.3,0.2,0); tu("ziel",x=-1500,y=1300,tempo=35); ok=warte(60); pruef("Punkt schräg vorbei am Hindernis",ok and dist(-1.2,1.5)<10,f"{dist(-1.2,1.5):.0f} cm daneben, {s.meldung}"); pruef("  ohne anzustossen",platz[0]>0.03,f"{platz[0]*100:.0f} cm Luft")
     hin(-0.45,-0.3,0); pruef("Punkt ausserhalb abgewiesen",raises(lambda:tu("ziel",x=9000,y=0))); pruef("Punkt hinter Hindernis abgewiesen",raises(lambda:tu("ziel",x=-1500,y=-200)))
     pruef("Gesamtkarte leer: abgewiesen",raises(lambda:tu("ziel",x=0,y=0,karte="gesamt")))

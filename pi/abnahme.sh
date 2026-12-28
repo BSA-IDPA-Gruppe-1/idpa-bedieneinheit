@@ -1,13 +1,14 @@
 #!/bin/bash
-# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 24.12.2026):
-# Abnahme mit Testprotokoll, Grundriss, Rückkehr mit LiDAR, Betriebsbuch mit Neustart, MP4 und neue Oberfläche.
+# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 28.12.2026):
+# Abnahme mit Testprotokoll, Grundriss, Rückkehr mit LiDAR, Betriebsbuch mit Neustart, MP4, neue Oberfläche
+# und Bericht als PDF nach jeder Automation.
 # Fehlen «Flüssiger fahren» oder «Automation» noch, kommen sie gleich mit.
-# Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum alten Stand:  bash zurueck.sh
+# Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum Stand vor dem letzten Einspielen:  bash zurueck.sh
 set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
-MODULE="abnahme.py automation.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
+MODULE="abnahme.py automation.py bericht.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
 KONFIG="$HOME/erkundung/einstellungen.json"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }
@@ -22,7 +23,7 @@ read -r -p "Fahrzeug aufgebockt und BEIDE Regler ausgeschaltet? Dann Enter (sons
 echo "1/4 Laden ..."
 NEU=$(mktemp -d) || exit 1
 mkdir "$NEU/static"
-for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py $MODULE; do
+for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py $MODULE; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || halt "$d nicht geladen. Internet da?"
 done
 for d in $APP; do
@@ -35,7 +36,7 @@ curl -fsSL "$QUELLE/zurueck.sh" -o "$NEU/zurueck.sh" || halt "zurueck.sh nicht g
 echo "2/4 Einbauen, in einer Kopie ..."
 cp fahrzeug.py "$NEU/fahrzeug.py"
 for d in static/*; do [ -e "$NEU/$d" ] || cp -r "$d" "$NEU/static/"; done
-for s in fluessig automation_einbau abnahme_einbau erkundung_einbau; do
+for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau; do
   python3 "$NEU/$s.py" "$NEU/fahrzeug.py"; r=$?
   [ $r -eq 0 ] || [ $r -eq 2 ] || halt "$s passt nicht zu diesem fahrzeug.py. Bitte die Meldung oben an Claude geben."
 done
@@ -49,7 +50,8 @@ PROBE=$!
 gut=""
 for _ in $(seq 40); do
   sleep 0.5
-  if curl -fs "http://127.0.0.1:$PORT/api/status" | grep -q '"abnahme"' && curl -fs "http://127.0.0.1:$PORT/api/abnahme" | grep -q '"NF11"'; then gut=1; break; fi
+  if curl -fs "http://127.0.0.1:$PORT/api/status" | grep -q '"abnahme"' && curl -fs "http://127.0.0.1:$PORT/api/abnahme" | grep -q '"NF11"' \
+     && curl -fs "http://127.0.0.1:$PORT/api/automation" | grep -q '"berichte"'; then gut=1; break; fi
   kill -0 $PROBE 2>/dev/null || break
 done
 kill $PROBE 2>/dev/null; wait $PROBE 2>/dev/null

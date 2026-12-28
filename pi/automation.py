@@ -21,6 +21,7 @@ import types
 import uuid
 from datetime import datetime
 
+import bericht
 import erkundung
 import navigation as nav
 
@@ -406,6 +407,7 @@ class Automation(Folgen):
         self.strecken = {}                           # Kennung: {"id", "name", "zeit", "laenge_m"}
         self._laden()
         self._strecken_laden()
+        self.schreiber = bericht.Fahrtenschreiber(st, m, datei.parent / "berichte")
 
     # ---------- Speichern ----------
 
@@ -444,8 +446,10 @@ class Automation(Folgen):
         os.replace(neu, self.datei)
 
     def daten(self):
+        berichte = self.schreiber.liste()
         with self.st.lock:
-            return {"automationen": list(self.liste), "fehler": self.fehler,
+            return {"automationen": list(self.liste), "fehler": self.fehler, "berichte": berichte, "direkt": True,
+                    "laufend": self.lauf and {"name": self.lauf["a"]["name"], "schritte": self.lauf["a"]["schritte"]},
                     "strecken": sorted(self.strecken.values(), key=lambda s: s["zeit"]),
                     "faktor_weg": round(self.faktor_weg, 2), "faktor_dreh": round(self.faktor_dreh, 2),
                     "heim": {n: self.m["konfig"][n] for n in ("heim_akku", "heim_akku_prozent", "heim_wlan", "heim_wlan_dbm")},
@@ -481,8 +485,9 @@ class Automation(Folgen):
                 self.liste = liste
             return None
         if was == "start":
+            neu = pruefen(daten["automation"]) if daten.get("automation") else None      # ohne zu speichern
             with self.st.lock:
-                a = next((a for a in self.liste if a["id"] == daten.get("id")), None)
+                a = dict(neu, id=None) if neu else next((a for a in self.liste if a["id"] == daten.get("id")), None)
                 if a is None:
                     raise ValueError("Diese Automation gibt es nicht mehr")
                 self._starten(a, client)
@@ -556,6 +561,7 @@ class Automation(Folgen):
             st.lidar.mittel_abbrechen("Automation beendet")
         if lauf["video"]:                            # nur das eigene Video, nicht das des Bedieners
             threading.Thread(target=st.video_aktion, args=("stopp", lauf["client"]), daemon=True).start()
+        self.schreiber.beenden(text)
         st.meldung = text
         st.protokoll.schreiben(text, st, client)
 
@@ -582,7 +588,8 @@ class Automation(Folgen):
         a, h = self.aufnahme, self.heim
         return {"aufnahme": a and {"name": a["name"], "laenge_m": round(nav.laenge(a["lotse"].punkte) / 1000, 1),
                                    "unsicher": a["lotse"].fehl >= 3},
-                "heim": h and {"text": h["text"], "rest_s": max(0, math.ceil(h["bis"] - time.monotonic()))}}
+                "heim": h and {"text": h["text"], "rest_s": max(0, math.ceil(h["bis"] - time.monotonic()))},
+                "bericht": self.schreiber.stand(time.monotonic())}
 
     # ---------- Ablauf ----------
 
@@ -890,7 +897,8 @@ class Automation(Folgen):
         soll = s["abstand_cm"] * 10 + SEITE_MM
         x, y, a = self.st.spur_pose
         if "alt" not in z:
-            z.update(alt=(x, y, a), weg=0.0, gedreht=0.0, fortschritt=jetzt)
+            z.update(alt=(x, y, a), weg=0.0, gedreht=0.0, fortschritt=jetzt,
+                     ecke=True)     # bis die Wand klar neben dem Fahrzeug liegt, gilt die freie Richtung
         ds = math.hypot(x - z["alt"][0], y - z["alt"][1])
         if not z.get("zurueck"):
             z["weg"] += ds
@@ -1083,6 +1091,7 @@ class Automation(Folgen):
 
     def spur_neu(self):
         """Aufruf, kurz bevor die Fahrspur neu bei null beginnt."""
+        self.schreiber.spur_neu()
         self.karte_ursprung = nav.plus(self.karte_ursprung, self.st.spur_pose)
         if self.aufnahme:
             self.aufnahme["lotse"].neuer_ursprung()
@@ -1095,6 +1104,7 @@ class Automation(Folgen):
 
     def nebenbei(self, jetzt):
         """In jedem Regeltakt, auch ohne laufende Automation, mit gesperrtem st.lock."""
+        self.schreiber.takt(jetzt)
         a, st = self.aufnahme, self.st
         if a:
             zu_lang = nav.laenge(a["lotse"].punkte) > STRECKE_MAX_M * 1000 if jetzt - a.get("geprueft", 0) > 1 else False

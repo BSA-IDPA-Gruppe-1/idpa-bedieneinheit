@@ -47,4 +47,13 @@ pruef "Der neue Stand liegt noch in der Sicherung" '[ -f sicherung_*_abnahme/neu
 echo | bash zurueck.sh > "$W/zur2.log" 2>&1; pruef "Zweites Mal: nichts mehr zu holen, nichts geaendert" 'grep -q "Keine Sicherung" $W/zur2.log && stand | grep -q "\"freigegeben\""'
 cp "$PI/abnahme.sh" . && yes "" | bash abnahme.sh > "$W/ein2.log" 2>&1; pruef "Danach nochmals einspielen geht" 'stand | grep -q "\"abnahme\""'
 pkill -9 -f "fahrzeug.py --sim"; sleep 1; echo | bash zurueck.sh > "$W/zur3.log" 2>&1; pruef "Zurueck auch, wenn das neue Programm abgestuerzt ist" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
+# Vom Stand davor (VOR=Ordner pi des alten Standes) auf den neuen und schrittweise zurueck
+if [ -n "${VOR:-}" ]; then
+  bericht() { curl -s http://127.0.0.1:8080/api/automation | grep -q "\"berichte\""; }
+  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne Bericht" 'stand | grep -q "\"abnahme\"" && ! bericht'
+  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit Bericht" 'bericht && [ -f bericht.py ]'
+  pruef "PDF oeffnet als PDF" 'mkdir -p erkundung/daten; echo x > erkundung/daten/t.pdf; curl -sI -X GET "http://127.0.0.1:8080/daten/t.pdf?ansicht=1" | grep -qi "application/pdf"'
+  echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! bericht && [ ! -f bericht.py ]'
+  echo | bash zurueck.sh > "$W/d.log" 2>&1; pruef "Nochmals zurueck auf den ganz alten Stand" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
+fi
 pkill -f "fahrzeug.py"; sleep 1; rm -rf "$W"; [ $schlecht = 0 ] && echo "FEHLER: keine" || echo "FEHLER: siehe oben"; exit $schlecht

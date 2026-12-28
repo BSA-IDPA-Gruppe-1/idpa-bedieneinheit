@@ -1475,35 +1475,60 @@ function tabWechseln(name) {
 }
 REITER.forEach(b => b.onclick = () => tabWechseln(b.dataset.tab));
 
-// ---------- Automation: eigene Abläufe zusammenstellen und starten ----------
+// ---------- Automation: antippen, was das Fahrzeug tun soll, und losfahren ----------
 // Muss zu ARTEN in automation.py passen. Felder: [Name, Beschriftung, Einheit, Minimum, Maximum, Standard, Schritt]
 const AU_ARTEN = {
-  fahren: ["Fahren", [["cm", "Strecke (minus = rückwärts)", "cm", -500, 500, 50, 10]]],
-  bis_hindernis: ["Fahren bis Hindernis", [["abstand_cm", "Abstand", "cm", 15, 200, 40, 5]]],
-  wand: ["Der Wand entlang", [["seite", "Seite", "wahl", () => [["rechts", "rechts"], ["links", "links"]]], ["abstand_cm", "Abstand", "cm", 20, 100, 30, 5], ["cm", "Strecke", "cm", 50, 2000, 300, 50]]],
-  strecke: ["Strecke abfahren", [["strecke", "Strecke", "wahl", () => (auDaten && auDaten.strecken || []).map(s => [s.id, s.name])]]],
-  drehen: ["Drehen", [["grad", "Winkel (minus = links)", "°", -360, 360, 90, 15]]],
-  warten: ["Warten", [["s", "Dauer", "s", 1, 300, 3, 1]]],
-  kamera: ["Kamera ausrichten", [["schwenken", "Schwenken", "°", -90, 90, 0, 5], ["neigen", "Neigen", "°", -45, 45, 0, 5]]],
-  foto: ["Foto", []], video_start: ["Video starten", []], video_stopp: ["Video stoppen", []],
-  karte: ["LiDAR-Karte messen", []], markierung: ["Markierung", []],
-  wache: ["Wache halten", [["minuten", "Dauer", "min", 1, 30, 5, 1]]],
-  rueckkehr: ["Zurück zum Startpunkt", []], erkunden: ["Raum selbst erfassen", []],
+  fahren: ["Fahren", [["cm", "Strecke", "cm", -500, 500, 50, 10]], "i-hoch"],
+  drehen: ["Drehen", [["grad", "Winkel", "°", -360, 360, 90, 15]], "i-dreh"],
+  bis_hindernis: ["Fahren bis Hindernis", [["abstand_cm", "Abstand", "cm", 15, 200, 40, 5]], "i-bis"],
+  wand: ["Der Wand entlang", [["seite", "Seite", "wahl", () => [["links", "links"], ["rechts", "rechts"]]], ["abstand_cm", "Abstand", "cm", 20, 100, 30, 5], ["cm", "Strecke", "cm", 50, 2000, 300, 50]], "i-wand"],
+  strecke: ["Strecke abfahren", [["strecke", "Strecke", "wahl", () => (auDaten && auDaten.strecken || []).map(s => [s.id, s.name])]], "i-auto"],
+  foto: ["Foto", [], "i-foto"], video_start: ["Video starten", [], "i-video"], video_stopp: ["Video stoppen", [], "i-stopp"],
+  karte: ["LiDAR-Karte messen", [], "i-lidar"], markierung: ["Markierung", [], "i-mark"],
+  kamera: ["Kamera ausrichten", [["schwenken", "Schwenken", "°", -90, 90, 0, 5], ["neigen", "Neigen", "°", -45, 45, 0, 5]], "i-auge"],
+  warten: ["Warten", [["s", "Dauer", "s", 1, 300, 3, 1]], "i-uhr"],
+  wache: ["Wache halten", [["minuten", "Dauer", "min", 1, 30, 5, 1]], "i-auge"],
+  rueckkehr: ["Zurück zum Startpunkt", [], "i-heim"], erkunden: ["Raum selbst erfassen", [], "i-raum"],
 };
-const AU_SCHLUSS = ["rueckkehr", "erkunden"];
+const AU_PALETTE = [["Fahren", ["fahren", "drehen", "bis_hindernis", "wand", "strecke"]], ["Aufnehmen", ["foto", "video_start", "video_stopp", "karte", "kamera", "markierung"]],
+                    ["Warten", ["warten", "wache"]], ["Am Schluss", ["rueckkehr", "erkunden"]]];
+const AU_SCHLUSS = ["rueckkehr", "erkunden"], AU_BEWEGT = ["fahren", "bis_hindernis", "wand", "strecke", "drehen", "rueckkehr", "erkunden"];
+const AU_TEMPO = [[15, "langsam"], [25, "normal"], [40, "schnell"]];
+const AU_HINDERNIS = [["warten", "10 s warten"], ["weiter", "Nächster Schritt"], ["stopp", "Stoppen"]];
 const auS = (art, w) => Object.assign({art}, w);
-const AU_VORLAGEN = [
-  {name: "Rundumfoto", info: "Dreht sich einmal im Kreis und macht alle 60° ein Foto.", tempo: 25, wiederholen: 6, hindernis: "warten",
-   schritte: [auS("foto"), auS("drehen", {grad: 60})]},
-  {name: "Hohlraum prüfen", info: "Fährt bis zum nächsten Hindernis, fotografiert, misst die Karte und kommt zurück.", tempo: 20, wiederholen: 1, hindernis: "warten",
-   schritte: [auS("video_start"), auS("bis_hindernis", {abstand_cm: 40}), auS("video_stopp"), auS("foto"), auS("karte"), auS("rueckkehr")]},
-  {name: "Gang abfahren", info: "Folgt 3 m der rechten Wand, fotografiert, misst die Karte und kommt zurück.", tempo: 25, wiederholen: 1, hindernis: "warten",
-   schritte: [auS("wand", {seite: "rechts", abstand_cm: 30, cm: 300}), auS("foto"), auS("karte"), auS("rueckkehr")]},
-  {name: "Patrouille", info: "Fährt 1 m hin und her und schaut an beiden Enden um sich.", tempo: 25, wiederholen: 3, hindernis: "warten",
-   schritte: [auS("fahren", {cm: 100}), auS("kamera", {schwenken: -45, neigen: 0}), auS("foto"), auS("kamera", {schwenken: 45, neigen: 0}), auS("foto"),
-              auS("kamera", {schwenken: 0, neigen: 0}), auS("drehen", {grad: 180}), auS("fahren", {cm: 100}), auS("drehen", {grad: 180})]},
-  {name: "Wache", info: "Steht still. Bewegt sich etwas in der Nähe, dreht die Kamera hin und macht ein Foto.", tempo: 25, wiederholen: 1, hindernis: "warten",
-   schritte: [auS("kamera", {schwenken: 0, neigen: 0}), auS("wache", {minuten: 5})]},
+const auFeld = (nr, feld) => ({lesen: a => a.schritte[nr][feld], setzen: (a, w) => { a.schritte[nr][feld] = w; }});
+// Fertige Aufgaben. werte: was man vor dem Losfahren einstellen kann, mehr geht über «Anpassen»
+const AU_VORLAGEN = {
+  hohlraum: {name: "Hohlraum prüfen", info: "Fährt bis zum nächsten Hindernis, filmt und fotografiert, misst die Karte und kommt zurück.", tempo: 25, wiederholen: 1, hindernis: "warten",
+    schritte: [auS("video_start"), auS("bis_hindernis", {abstand_cm: 40}), auS("video_stopp"), auS("foto"), auS("karte"), auS("rueckkehr")],
+    werte: [Object.assign({text: "Abstand zum Hindernis", einheit: "cm", min: 20, max: 200, schritt: 10}, auFeld(1, "abstand_cm"))]},
+  gang: {name: "Gang abfahren", info: "Folgt einer Wand, fotografiert am Ende, misst die Karte und kommt zurück.", tempo: 25, wiederholen: 1, hindernis: "warten",
+    schritte: [auS("wand", {seite: "rechts", abstand_cm: 30, cm: 300}), auS("foto"), auS("karte"), auS("rueckkehr")],
+    werte: [Object.assign({text: "Wand", wahl: [["links", "links"], ["rechts", "rechts"]]}, auFeld(0, "seite")),
+            Object.assign({text: "Strecke", einheit: "cm", min: 50, max: 2000, schritt: 50}, auFeld(0, "cm"))]},
+  rundum: {name: "Rundumfoto", info: "Dreht sich am Ort einmal im Kreis und macht dabei Fotos.", tempo: 25, wiederholen: 6, hindernis: "warten",
+    schritte: [auS("foto"), auS("drehen", {grad: 60})],
+    werte: [{text: "Fotos", wahl: [[4, "4"], [6, "6"], [8, "8"]], lesen: a => a.wiederholen, setzen: (a, w) => { a.wiederholen = w; a.schritte[1].grad = 360 / w; }}]},
+  patrouille: {name: "Patrouille", info: "Fährt hin und her und schaut an beiden Enden um sich.", tempo: 25, wiederholen: 3, hindernis: "warten",
+    schritte: [auS("fahren", {cm: 100}), auS("kamera", {schwenken: -45, neigen: 0}), auS("foto"), auS("kamera", {schwenken: 45, neigen: 0}), auS("foto"),
+               auS("kamera", {schwenken: 0, neigen: 0}), auS("drehen", {grad: 180}), auS("fahren", {cm: 100}), auS("drehen", {grad: 180})],
+    werte: [{text: "Strecke", einheit: "cm", min: 50, max: 500, schritt: 50, lesen: a => a.schritte[0].cm, setzen: (a, w) => { a.schritte[0].cm = a.schritte[7].cm = w; }},
+            {text: "Runden", einheit: "", min: 1, max: 20, schritt: 1, lesen: a => a.wiederholen, setzen: (a, w) => { a.wiederholen = w; }}]},
+  wache: {name: "Wache", info: "Steht still. Bewegt sich etwas in der Nähe, dreht die Kamera hin und macht ein Foto.", tempo: 25, wiederholen: 1, hindernis: "warten",
+    schritte: [auS("kamera", {schwenken: 0, neigen: 0}), auS("wache", {minuten: 5})],
+    werte: [Object.assign({text: "Dauer", einheit: "min", min: 1, max: 30, schritt: 1}, auFeld(1, "minuten"))]},
+};
+// Auswahl auf der Seite: [Gruppe, [[Symbol, Titel, Kurztext, Antippen]]]
+const AU_AUSWAHL = [
+  ["Erkunden", [["i-raum", "Raum erfassen", "Fährt selbst durch den Raum und zeichnet den Plan", () => auRaum()],
+                ["i-bis", "Hohlraum prüfen", "Bis zum Hindernis, Film, Foto, Karte, zurück", () => auVorlage("hohlraum")],
+                ["i-wand", "Gang abfahren", "Der Wand entlang und wieder zurück", () => auVorlage("gang")]]],
+  ["Beobachten", [["i-dreh", "Rundumfoto", "Fotos in alle Richtungen", () => auVorlage("rundum")],
+                  ["i-pendel", "Patrouille", "Hin und her, mit Fotos an beiden Enden", () => auVorlage("patrouille")],
+                  ["i-auge", "Wache", "Steht still und fotografiert, was sich bewegt", () => auVorlage("wache")]]],
+  ["Hinfahren", [["i-mark", "Zu einem Punkt", "Ort in der Karte antippen", () => { tabWechseln("lidar"); hinSetzen(true); $("grossradar").scrollIntoView({block: "nearest"}); }],
+                 ["i-auto", "Strecke nachfahren", "Einmal vorfahren, dann fährt es allein", () => { $("austreckenblatt").hidden = false; }],
+                 ["i-heim", "Zurück zum Startpunkt", "Den gefahrenen Weg zurück", () => auHeim()]]],
 ];
 let auDaten = null, auEntwurf = null;
 function auEl(tag, klasse, text) {
@@ -1512,17 +1537,80 @@ function auEl(tag, klasse, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+function auSymbol(name) {
+  const h = auEl("span", "ausymbol"); h.innerHTML = '<svg class="s" aria-hidden="true"><use href="#' + name + '"/></svg>';
+  return h;
+}
+const auStreckenname = id => { const s = (auDaten && auDaten.strecken || []).find(x => x.id === id); return s ? s.name : "fehlt"; };
 function auSchrittText(s) {
   const [titel, felder] = AU_ARTEN[s.art] || [s.art, []];
   if (s.art === "fahren") return Math.abs(s.cm) + " cm " + (s.cm < 0 ? "zurück" : "vor");
   if (s.art === "drehen") return Math.abs(s.grad) + "° " + (s.grad < 0 ? "links" : "rechts");
   if (s.art === "wand") return "Wand " + s.seite + " " + komma(s.cm / 100) + " m";
-  if (s.art === "strecke") { const w = felder[0][3]().find(o => o[0] === s.strecke); return "Strecke " + (w ? w[1] : "fehlt"); }
+  if (s.art === "strecke") return "Strecke " + auStreckenname(s.strecke);
   return titel + (felder.length === 1 ? " " + s[felder[0][0]] + " " + felder[0][2] : "");
+}
+// Ein Schritt als Satz, für den Ablauf vor und während der Fahrt
+function auSatz(s) {
+  switch (s.art) {
+    case "fahren": return Math.abs(s.cm) + " cm " + (s.cm < 0 ? "rückwärts" : "vorwärts") + " fahren";
+    case "drehen": return Math.abs(s.grad) + "° nach " + (s.grad < 0 ? "links" : "rechts") + " drehen";
+    case "bis_hindernis": return "Geradeaus fahren bis " + s.abstand_cm + " cm vor ein Hindernis";
+    case "wand": return komma(s.cm / 100) + " m der Wand " + s.seite + " entlangfahren, Abstand " + s.abstand_cm + " cm";
+    case "strecke": return "Strecke «" + auStreckenname(s.strecke) + "» abfahren";
+    case "ziel": return "Zum angetippten Punkt fahren";
+    case "foto": return "Foto machen";
+    case "karte": return "LiDAR-Karte messen, dabei stillstehen";
+    case "markierung": return "Markierung setzen";
+    case "kamera": return s.schwenken || s.neigen ? "Kamera nach " + [s.schwenken ? Math.abs(s.schwenken) + "° " + (s.schwenken < 0 ? "links" : "rechts") : "", s.neigen ? Math.abs(s.neigen) + "° " + (s.neigen < 0 ? "unten" : "oben") : ""].filter(Boolean).join(" und ") : "Kamera geradeaus richten";
+    case "warten": return s.s + " s warten";
+    case "wache": return s.minuten + " min Wache halten";
+    case "rueckkehr": return "Zurück zum Startpunkt fahren";
+  }
+  return (AU_ARTEN[s.art] || [s.art])[0];
 }
 function auKurz(a) {
   return a.schritte.map(auSchrittText).join(" · ") + (a.wiederholen > 1 ? " · " + a.wiederholen + " Durchgänge" : "");
 }
+function auFolge(ziel, schritte) {
+  ziel.textContent = "";
+  for (const s of schritte) {
+    const li = auEl("li");
+    li.append(auSymbol(s.symbol || (AU_ARTEN[s.art] || [])[2] || (s.art === "fahren" && s.cm < 0 ? "i-runter" : "i-mark")), auEl("span", "", s.satz || auSatz(s)));
+    ziel.append(li);
+  }
+}
+// Bausteine zum Einstellen: Auswahl nebeneinander und Zahl mit Minus und Plus
+function auAuswahl(text, moeglich, wert, tun) {
+  const z = auEl("div", "austell"), w = auEl("div", "wahl");
+  w.setAttribute("role", "group"); w.setAttribute("aria-label", text);
+  for (const [v, name] of moeglich) {
+    const b = auEl("button", v === wert ? "aktiv" : "", name);
+    b.type = "button"; b.setAttribute("aria-pressed", v === wert);
+    b.onclick = () => {
+      [...w.children].forEach(x => { kl(x, "aktiv", x === b); x.setAttribute("aria-pressed", x === b); });
+      tun(v);
+    };
+    w.append(b);
+  }
+  if (text) z.append(auEl("span", "autext", text));
+  z.append(w); return z;
+}
+function auZahl(text, einheit, min, max, schritt, wert, tun) {
+  const z = auEl("div", "austell"), k = auEl("div", "auzahl"), e = auEl("input"), w = auEl("i", "", einheit);
+  e.type = "number"; e.inputMode = min < 0 ? "text" : "numeric"; e.min = min; e.max = max; e.step = schritt; e.value = wert; e.setAttribute("aria-label", text);
+  const knopf = (symbol, name, d) => auSymbolKnopf(symbol, text + " " + name, () => {
+    // auf ganze Schritte springen, auch wenn jemand 47 eingetippt hat
+    const jetzt = Number(e.value) || 0, neu = d > 0 ? Math.floor(jetzt / schritt + 1e-9) * schritt + schritt : Math.ceil(jetzt / schritt - 1e-9) * schritt - schritt;
+    e.value = Math.max(min, Math.min(max, neu)); tun(Number(e.value));
+  });
+  e.oninput = () => tun(e.value === "" ? null : Number(e.value));
+  e.onchange = () => { const n = Math.max(min, Math.min(max, Math.round(Number(e.value) || 0))); e.value = n; tun(n); };
+  k.append(knopf("i-minus", "kleiner", -1), e, w, knopf("i-plus", "grösser", 1));
+  z.append(auEl("span", "autext", text), k); return z;
+}
+const auTempoWahl = (a, tun) => auAuswahl("Tempo", AU_TEMPO.some(t => t[0] === a.tempo) ? AU_TEMPO : AU_TEMPO.concat([[a.tempo, a.tempo + " %"]]).sort((x, y) => x[0] - y[0]), a.tempo, w => { a.tempo = w; if (tun) tun(); });
+
 async function auHolen() {
   try {
     const a = await fetch("/api/automation?client=" + CLIENT, {cache: "no-store"});
@@ -1530,42 +1618,52 @@ async function auHolen() {
   } catch (e) { auDaten = null; }
   auMalen();
 }
+for (const [gruppe, eintraege] of AU_AUSWAHL) {
+  const g = auEl("div", "augruppe"), k = auEl("div", "aukacheln");
+  for (const [symbol, titel, info, tun] of eintraege) {
+    const b = auEl("button", "aukachel"), t = auEl("span", "autitel");
+    b.type = "button"; b.onclick = tun;
+    t.append(auEl("b", "", titel), auEl("span", "klein", info)); b.append(auSymbol(symbol), t); k.append(b);
+  }
+  g.append(auEl("div", "label", gruppe), k); $("auwahl").append(g);
+}
+let auAlleBerichte = false;
+$("auberichtmehr").onclick = () => { auAlleBerichte = true; auMalen(); };
 function auMalen() {
   // Nur neu aufbauen, wenn sich etwas geändert hat, sonst springt die Seite beim Blättern
-  if (gleich($("auliste"), [auDaten, !status || status.automation === undefined])) { if (status) automationAnzeigen(status); return; }
+  if (gleich($("auliste"), [auDaten, !status || status.automation === undefined, auAlleBerichte])) { if (status) automationAnzeigen(status); return; }
   const alt = status && status.automation === undefined;      // Fahrzeug noch ohne Automation
-  const h = $("auhinweis");
-  h.textContent = alt ? "Auf dem Fahrzeug fehlt die Automation noch. Zuerst die neue Software einspielen." :
+  const messen = !alt && auDaten && !auDaten.fehler && !auDaten.front_gemessen;
+  $("auhinweistext").textContent = alt ? "Auf dem Fahrzeug fehlt die Automation noch. Zuerst die neue Software einspielen." :
     !auDaten ? "Automationen nicht geladen: keine Verbindung." : auDaten.fehler ? auDaten.fehler :
-    !auDaten.front_gemessen ? "Abstand von der LiDAR-Mitte bis zur Front und zum Heck ist noch nicht gemessen, gerechnet wird mit 25 cm. Unter System > Kollisionsschutz eintragen." : "";
-  h.hidden = !h.textContent;
+    messen ? "Abstand von der LiDAR-Mitte bis zur Front und zum Heck fehlt noch. Gerechnet wird mit 25 cm." : "";
+  $("auhinweis").hidden = !$("auhinweistext").textContent; $("auhinweisknopf").hidden = !messen; kl($("auhinweis"), "spaeter", !!messen);
   $("auneu").disabled = !auDaten;
   const ziel = $("aueigene"); ziel.textContent = "";
   const liste = auDaten ? auDaten.automationen : [];
-  if (!liste.length) ziel.append(auEl("p", "klein", "Noch keine. Mit «Neue Automation» oder einer Vorlage beginnen."));
+  if (!liste.length) ziel.append(auEl("p", "klein", "Noch keine. «Neuer Ablauf» stellt eigene Schritte zusammen, oder oben eine Aufgabe öffnen und «Anpassen» wählen."));
   for (const a of liste) {
-    const z = auEl("div", "auzeile"), p = auEl("div", "pillen");
-    const start = auEl("button", "pille weiss austart", "Starten"), aendern = auEl("button", "pille", "Ändern"), weg = auEl("button", "pille", "Löschen");
-    start.onclick = () => auStarten(a);
-    aendern.onclick = () => auOeffnen(a);
-    weg.onclick = async () => {
-      if (await bestaetigen("Automation löschen", "«" + a.name + "» wird gelöscht.", "Löschen") && await apiFehler("/api/automation", {aktion: "loeschen", id: a.id})) auHolen();
-    };
-    p.append(start, aendern, weg);
-    z.append(auEl("b", "", a.name), auEl("p", "klein", auKurz(a)), p); ziel.append(z);
+    const b = auEl("button", "aukachel"), t = auEl("span", "autitel"), k = auEl("span", "klein", auKurz(a));
+    b.type = "button"; b.onclick = () => auEigene(a);
+    t.append(auEl("b", "", a.name), k); b.append(auSymbol("i-start"), t); ziel.append(b);
   }
+  const berichte = auDaten && auDaten.berichte || [], bz = $("auberichte"); bz.textContent = "";
+  $("auberichtleer").hidden = berichte.length > 0;
+  for (const r of auAlleBerichte ? berichte : berichte.slice(0, 4)) {
+    const z = auEl("div", "aubericht"), t = auEl("div", "autitel"), pdf = auEl("a", "pille", "PDF"), csv = auEl("a", "pille", "CSV");
+    pdf.href = r.pdf + "?ansicht=1"; pdf.target = "_blank"; pdf.rel = "noopener"; pdf.setAttribute("aria-label", "Bericht " + r.name + " öffnen");
+    csv.href = r.csv; csv.download = ""; csv.setAttribute("aria-label", "Messwerte " + r.name + " laden");
+    t.append(auEl("b", "", r.name), auEl("span", "klein", auZeit(r.zeit) + " · " + uhr(r.dauer_s) + " min · " + komma(r.weg_m) + " m" + (r.ok ? "" : " · nicht vollständig")));
+    z.append(t, pdf, csv); bz.append(z);
+  }
+  $("auberichtmehr").hidden = auAlleBerichte || berichte.length <= 4;
   const st = $("austrecken"); st.textContent = "";
   for (const s of auDaten && auDaten.strecken || []) {
-    const z = auEl("div", "auzeile"), p = auEl("div", "pillen");
-    const los = auEl("button", "pille weiss austart", "Abspielen"), weg = auEl("button", "pille", "Löschen");
-    los.onclick = async () => {
-      if (await bestaetigen("«" + s.name + "» abspielen", "Das Fahrzeug muss am Anfang der Strecke stehen, in der gleichen Richtung wie bei der Aufnahme. Es fährt " +
-          komma(s.laenge_m) + " m selbst. App offen lassen. Stoppen: Knopf, Joystick oder Not-Stopp.", "Losfahren")) apiFehler("/api/automation", {aktion: "strecke_start", id: s.id});
-    };
-    weg.onclick = async () => {
+    const z = auEl("div", "aubericht"), t = auEl("div", "autitel"), los = auEl("button", "pille weiss", "Fahren"), weg = auSymbolKnopf("i-zu", "Strecke " + s.name + " löschen", async () => {
       if (await bestaetigen("Strecke löschen", "«" + s.name + "» wird gelöscht.", "Löschen") && await apiFehler("/api/automation", {aktion: "strecke_loeschen", id: s.id})) auHolen();
-    };
-    p.append(los, weg); z.append(auEl("b", "", s.name), auEl("p", "klein", komma(s.laenge_m) + " m"), p); st.append(z);
+    });
+    los.onclick = () => auStrecke(s);
+    t.append(auEl("b", "", s.name), auEl("span", "klein", komma(s.laenge_m) + " m")); z.append(t, los, weg); st.append(z);
   }
   const heim = auDaten && auDaten.heim;
   for (const i of ["auheimakku", "auheimwlan", "auheimprozent", "auheimdbm"]) $(i).disabled = !heim;
@@ -1574,32 +1672,107 @@ function auMalen() {
     for (const [i, n] of [["auheimprozent", "heim_akku_prozent"], ["auheimdbm", "heim_wlan_dbm"]])
       if (document.activeElement !== $(i)) $(i).value = heim[n];      // nicht überschreiben, während jemand tippt
   }
-  const v = $("auvorlagen"); v.textContent = "";
-  for (const a of AU_VORLAGEN) {
-    const z = auEl("div", "check"), t = auEl("div", "", a.name), b = auEl("button", "pille", "Öffnen");
-    t.append(auEl("div", "klein", a.info)); b.disabled = !auDaten;
-    b.onclick = () => auOeffnen(Object.assign({}, a, {id: null}));
-    z.append(t, b); v.append(z);
-  }
   if (status) automationAnzeigen(status);
 }
-async function auStarten(a) {
-  const heim = a.schritte[a.schritte.length - 1].art === "rueckkehr", raum = a.schritte[a.schritte.length - 1].art === "erkunden";
-  const bewegt = a.schritte.some(s => ["fahren", "bis_hindernis", "wand", "strecke", "drehen", "rueckkehr", "erkunden"].includes(s.art));
-  if (!await bestaetigen("«" + a.name + "» starten",
-      (bewegt ? "Das Fahrzeug fährt jetzt selbst. " : "") + (heim ? "Der Startpunkt für die Rückkehr wird hier neu gesetzt. " : "") +
-      (raum ? "Die bisherige Gesamtkarte wird am Schluss ersetzt. " : "") +
-      "App offen lassen. Stoppen: Knopf, Joystick oder Not-Stopp.", bewegt ? "Losfahren" : "Starten")) return;
-  apiFehler("/api/automation", {aktion: "start", id: a.id});
+function auZeit(iso) { const [d, t] = iso.split("T"), [j, m, tag] = d.split("-"); return tag + "." + m + "." + j + " " + t.slice(0, 5); }
+$("auhinweisknopf").onclick = () => tabWechseln("einstellungen");
+
+// Blatt vor dem Losfahren. b: {titel, info, schritte, werte: Elemente oder Funktion, achtung, knoepfe: [[Text, Funktion]], grund(s), los()}
+let auBlatt = null;
+function auBlattOeffnen(b) {
+  auBlatt = b;
+  $("austarttitel").textContent = b.titel; $("austartinfo").textContent = b.info || ""; $("austartinfo").hidden = !b.info;
+  const w = $("austartwerte"); w.textContent = ""; w.append(...(b.werte || []));
+  const m = $("austartmehr"); m.textContent = "";
+  for (const [text, tun] of b.knoepfe || []) { const k = auEl("button", "pille", text); k.onclick = tun; m.append(k); }
+  m.hidden = !m.childNodes.length;
+  $("austartachtung").textContent = [b.achtung, "App offen lassen. Stoppen: Stopp, Joystick oder Not-Stopp. Danach liegt hier der Bericht."].filter(Boolean).join(" ");
+  $("austartlos").textContent = b.knopf || "Losfahren";
+  auBlattFolge();
+  $("austreckenblatt").hidden = true; $("austartblatt").hidden = false; $("austartblatt").querySelector(".dialog").scrollTop = 0;
+  if (status) automationAnzeigen(status);
 }
+function auBlattFolge() {
+  const s = auBlatt.schritte(), mal = auBlatt.mal ? auBlatt.mal() : 1;
+  $("austartmal").textContent = mal > 1 ? "So läuft es ab, " + mal + "-mal" : "So läuft es ab";
+  auFolge($("austartfolge"), s);
+}
+const auBlattZu = () => { $("austartblatt").hidden = true; };
+$("austartzu").onclick = auBlattZu;
+$("austreckenzu").onclick = () => { $("austreckenblatt").hidden = true; };
+$("austartlos").onclick = async () => {
+  const b = auBlatt;
+  $("austartlos").disabled = true;
+  if (await b.los()) { auBlattZu(); $("v-automation").scrollTop = 0; } else if (status) automationAnzeigen(status);
+};
+// Warum es jetzt nicht losfahren kann, "" wenn alles bereit ist
+function auGrund(s) {
+  if (s.automation === undefined) return "Auf dem Fahrzeug fehlt die Automation noch.";
+  if (s.anderes_geraet) return "Ein anderes Gerät steuert das Fahrzeug.";
+  if (s.automation || s.erkundung || s.zustand === "Rückkehr") return "Das Fahrzeug fährt schon selbst. Zuerst dort stoppen.";
+  if (s.kollision.zustand === "inaktiv") return "Der LiDAR liefert keine Daten. Ohne ihn fährt es nicht selbst.";
+  return auBlatt && auBlatt.grund ? auBlatt.grund(s) : "";
+}
+function auAblaufBlatt(a, mehr) {
+  const wert = (w) => w.wahl ? auAuswahl(w.text, w.wahl, w.lesen(a), v => { w.setzen(a, v); auBlattFolge(); })
+    : auZahl(w.text, w.einheit, w.min, w.max, w.schritt, w.lesen(a), v => { if (v !== null) { w.setzen(a, v); auBlattFolge(); } });
+  const bewegt = a.schritte.some(s => AU_BEWEGT.includes(s.art)), letzter = a.schritte[a.schritte.length - 1].art;
+  auBlattOeffnen(Object.assign({titel: a.name, schritte: () => a.schritte, mal: () => a.wiederholen, knopf: bewegt ? "Losfahren" : "Starten",
+    achtung: letzter === "rueckkehr" ? "Der Startpunkt für die Rückkehr wird hier neu gesetzt." : letzter === "erkunden" ? "Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "",
+    los: () => auLos(a)}, mehr, {werte: (mehr.werte || []).map(wert).concat(bewegt ? [auTempoWahl(a)] : [])}));
+}
+const auKopie = a => JSON.parse(JSON.stringify({id: a.id || null, name: a.name, tempo: a.tempo, wiederholen: a.wiederholen, hindernis: a.hindernis, schritte: a.schritte}));
+async function auLos(a) {
+  if (auDaten && auDaten.direkt) return apiFehler("/api/automation", {aktion: "start", automation: a});
+  if (!a.id) {                             // ältere Software auf dem Fahrzeug startet nur gespeicherte Abläufe
+    if (!await apiFehler("/api/automation", {aktion: "speichern", automation: a})) return null;
+    await auHolen();
+    a = auDaten && auDaten.automationen.filter(x => x.name === a.name).pop();
+    if (!a) return null;
+  }
+  return apiFehler("/api/automation", {aktion: "start", id: a.id});
+}
+function auVorlage(name) {
+  const v = AU_VORLAGEN[name], a = auKopie(v);
+  auAblaufBlatt(a, {info: v.info, werte: v.werte, knoepfe: [["Anpassen", () => { auBlattZu(); auOeffnen(a); }]]});
+}
+function auEigene(original) {
+  const a = auKopie(original), schluss = AU_SCHLUSS.includes(a.schritte[a.schritte.length - 1].art);
+  auAblaufBlatt(a, {werte: schluss ? [] : [{text: "Durchgänge", einheit: "", min: 1, max: 20, schritt: 1, lesen: x => x.wiederholen, setzen: (x, w) => { x.wiederholen = w; }}],
+    knoepfe: [["Ändern", () => { auBlattZu(); auOeffnen(original); }], ["Löschen", async () => {
+      if (await bestaetigen("Ablauf löschen", "«" + a.name + "» wird gelöscht. Die Berichte bleiben.", "Löschen") && await apiFehler("/api/automation", {aktion: "loeschen", id: a.id})) { auBlattZu(); auHolen(); }
+    }]]});
+}
+function auStrecke(s) {
+  const a = {tempo: 25};
+  auBlattOeffnen({titel: s.name, info: "Das Fahrzeug muss am Anfang der Strecke stehen, in der gleichen Richtung wie bei der Aufnahme.", werte: [auTempoWahl(a)],
+    schritte: () => [{symbol: "i-auto", satz: komma(s.laenge_m) + " m der aufgenommenen Strecke nachfahren"}, {symbol: "i-huerde", satz: "Neue Hindernisse umfahren"}],
+    los: () => apiFehler("/api/automation", {aktion: "strecke_start", id: s.id, tempo: a.tempo})});
+}
+function auRaum() {
+  const g = status && status.gesamtkarte;
+  auBlattOeffnen({titel: "Raum erfassen", info: "Das Fahrzeug fährt selbst durch den Raum, bis alles gemessen ist.",
+    schritte: () => [{symbol: "i-lidar", satz: "LiDAR einmessen, dabei kurz vor und zurück fahren"}, {symbol: "i-raum", satz: "An mehreren Standorten messen und zur Gesamtkarte zusammensetzen"},
+                     {symbol: "i-heim", satz: "Zurück zum Startpunkt fahren"}],
+    achtung: g && g.standorte ? "Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "",
+    los: () => apiFehler("/api/erkunden", {aktion: "start"})});
+}
+function auHeim() {
+  const weg = status && status.rueckweg_m || 0;
+  auBlattOeffnen({titel: "Zurück zum Startpunkt", info: "Fährt den gespeicherten Weg (" + komma(weg) + " m) selbst zurück.",
+    schritte: () => [{symbol: "i-heim", satz: "Zum Startpunkt fahren"}, {symbol: "i-huerde", satz: "Hindernissen ausweichen"}],
+    grund: s => s.rueckweg_m > 0 ? "" : "Noch kein Weg gespeichert, das Fahrzeug steht am Startpunkt.",
+    los: () => senden("/api/rueckkehr", {aktion: "start"})});
+}
+
+// Läuft bei jedem Status
+let auLief = "", auBerichtAlt = null, auBerichtZu = null;
 function automationAnzeigen(s) {
   const l = s.automation, frei = s.freigegeben && !s.anderes_geraet, belegt = !!l || s.zustand === "Rückkehr" || !!s.erkundung;
-  if (tab === "automation") {
-    document.querySelectorAll(".austart").forEach(b => { setz(b, "disabled", !frei || belegt); setz(b, "title", frei ? "" : "Zuerst im Bereich Fahren freigeben"); });
-    aus("auerkunden", $("ferkunden").disabled || !!l);
-    txt("auerkunden", s.erkundung ? "Stoppen" : "Starten");
-    aus("auzurueck", $("fzurueck").disabled || !!l);
-    txt("auzurueck", s.zustand === "Rückkehr" ? "Stoppen" : "Starten");
+  if (!$("austartblatt").hidden) {
+    const grund = auGrund(s);
+    txt("austartgrund", grund); zeig("austartgrund", !!grund);
+    aus("austartlos", !frei || !!grund);
   }
   const neben = s.automation_neben || {}, auf = neben.aufnahme, h = neben.heim;
   aus("auaufnahme", !frei || belegt || !!auf || !s.automation_neben);
@@ -1609,18 +1782,49 @@ function automationAnzeigen(s) {
   aus("aufnahmestopp", s.anderes_geraet); aus("aufnahmeweg", s.anderes_geraet);
   aus("heimnein", s.anderes_geraet);
   aus("hinfahren", !s.automation_neben);
-  zeig("aulauf", !!l);
-  if (!l) return;
-  txt("aulaufname", l.name);
-  txt("aulaufschritt", "Schritt " + l.schritt + " von " + l.von + (l.runden > 1 ? ", Durchgang " + l.runde + " von " + l.runden : ""));
-  txt("aulauftext", l.text);
-  stil($("aulaufbalken"), "transform", "scaleX(" + ((l.runde - 1) * l.von + l.schritt - 1) / (l.runden * l.von) + ")");
+  auErgebnis(belegt ? null : neben.bericht || null, neben.bericht || null);
+  zeig("aulauf", belegt); kl($("v-automation"), "faehrt", belegt);
+  const lief = l ? l.name + l.von : "";
+  if (lief !== auLief) { auLief = lief; if (l) auHolen(); }     // die Schritte dazu holen
+  if (!belegt) return;
+  const e = s.erkundung;
+  txt("aulaufname", l ? l.name : e ? "Raum erfassen" : "Zurück zum Startpunkt");
+  txt("aulaufschritt", l ? "Schritt " + l.schritt + " von " + l.von + (l.runden > 1 ? ", Durchgang " + l.runde + " von " + l.runden : "") : e ? uhr(e.dauer_s) : "fährt");
+  txt("aulauftext", l ? l.text : e ? e.text : "Fährt den gespeicherten Weg zurück");
+  zeig("aulaufspur", !!l);
+  if (l) stil($("aulaufbalken"), "transform", "scaleX(" + ((l.runde - 1) * l.von + l.schritt - 1) / (l.runden * l.von) + ")");
+  const schritte = l && auDaten && auDaten.laufend && auDaten.laufend.name === l.name && auDaten.laufend.schritte.length === l.von ? auDaten.laufend.schritte : [];
+  if (!gleich($("aulaufliste"), schritte)) auFolge($("aulaufliste"), schritte);
+  zeig("aulaufliste", schritte.length > 1);
+  if (l) [...$("aulaufliste").children].forEach((li, i) => { kl(li, "fertig", i < l.schritt - 1); kl(li, "jetzt", i === l.schritt - 1); });
   aus("aulaufstopp", s.anderes_geraet);
 }
-$("aulaufstopp").onclick = () => senden("/api/automation", {aktion: "stopp"});
+// Bericht der letzten Fahrt: erscheint von selbst, sobald das Fahrzeug steht
+function auErgebnis(b, neu) {
+  if (neu && neu.stand === "fertig" && auBerichtAlt === neu.id + "schreibt") {
+    auHolen();
+    if (tab !== "automation") hinweis("Bericht bereit: Bereich Automation");
+  }
+  auBerichtAlt = neu ? neu.id + neu.stand : null;
+  const da = !!b && b.id !== auBerichtZu;
+  zeig("auergebnis", da);
+  if (!da) return;
+  const fertig = b.stand === "fertig";
+  txt("auergname", b.name || "Bericht");
+  txt("auergstand", b.stand === "fehler" ? "Bericht fehlt" : b.ok ? "Abgeschlossen" : "Nicht vollständig");
+  setz($("auergstand"), "className", "etikett " + (b.stand === "fehler" ? "fehler" : b.ok ? "ok" : "warnung"));
+  txt("auergtext", b.text);
+  txt("auergwerte", b.id ? [uhr(b.dauer_s) + " min", komma(b.weg_m) + " m gefahren", b.fotos === 1 ? "1 Foto" : b.fotos + " Fotos"].join("  ·  ") : "");
+  zeig("auergpdf", b.stand !== "fehler"); zeig("auergcsv", fertig);
+  txt("auergpdf", fertig ? "Bericht öffnen (PDF)" : "Bericht wird geschrieben");
+  kl($("auergpdf"), "wartet", !fertig);
+  if (fertig) { attr($("auergpdf"), "href", b.pdf + "?ansicht=1"); attr($("auergcsv"), "href", b.csv); } else $("auergpdf").removeAttribute("href");
+}
+$("auergzu").onclick = () => { const b = status && status.automation_neben && status.automation_neben.bericht; auBerichtZu = b ? b.id : null; $("auergebnis").hidden = true; };
+$("aulaufstopp").onclick = () => $("laufstopp").onclick();
 $("auaufnahme").onclick = async () => {
   const name = $("austreckenname").value;
-  if (await apiFehler("/api/automation", {aktion: "aufnahme_start", name})) { $("austreckenname").value = ""; tabWechseln("fahren"); hinweis("Aufnahme läuft. Jetzt die Strecke fahren."); }
+  if (await apiFehler("/api/automation", {aktion: "aufnahme_start", name})) { $("austreckenname").value = ""; $("austreckenblatt").hidden = true; tabWechseln("fahren"); hinweis("Aufnahme läuft. Jetzt die Strecke fahren."); }
 };
 $("aufnahmestopp").onclick = async () => { if (await apiFehler("/api/automation", {aktion: "aufnahme_stopp"})) auHolen(); };
 $("aufnahmeweg").onclick = async () => {
@@ -1646,7 +1850,6 @@ function hinSetzen(an) {
   radarZeichnen();
 }
 $("hinfahren").onclick = () => hinSetzen(!hinAn);
-$("auhinfahren").onclick = () => { tabWechseln("lidar"); hinSetzen(true); $("grossradar").scrollIntoView({block: "nearest"}); };
 async function hinPunkt([cx, cy]) {
   if (!wandler) return;
   const x = Math.round((cx - wandler.ox) / wandler.s), y = Math.round((wandler.oy - cy) / wandler.s), karte = kartenmodus;
@@ -1679,69 +1882,86 @@ function wegMalen(c, t) {
   rc.stroke(); rc.setLineDash([]);
   kreis(punkte[punkte.length - 1]);
 }
-$("auerkunden").onclick = () => $("ferkunden").click();
-$("auzurueck").onclick = () => $("fzurueck").click();
+// Eigene Abläufe zusammenstellen
 $("auneu").onclick = () => auOeffnen({id: null, name: "", tempo: 25, wiederholen: 1, hindernis: "warten", schritte: []});
-
 function auOeffnen(a) {
-  auEntwurf = JSON.parse(JSON.stringify(a));
-  $("autitel").textContent = a.id ? "Automation ändern" : "Neue Automation";
-  $("auname").value = a.name; $("autempo").value = a.tempo; $("aumal").value = a.wiederholen; $("auhindernis").value = a.hindernis;
-  $("auliste").hidden = true; $("aueditor").hidden = false; $("v-automation").scrollTop = 0;
+  auEntwurf = auKopie(a);
+  $("autitel").textContent = a.id ? "Ablauf ändern" : "Neuer Ablauf";
+  $("auname").value = a.name;
+  $("auhaupt").hidden = true; $("aueditor").hidden = false; $("v-automation").scrollTop = 0;
   auSchritteMalen();
 }
-function auSchliessen() { auEntwurf = null; $("auliste").hidden = false; $("aueditor").hidden = true; }
+function auSchliessen() { auEntwurf = null; $("auhaupt").hidden = false; $("aueditor").hidden = true; }
 $("auzu").onclick = auSchliessen;
 function auSymbolKnopf(symbol, text, tun, aus) {
-  const b = auEl("button"); b.innerHTML = '<svg class="s"><use href="#' + symbol + '"/></svg>';
+  const b = auEl("button"); b.innerHTML = '<svg class="s"><use href="#' + symbol + '"/></svg>'; b.type = "button";
   b.setAttribute("aria-label", text); b.title = text; b.disabled = !!aus; b.onclick = tun;
   return b;
 }
+// Felder eines Schritts. Fahren und Drehen zeigen eine Richtung statt eines Vorzeichens.
+function auSchrittFelder(s) {
+  const aus = [];
+  for (const [feld, text, einheit, min, max, , schritt] of AU_ARTEN[s.art][1]) {
+    if (einheit === "wahl") {
+      const moeglich = min();
+      if (moeglich.length <= 3) { aus.push(auAuswahl(text, moeglich, s[feld], w => { s[feld] = w; })); continue; }
+      const z = auEl("label", "austell"), w = auEl("select", "eingabe");
+      for (const [wert, name] of moeglich) { const o = auEl("option", "", name); o.value = wert; w.append(o); }
+      w.value = s[feld]; w.onchange = () => { s[feld] = w.value; };
+      z.append(auEl("span", "autext", text), w); aus.push(z);
+    } else if (s.art === "fahren" || s.art === "drehen") {
+      let sinn = s[feld] < 0 ? -1 : 1, betrag = Math.abs(s[feld]);
+      const setzen = () => { s[feld] = betrag === null ? null : sinn * betrag; };
+      aus.push(auAuswahl("Richtung", s.art === "fahren" ? [[1, "vorwärts"], [-1, "rückwärts"]] : [[-1, "links"], [1, "rechts"]], sinn, w => { sinn = w; setzen(); }));
+      aus.push(auZahl(text, einheit, s.art === "fahren" ? 1 : 5, max, schritt, betrag, w => { betrag = w; setzen(); }));
+    } else aus.push(auZahl(text, einheit, min, max, schritt, s[feld], w => { s[feld] = w; }));
+  }
+  return aus;
+}
 function auSchritteMalen() {
-  const ol = $("auschritte"), ss = auEntwurf.schritte; ol.textContent = "";
+  const ol = $("auschritte"), a = auEntwurf, ss = a.schritte, schluss = ss.some(s => AU_SCHLUSS.includes(s.art)); ol.textContent = "";
+  if (schluss) a.wiederholen = 1;
+  const e = $("aueinstellungen"); e.textContent = "";
+  e.append(auTempoWahl(a), auAuswahl("Bei Hindernis", AU_HINDERNIS, a.hindernis, w => { a.hindernis = w; }));
+  if (!schluss) e.append(auZahl("Durchgänge", "", 1, 20, 1, a.wiederholen, w => { a.wiederholen = w; }));
   ss.forEach((s, i) => {
-    const li = auEl("li"), was = auEl("div", "was"), werte = auEl("div", "werte");
-    for (const [feld, text, einheit, min, max, standard, schritt] of AU_ARTEN[s.art][1]) {
-      if (einheit === "wahl") {
-        const l = auEl("label", "", text), w = document.createElement("select");
-        for (const [wert, name] of min()) { const o = auEl("option", "", name); o.value = wert; w.append(o); }
-        w.value = s[feld]; w.onchange = () => { s[feld] = w.value; };
-        l.append(w); werte.append(l);
-        continue;
-      }
-      const l = auEl("label", "", text), e = document.createElement("input");
-      e.type = "number"; e.min = min; e.max = max; e.step = schritt; e.value = s[feld];
-      e.oninput = () => { s[feld] = e.value === "" ? null : Number(e.value); };
-      l.append(e, einheit); werte.append(l);
-    }
-    was.append(auEl("div", "titel", AU_ARTEN[s.art][0]));
-    if (werte.childNodes.length) was.append(werte);
+    const li = auEl("li"), kopf = auEl("div", "schrittkopf"), nr = i + 1, fest = AU_SCHLUSS.includes(s.art);
     const tausch = d => { [ss[i], ss[i + d]] = [ss[i + d], ss[i]]; auSchritteMalen(); };
-    const nr = i + 1;
-    li.append(auEl("span", "nr", nr + "."), was, auSymbolKnopf("i-hoch", "Schritt " + nr + " nach oben", () => tausch(-1), i === 0),
-      auSymbolKnopf("i-runter", "Schritt " + nr + " nach unten", () => tausch(1), i === ss.length - 1),
-      auSymbolKnopf("i-minus", "Schritt " + nr + " entfernen", () => { ss.splice(i, 1); auSchritteMalen(); }));
-    ol.append(li);
+    kopf.append(auSymbol(AU_ARTEN[s.art][2]), auEl("b", "", nr + ". " + AU_ARTEN[s.art][0]),
+      auSymbolKnopf("i-hoch", "Schritt " + nr + " nach oben", () => tausch(-1), i === 0 || fest),
+      auSymbolKnopf("i-runter", "Schritt " + nr + " nach unten", () => tausch(1), i === ss.length - 1 || AU_SCHLUSS.includes(ss[i + 1].art)),
+      auSymbolKnopf("i-zu", "Schritt " + nr + " entfernen", () => { ss.splice(i, 1); auSchritteMalen(); }));
+    li.append(kopf, ...auSchrittFelder(s)); ol.append(li);
   });
-  $("auanzahl").textContent = ss.length ? ss.length + " von höchstens 30" : "Noch keine Schritte";
+  $("auanzahl").textContent = ss.length ? ss.length + " von höchstens 30" : "";
+  if (!ss.length) ol.append(auEl("p", "klein", "Unten antippen, was das Fahrzeug der Reihe nach tun soll."));
   const p = $("aupalette"); p.textContent = "";
-  for (const [art, [titel, felder]] of Object.entries(AU_ARTEN)) {
-    const b = auEl("button", "pille", titel);
-    b.disabled = ss.length >= 30 || (art === "strecke" && !felder[0][3]().length) || (AU_SCHLUSS.includes(art) && ss.some(s => AU_SCHLUSS.includes(s.art)));
-    b.onclick = () => {
-      const neu = auS(art, Object.fromEntries(felder.map(f => [f[0], f[2] === "wahl" ? f[3]()[0][0] : f[5]])));
-      const letzter = ss[ss.length - 1];
-      if (letzter && AU_SCHLUSS.includes(letzter.art)) ss.splice(ss.length - 1, 0, neu); else ss.push(neu);   // Rückkehr und Erkundung bleiben am Schluss
-      auSchritteMalen();
-    };
-    p.append(b);
+  for (const [gruppe, arten] of AU_PALETTE) {
+    const z = auEl("div", "pillen");
+    for (const art of arten) {
+      const [titel, felder, symbol] = AU_ARTEN[art], b = auEl("button", "pille");
+      b.type = "button"; b.innerHTML = '<svg class="s" aria-hidden="true"><use href="#' + symbol + '"/></svg>'; b.append(titel);
+      b.disabled = ss.length >= 30 || (art === "strecke" && !felder[0][3]().length) || (AU_SCHLUSS.includes(art) && schluss);
+      b.onclick = () => {
+        const neu = auS(art, Object.fromEntries(felder.map(f => [f[0], f[2] === "wahl" ? f[3]()[0][0] : f[5]])));
+        if (schluss) ss.splice(ss.length - 1, 0, neu); else ss.push(neu);   // Rückkehr und Erkundung bleiben am Schluss
+        auSchritteMalen();
+      };
+      z.append(b);
+    }
+    p.append(auEl("div", "label", gruppe), z);
   }
 }
-$("auspeichern").onclick = async () => {
-  const a = Object.assign({}, auEntwurf, {name: $("auname").value, tempo: Number($("autempo").value),
-                                          wiederholen: Number($("aumal").value), hindernis: $("auhindernis").value});
-  if (await apiFehler("/api/automation", {aktion: "speichern", automation: a})) { auSchliessen(); auHolen(); hinweis("Gespeichert: " + a.name.trim()); }
-};
+async function auSichern() {
+  const a = Object.assign({}, auEntwurf, {name: $("auname").value});
+  if (!a.name.trim()) { hinweis("Bitte einen Namen eingeben."); $("auname").focus(); return null; }
+  if (!await apiFehler("/api/automation", {aktion: "speichern", automation: a})) return null;
+  auSchliessen(); await auHolen();
+  const name = a.name.trim().replace(/\s+/g, " ");
+  return auDaten && (auDaten.automationen.find(x => x.id === a.id) || auDaten.automationen.filter(x => x.name === name).pop()) || null;
+}
+$("auspeichern").onclick = async () => { const a = await auSichern(); if (a) hinweis("Gespeichert: " + a.name); };
+$("auspeichernstart").onclick = async () => { const a = await auSichern(); if (a) auEigene(a); };
 
 // ---------- LiDAR Radar (F07) ----------
 let lidarNr = -1, lidarPunkte = [], kartePunkte = [], bereich = 5000;

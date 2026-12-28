@@ -42,6 +42,13 @@
   <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.500"/></symbol>
   <symbol id="i-erkunden" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12 18.400 5.600"/></symbol>
   <symbol id="i-heim" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-dreh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.500-5.800"/><path d="M20 3v4.500h-4.500"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M19 3v18M10 20V8M6 12l4-4 4 4"/></symbol>
+  <symbol id="i-bis" viewBox="0 0 24 24"><path d="M5 4h14M12 20V9M8 13l4-4 4 4"/></symbol>
+  <symbol id="i-uhr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></symbol>
+  <symbol id="i-auge" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-pendel" viewBox="0 0 24 24"><path d="M4 8h15M15.500 4.500 19 8l-3.500 3.500M20 16H5M8.500 12.500 5 16l3.500 3.500"/></symbol>
+  <symbol id="i-raum" viewBox="0 0 24 24"><path d="M4 4h16v9h-5v7H4Z"/><path d="M8 16V9h7"/></symbol>
   <symbol id="i-kreuz" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></symbol>
   <symbol id="i-mehr" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
@@ -322,65 +329,53 @@
     <div class="tile" id="aulauf" hidden>
       <div class="kopf"><h2 id="aulaufname">–</h2><span class="etikett" id="aulaufschritt">–</span></div>
       <b class="big" id="aulauftext">–</b>
-      <div class="bspur"><i class="bfuell" id="aulaufbalken"></i></div>
-      <button class="pille rot" id="aulaufstopp">Automation stoppen</button>
+      <div class="bspur" id="aulaufspur"><i class="bfuell" id="aulaufbalken"></i></div>
+      <ol class="aufolge" id="aulaufliste"></ol>
+      <button class="pille rot" id="aulaufstopp"><svg class="s"><use href="#i-stopp"/></svg>Stoppen</button>
     </div>
-    <p class="warnung" id="auhinweis" hidden></p>
-    <div id="auliste">
-      <div class="tile">
-        <div class="kopf"><h2>Meine Automationen</h2><button class="pille weiss" id="auneu">Neue Automation</button></div>
-        <div id="aueigene"></div>
-      </div>
-      <div class="tile">
-        <div class="kopf"><h2>Fertige Funktionen</h2></div>
-        <div class="check"><div>Raum selbst erfassen<div class="klein">Fährt durch den Raum, misst an mehreren Standorten und setzt die Gesamtkarte zusammen.</div></div><button class="pille" id="auerkunden">Starten</button></div>
-        <div class="check"><div>Zurück zum Startpunkt<div class="klein">Fährt den gespeicherten Weg zurück und weicht Hindernissen aus.</div></div><button class="pille" id="auzurueck">Starten</button></div>
-      </div>
-      <div class="tile" id="austreckenkarte">
-        <div class="kopf"><h2>Strecken</h2></div>
-        <p class="klein">Einmal von Hand fahren, danach fährt es die Strecke allein nach. Neue Hindernisse umfährt es. Zum Abspielen muss es dort stehen, wo die Aufnahme begonnen hat.</p>
-        <div id="austrecken"></div>
-        <div id="auaufnahmeneu">
-          <label for="austreckenname">Name der neuen Strecke</label>
-          <input class="eingabe" id="austreckenname" maxlength="40" autocomplete="off" placeholder="Strecke 1">
-          <div class="pillen"><button class="pille weiss" id="auaufnahme">Aufnahme starten</button></div>
+    <div class="tile" id="auergebnis" hidden>
+      <div class="kopf"><h2 id="auergname">–</h2><span class="etikett" id="auergstand">–</span></div>
+      <p class="klein" id="auergtext"></p>
+      <div id="auergwerte"></div>
+      <div class="pillen"><a class="pille weiss" id="auergpdf" target="_blank" rel="noopener">Bericht öffnen (PDF)</a><a class="pille" id="auergcsv" download>Messwerte (CSV)</a><button class="pille" id="auergzu">Schliessen</button></div>
+    </div>
+    <div id="auhaupt">
+      <div class="warnung" id="auhinweis" hidden><span id="auhinweistext"></span><button class="pille" id="auhinweisknopf">Eintragen</button></div>
+      <h2 class="aufrage">Was soll das Fahrzeug tun?</h2>
+      <div id="auwahl"></div>
+      <div id="auliste">
+        <div class="tile">
+          <div class="kopf"><h2>Eigene Abläufe</h2><button class="pille" id="auneu"><svg class="s"><use href="#i-plus"/></svg>Neuer Ablauf</button></div>
+          <div id="aueigene"></div>
         </div>
-      </div>
-      <div class="tile">
-        <div class="kopf"><h2>Punkt anfahren</h2></div>
-        <p class="klein">In der LiDAR-Karte einen Punkt antippen. Das Fahrzeug sucht selbst den Weg dorthin und weicht Hindernissen aus.</p>
-        <div class="pillen"><button class="pille" id="auhinfahren">Karte öffnen</button></div>
-      </div>
-      <div class="tile">
-        <div class="kopf"><h2>Von selbst zurückkommen</h2></div>
-        <label class="umschalter" for="auheimakku"><span>Bei tiefem Akku</span><input type="checkbox" class="schalter" id="auheimakku"></label>
-        <div class="aufeld"><label for="auheimprozent">Akku unter %</label><input class="eingabe" type="number" inputmode="numeric" id="auheimprozent" min="5" max="50" step="5"></div>
-        <label class="umschalter" for="auheimwlan"><span>Bei schwachem WLAN</span><input type="checkbox" class="schalter" id="auheimwlan"></label>
-        <div class="aufeld"><label for="auheimdbm">WLAN unter dBm</label><input class="eingabe" type="number" id="auheimdbm" min="-90" max="-50"></div>
-        <p class="klein">Warnt 10 s vorher und fährt dann den gespeicherten Weg zum Startpunkt zurück, auch wenn die Verbindung dabei abreisst. Der Akkustand ist geschätzt.</p>
-      </div>
-      <div class="tile">
-        <div class="kopf"><h2>Vorlagen</h2></div>
-        <p class="klein">Eine Vorlage öffnen, anpassen und als eigene Automation speichern.</p>
-        <div id="auvorlagen"></div>
+        <div class="tile">
+          <div class="kopf"><h2>Berichte</h2></div>
+          <p class="klein" id="auberichtleer">Nach jeder Automation liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
+          <div id="auberichte"></div>
+          <button class="pille" id="auberichtmehr" hidden>Alle zeigen</button>
+        </div>
+        <div class="tile">
+          <div class="kopf"><h2>Von selbst zurückkommen</h2></div>
+          <label class="umschalter" for="auheimakku"><span>Bei tiefem Akku</span><input type="checkbox" class="schalter" id="auheimakku"></label>
+          <div class="aufeld"><label for="auheimprozent">Akku unter %</label><input class="eingabe" type="number" inputmode="numeric" id="auheimprozent" min="5" max="50" step="5"></div>
+          <label class="umschalter" for="auheimwlan"><span>Bei schwachem WLAN</span><input type="checkbox" class="schalter" id="auheimwlan"></label>
+          <div class="aufeld"><label for="auheimdbm">WLAN unter dBm</label><input class="eingabe" type="number" id="auheimdbm" min="-90" max="-50"></div>
+          <p class="klein">Warnt 10 s vorher und fährt dann den gespeicherten Weg zum Startpunkt zurück, auch wenn die Verbindung dabei abreisst. Der Akkustand ist geschätzt.</p>
+        </div>
       </div>
     </div>
     <div id="aueditor" hidden>
       <div class="tile">
-        <div class="kopf"><h2 id="autitel">Neue Automation</h2></div>
+        <div class="kopf"><h2 id="autitel">Neuer Ablauf</h2></div>
         <label for="auname">Name</label>
-        <input class="eingabe" id="auname" maxlength="40" autocomplete="off">
-        <div class="aufeld"><label for="autempo">Tempo in %</label><input class="eingabe" type="number" inputmode="numeric" id="autempo" min="10" max="50" step="5"></div>
-        <div class="aufeld"><label for="aumal">Durchgänge</label><input class="eingabe" type="number" inputmode="numeric" id="aumal" min="1" max="20"></div>
-        <div class="aufeld"><label for="auhindernis">Bei Hindernis</label><select class="eingabe" id="auhindernis">
-          <option value="warten">10 s warten</option><option value="weiter">Nächster Schritt</option><option value="stopp">Sofort stoppen</option></select></div>
-        <div class="pillen"><button class="pille" id="auzu">Abbrechen</button><button class="pille weiss" id="auspeichern">Speichern</button></div>
+        <input class="eingabe" id="auname" maxlength="40" autocomplete="off" placeholder="zum Beispiel Runde im Schulzimmer">
+        <div id="aueinstellungen"></div>
+        <div class="pillen"><button class="pille" id="auzu">Abbrechen</button><button class="pille" id="auspeichern">Speichern</button><button class="pille weiss" id="auspeichernstart">Speichern und starten</button></div>
       </div>
       <div class="tile">
         <div class="kopf"><h2>Schritte</h2><span class="klein" id="auanzahl"></span></div>
         <ol id="auschritte"></ol>
-        <div class="label">Schritt hinzufügen</div>
-        <div class="pillen" id="aupalette"></div>
+        <div id="aupalette"></div>
       </div>
     </div>
   </section>
@@ -503,6 +498,42 @@
   <div class="leiste" id="aufnahmeleiste" role="status" hidden><span id="aufnahmetext">–</span><button class="pille" id="aufnahmeweg">Verwerfen</button><button class="pille weiss" id="aufnahmestopp">Speichern</button></div>
 </div>
 <div id="etikettfeld" role="tooltip" hidden></div>
+<div class="schleier" id="austartblatt" data-zu="austartzu" role="dialog" aria-modal="true" aria-label="Automation starten" hidden>
+  <div class="dialog">
+    <div class="kopf"><h2 id="austarttitel">–</h2><button class="rund" id="austartzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <p id="austartinfo"></p>
+    <div id="austartwerte"></div>
+    <div class="label" id="austartmal">So läuft es ab</div>
+    <ol class="aufolge" id="austartfolge"></ol>
+    <p class="klein" id="austartachtung"></p>
+    <div class="pillen" id="austartmehr"></div>
+    <div class="austartfuss">
+      <p class="warnung" id="austartgrund" hidden></p>
+      <div class="austartzeile">
+        <div class="freibox">
+          <div class="schieber" tabindex="0" role="slider" aria-label="Zum Freigeben schieben" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span>Zum Freigeben schieben</span><i class="griff"></i></div>
+          <div class="freidaten" hidden><i class="dot ok"></i><span class="freietikett">freigegeben</span><button class="pille sperren">Sperren</button></div>
+        </div>
+        <button class="pille weiss" id="austartlos">Losfahren</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="schleier" id="austreckenblatt" data-zu="austreckenzu" role="dialog" aria-modal="true" aria-label="Strecke nachfahren" hidden>
+  <div class="dialog">
+    <div class="kopf"><h2>Strecke nachfahren</h2><button class="rund" id="austreckenzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <p>Einmal von Hand fahren, danach fährt es die Strecke allein nach und umfährt neue Hindernisse.</p>
+    <div id="austrecken"></div>
+    <h3>Neue Strecke aufnehmen</h3>
+    <label for="austreckenname">Name</label>
+    <input class="eingabe" id="austreckenname" maxlength="40" autocomplete="off" placeholder="Strecke 1">
+    <div class="aufreigabe"><div class="freibox">
+      <div class="schieber" tabindex="0" role="slider" aria-label="Zum Freigeben schieben" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span>Zum Freigeben schieben</span><i class="griff"></i></div>
+      <div class="freidaten" hidden><i class="dot ok"></i><span class="freietikett">freigegeben</span><button class="pille sperren">Sperren</button></div>
+    </div></div>
+    <div class="pillen"><button class="pille weiss" id="auaufnahme">Aufnahme starten</button></div>
+  </div>
+</div>
 <div class="schleier" id="markdialog" data-zu="marknein" role="dialog" aria-modal="true" aria-label="Markierung" hidden>
   <div class="dialog">
     <div class="kopf"><h2>Markierung gesetzt</h2></div>

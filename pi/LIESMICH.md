@@ -167,6 +167,12 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
 - **Absicherung** (24.12.): Eine neue Freigabe direkt nach dem Not-Stopp beendet, was von selbst fuhr. Nach einem Fehler in der
   Regelschleife bleibt kein alter Fahrbefehl übrig. Fällt der LiDAR vor einem Hindernis aus, bleibt vorwärts bis zum Loslassen
   gesperrt. Die Stopp-Taste gilt auch in der Testfahrt. Steckt das Fahrzeug bei einer Automation fest, bricht sie ab.
+- **Bericht als PDF** (28.12., `bericht.py`): entsteht von selbst nach jeder Automation und nach «Raum selbst erfassen», auch nach
+  einem Abbruch. Karte mit gefahrenem Weg, Diagramme (Tempo, Abstand, Strecke, Akku, WLAN, Temperatur), LiDAR-Karten mit Massen,
+  Fotos, Ablauf, Ereignisse und Dateien. Alle Messwerte dazu als CSV. Beides liegt im laufenden Einsatz, sonst unter «Ohne Einsatz».
+  Gerechnet wird in einem eigenen Prozess mit tiefer Priorität. Ein Fehler im Bericht hält die Fahrt nicht an.
+- **Automation einfacher** (28.12.): Aufgabe antippen, einstellen, freigeben, losfahren, ohne vorher zu speichern. Das Blatt zeigt
+  zuerst, was der Reihe nach passiert, während der Fahrt ist der aktuelle Schritt markiert, danach liegt der Bericht bereit.
 - **Neue Bedienoberfläche**, vor allem auf dem Handy (nächster Abschnitt).
 - **Zuverlässigkeit (NF05):** Neustart nach Absturz, Taktwächter für die Regler, Betriebsbuch, «Fahrzeug ausschalten».
 - **Videos (F08)** zusätzlich als MP4. **Kamera (F06)** belichtet im Dunkeln länger. **LiDAR (NF09)** mit Korrektur aus dem Massbandvergleich.
@@ -179,7 +185,9 @@ Fahrzeug aufgebockt, beide Regler ausgeschaltet, auf dem Pi:
     curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi/abnahme.sh
     bash abnahme.sh
 
-**Zurück zum alten Stand**, ohne Internet, Regler wieder ausgeschaltet:
+Läuft auf dem Pi schon ein früherer Stand von `abnahme.sh`, geht das Aktualisieren mit denselben Befehlen.
+
+**Zurück zum Stand vor dem letzten Einspielen**, ohne Internet, Regler wieder ausgeschaltet. Nochmals aufrufen geht einen Schritt weiter zurück:
 
     cd ~
     bash zurueck.sh
