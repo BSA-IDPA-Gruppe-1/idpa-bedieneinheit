@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<title>Erkundungsfahrzeug (Fernzugriff)</title>
+<title>Erkundungsfahrzeug</title>
 <!--
   Bedieneinheit Erkundungsfahrzeug, IDPA Gruppe 1, BM2TE26b
   Enthält die unveränderte App aus static/ (index.html, app.css, app.js, lidar3d.js, three.min.js)
@@ -1006,29 +1006,32 @@ body:not(.frei) #austartlos { display:none; }
 /* Anmeldung für den Fernzugriff, nur vor dem Start der App sichtbar */
 #fern{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;overflow:auto;color:#f4f4f5;
   font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
-  background:radial-gradient(1200px 600px at 70% -10%,#1d2630 0%,transparent 60%),radial-gradient(900px 500px at -10% 110%,#2a1210 0%,transparent 55%),#000}
+  background:#0a0f15}
+#buehne{position:fixed;z-index:9998;border:0;background:#0a0f15;top:0;bottom:0;left:env(safe-area-inset-left);right:env(safe-area-inset-right);width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));height:100%}
+#fern.ueber{background:rgba(5,8,12,.78)} #fern.wartet{display:none}
 #fern *{box-sizing:border-box}
-#fern .karte{width:min(440px,100%);background:#111214;border:1px solid #26272b;border-radius:28px;padding:28px}
+#fern .karte{width:min(440px,100%);background:#10171f;border:1px solid #2a3542;border-radius:14px;padding:26px}
 #fern h1{font-size:28px;line-height:1.1;margin:14px 0 6px}
 #fern .klein{font-size:13px;color:#8b8d93}
 #fern label{display:block;font-size:13px;font-weight:400;color:#8b8d93;margin:16px 0 6px;padding:0;border:0;background:none;min-height:0}
-#fern input{font:inherit;font-size:16px;color:#f4f4f5;background:#0b0b0c;border:1px solid #26272b;border-radius:14px;padding:12px 14px;width:100%}
-#fern .code{font:600 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase}
+#fern input{font:inherit;font-size:16px;color:#f4f4f5;background:#0a0f15;border:1px solid #3b4958;border-radius:6px;padding:12px 14px;width:100%}
+#fern .code{font:600 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase} @media(max-width:480px){#fern .code{font-size:16px;letter-spacing:0;padding-inline:10px}}
 #fern .merken{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:16px 0 0;color:#8b8d93;font-size:14px;padding:0;border:0;background:none;min-height:0}
-#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#f4f4f5}
+#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#ff7a1a}
 #fern details{margin-top:14px;color:#8b8d93;font-size:14px}
 #fern summary{cursor:pointer;min-height:32px;display:flex;align-items:center;border:0;background:none;padding:0;border-radius:8px;outline-offset:4px;list-style:none}
 #fern summary::-webkit-details-marker{display:none}
 #fern summary::before{content:"›";margin-right:8px;transition:transform .15s}
 #fern details[open]>summary::before{transform:rotate(90deg)}
-#fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:999px;border:0;background:#f4f4f5;color:#000;cursor:pointer}
+#fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:6px;border:0;background:#ff7a1a;color:#160a02;cursor:pointer}
+#fern button#fernzurueck{margin-top:10px;background:none;color:#eef2f7;border:1px solid #526173}
 #fern button:disabled{opacity:.4}
 #fern .marke{display:flex;align-items:center;gap:10px;font-weight:600}
 #fern .logo{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:#1a1b1e;border:1px solid #26272b}
 #fern .logo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8}
 #fern .schritte{display:flex;gap:6px;margin-top:18px}
 #fern .schritte i{flex:1;height:4px;border-radius:2px;background:#26272b}
-#fern .schritte i.an{background:#f4f4f5} #fern .schritte i.fehl{background:#e5261c}
+#fern .schritte i.an{background:#ff7a1a} #fern .schritte i.fehl{background:#e5261c}
 #fernstand{margin:14px 0 0;min-height:20px;font-size:14px} #fernstand.fehl{color:#ff7a70}
 #fern #appinst{margin-top:18px;border-top:1px solid #26272b;padding-top:12px}
 #fern #appinst>summary{color:#f4f4f5;min-height:44px}
@@ -1056,6 +1059,7 @@ body:not(.frei) #austartlos { display:none; }
       <p class="klein">Muss derselbe Broker sein wie in fernzugriff.py.</p>
     </details>
     <button id="fernlos" type="submit">Verbinden</button>
+    <button id="fernzurueck" type="button">Zur Startseite</button>
     <div class="schritte" aria-hidden="true"><i id="fs1"></i><i id="fs2"></i><i id="fs3"></i></div>
     <p id="fernstand" role="status"></p>
     <details id="appinst">
@@ -2084,6 +2088,7 @@ if (gespeichert.code) $("fernmerken").checked = true;
 if (start.broker) $("fernbroker").value = start.broker;
 $("ferncode").addEventListener("input", () => { const c = codeNormal($("ferncode").value).slice(0, 20); $("ferncode").value = codeZeigen(c); });
 
+let horcht = null;
 async function verbinden() {
   const code = codeNormal($("ferncode").value), broker = $("fernbroker").value.trim();
   if (code.length !== 20) { stand("Der Fahrzeugcode hat 20 Zeichen. Er steht im Terminal von fernzugriff.py.", true); return; }
@@ -2092,6 +2097,7 @@ async function verbinden() {
   try {
     try { if ($("fernmerken").checked) localStorage.setItem(SPEICHER, JSON.stringify({code, broker})); else localStorage.removeItem(SPEICHER); } catch (e) {}
     schritt(0); stand("Verbinde mit dem Broker …");
+    await horcht;
     await schluesselAbleiten(code);
     if (mqtt && (mqtt.kanal !== kanal || mqtt.url !== broker)) { mqtt.schliessen(); mqtt = null; brokerOk = false; letzteBake = 0; }
     if (!mqtt) {
@@ -2109,6 +2115,7 @@ async function verbinden() {
       return;
     }
     if (!bakeApp) { schritt(1, true); stand("fernzugriff.py läuft, findet aber fahrzeug.py nicht. Beide müssen auf demselben Pi laufen (oder fernzugriff.py mit --app-host riisehirn.local starten).", true); return; }
+    if ($("fern").classList.contains("wartet")) return;
     schritt(3); stand("");
     try { sessionStorage.setItem(SITZUNG, JSON.stringify({code, broker})); } catch (e) {}
     appStarten();
@@ -2119,6 +2126,7 @@ $("fernform").addEventListener("submit", e => { e.preventDefault(); verbinden();
 function appStarten() {
   if (window.FERN_LAEUFT) return;
   window.FERN_LAEUFT = true;
+  startseiteWeg();
   $("fern").remove();
   document.body.append($("appvorlage").content.cloneNode(true));
   const s = document.createElement("script");
@@ -2146,8 +2154,51 @@ function appStarten() {
   knopf.addEventListener("click", () => { if (angebot) angebot.prompt(); angebot = null; knopf.hidden = true; });
 }
 
+// Startseite (start/index.html) in einem eigenen Rahmen: Ihre Stile und ihr 3D berühren die App nicht.
+// Beim Start der App wird der Rahmen ganz entfernt.
+let buehne = null, buehneDa = false, uhr = 0, lage = "";
+function melden(d) { if (buehne && buehneDa) buehne.contentWindow.postMessage(d, location.origin); }
+function startseiteWeg() { clearInterval(uhr); if (buehne) buehne.remove(); buehne = null; }
+function anmeldungAuf(app) {
+  $("fern").classList.remove("wartet"); melden({pause: true}); if (buehne) buehne.inert = true;
+  if (app) { $("appinst").open = true; $("appinst").scrollIntoView(); return; }
+  if (codeNormal($("ferncode").value).length === 20) { if (!$("fernlos").disabled) verbinden(); } else $("ferncode").focus();
+}
+function startseite() {
+  $("fern").classList.add("wartet", "ueber"); stand(""); schritt(0);
+  if (buehne) { buehne.inert = false; melden({pause: false}); buehne.focus(); }
+  else {
+    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=1";
+    document.body.append(buehne);
+    setTimeout(() => { if (buehne && !buehneDa) { buehne.remove(); buehne = null; $("fern").classList.remove("wartet", "ueber"); $("fernzurueck").hidden = true; } }, 8000);
+  }
+  horcht = horcht || horchen().catch(() => {});
+}
+// Mit gemerktem Code: nur zuhören, ob das Fahrzeug sendet. Es wird nichts an das Fahrzeug geschickt.
+async function horchen() {
+  const code = codeNormal(gespeichert.code || ""); if (code.length !== 20 || !crypto.subtle || mqtt) return;
+  await schluesselAbleiten(code);
+  const m = new Mqtt(gespeichert.broker || $("fernbroker").value.trim(), empfang, ok => { if (m === mqtt) brokerOk = ok; });
+  mqtt = m; m.kanal = kanal; m.themen = [kanal + "/b", kanal + "/v", kanal + "/r/" + CID]; m.verbinden();
+  const seit = Date.now(); lage = "suche"; melden({lage});
+  uhr = setInterval(() => {
+    const neu = Date.now() - letzteBake < 4000 && bakeApp ? "online" : Date.now() - seit < 8000 ? "suche" : "aus";
+    if (neu !== lage) { lage = neu; melden({lage}); }
+  }, 1000);
+}
+addEventListener("message", e => {
+  if (!buehne || e.source !== buehne.contentWindow || e.origin !== location.origin || !e.data) return;
+  if (e.data.start === "bereit") { buehneDa = true; melden({lage, pause: !$("fern").classList.contains("wartet"), app: !$("appinst").hidden}); }
+  if (e.data.start === "verbinden") anmeldungAuf(false);
+  if (e.data.start === "app") anmeldungAuf(true);
+});
+$("fernzurueck").addEventListener("click", startseite);
+addEventListener("keydown", e => { if (e.key === "Escape" && !window.FERN_LAEUFT && buehne && !$("fern").classList.contains("wartet")) startseite(); });
+
 // Nach einem Neuladen durch die App (zum Beispiel nach der PIN) direkt weiter
 if (auto && auto.code) verbinden();
+else if (location.protocol === "file:" || location.hash === "#verbinden") $("fernzurueck").hidden = location.protocol === "file:";
+else startseite();
 })();
 </script>
 </body>

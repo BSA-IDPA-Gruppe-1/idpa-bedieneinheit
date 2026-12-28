@@ -1,0 +1,3 @@
+three.js (in start.js enthalten): MIT License, Copyright 2010-2026 three.js authors, https://threejs.org
+meshoptimizer Decoder (in start.js enthalten): MIT License, Copyright (c) 2016-2026 Arseny Kapoulkine, https://github.com/zeux/meshoptimizer
+Archivo (archivo.woff2): SIL Open Font License 1.1, Copyright The Archivo Project Authors, https://github.com/Omnibus-Type/Archivo
