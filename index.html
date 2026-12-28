@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-title" content="Erkundung">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <title>Erkundungsfahrzeug (Fernzugriff)</title>
 <!--
   Bedieneinheit Erkundungsfahrzeug, IDPA Gruppe 1, BM2TE26b
@@ -1017,7 +1020,7 @@ body:not(.frei) #austartlos { display:none; }
 #fern summary{cursor:pointer;min-height:32px;display:flex;align-items:center;border:0;background:none;padding:0;border-radius:8px;outline-offset:4px;list-style:none}
 #fern summary::-webkit-details-marker{display:none}
 #fern summary::before{content:"›";margin-right:8px;transition:transform .15s}
-#fern details[open] summary::before{transform:rotate(90deg)}
+#fern details[open]>summary::before{transform:rotate(90deg)}
 #fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:999px;border:0;background:#f4f4f5;color:#000;cursor:pointer}
 #fern button:disabled{opacity:.4}
 #fern .marke{display:flex;align-items:center;gap:10px;font-weight:600}
@@ -1027,6 +1030,12 @@ body:not(.frei) #austartlos { display:none; }
 #fern .schritte i{flex:1;height:4px;border-radius:2px;background:#26272b}
 #fern .schritte i.an{background:#f4f4f5} #fern .schritte i.fehl{background:#e5261c}
 #fernstand{margin:14px 0 0;min-height:20px;font-size:14px} #fernstand.fehl{color:#ff7a70}
+#fern #appinst{margin-top:18px;border-top:1px solid #26272b;padding-top:12px}
+#fern #appinst>summary{color:#f4f4f5;min-height:44px}
+#fern #appinst details{margin-top:4px} #fern #appinst details summary{min-height:44px}
+#fern #appinst ol{margin:0 0 8px;padding-left:20px} #fern #appinst li{margin:6px 0} #fern #appinst b{color:#f4f4f5;font-weight:600}
+#fern #appinstjetzt{margin:8px 0 6px;min-height:48px;background:#1a1b1e;color:#f4f4f5;border:1px solid #3a3b40}
+#fern #appinst [hidden],#fern #appinst[hidden]{display:none}
 #st-fern{cursor:pointer}
 .fernblatt{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
@@ -1049,6 +1058,24 @@ body:not(.frei) #austartlos { display:none; }
     <button id="fernlos" type="submit">Verbinden</button>
     <div class="schritte" aria-hidden="true"><i id="fs1"></i><i id="fs2"></i><i id="fs3"></i></div>
     <p id="fernstand" role="status"></p>
+    <details id="appinst">
+      <summary>Als App installieren</summary>
+      <button type="button" id="appinstjetzt" hidden>Jetzt installieren</button>
+      <details id="appinst-ios"><summary>iPhone und iPad</summary><ol>
+        <li>Diese Seite in <b>Safari</b> öffnen.</li>
+        <li><b>Teilen</b> antippen (Quadrat mit Pfeil nach oben). Ist es nicht zu sehen, zuerst das Menü neben der Adresse öffnen.</li>
+        <li><b>Zum Home-Bildschirm</b> wählen. «Als Web-App öffnen» eingeschaltet lassen, falls es erscheint.</li>
+        <li><b>Hinzufügen</b> antippen.</li></ol></details>
+      <details id="appinst-android"><summary>Android</summary><ol>
+        <li>Diese Seite in <b>Chrome</b> öffnen.</li>
+        <li>Menü <b>⋮</b> oben rechts öffnen.</li>
+        <li><b>Zum Startbildschirm hinzufügen</b> und dann <b>Installieren</b> wählen.</li></ol></details>
+      <details id="appinst-pc"><summary>Windows (Edge oder Chrome)</summary><ol>
+        <li>Rechts in der Adresszeile auf das <b>Installationssymbol</b> klicken und bestätigen.</li>
+        <li>Fehlt das Symbol, in Edge: Menü <b>…</b>, <b>Weitere Tools</b>, <b>Apps</b>, <b>Diese Website als App installieren</b>. In Chrome: Menü <b>⋮</b>, <b>Streamen, speichern und teilen</b>, <b>Seite als App installieren</b>.</li>
+        <li>Die App steht danach im Startmenü.</li></ol></details>
+      <p class="klein">Beim ersten Öffnen der App den Fahrzeugcode eventuell nochmals eingeben. Die App braucht Internet, wie diese Seite. Direkt am Fahrzeug (riisehirn.local) ist die Verbindung nicht verschlüsselt, dort gibt es auf Android nur eine Verknüpfung.</p>
+    </details>
   </form>
 </div>
 
@@ -2105,6 +2132,18 @@ function appStarten() {
     b.onclick = () => { try { sessionStorage.removeItem(SITZUNG); } catch (e) {} if (mqtt) mqtt.schliessen(); location.reload(); };
     zu.append(b);
   }
+}
+
+// Anleitung «Als App installieren»: nur auf der Anmeldung, ohne Service Worker, es wird nichts zwischengespeichert
+{
+  const kasten = $("appinst"), knopf = $("appinstjetzt"), ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  $(ios ? "appinst-ios" : /Android/.test(ua) ? "appinst-android" : "appinst-pc").open = true;
+  if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) kasten.hidden = true;
+  let angebot = null;
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); angebot = e; knopf.hidden = false; });
+  addEventListener("appinstalled", () => { kasten.hidden = true; });
+  knopf.addEventListener("click", () => { if (angebot) angebot.prompt(); angebot = null; knopf.hidden = true; });
 }
 
 // Nach einem Neuladen durch die App (zum Beispiel nach der PIN) direkt weiter
