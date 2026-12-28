@@ -167,9 +167,12 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
 - **Absicherung** (24.12.): Eine neue Freigabe direkt nach dem Not-Stopp beendet, was von selbst fuhr. Nach einem Fehler in der
   Regelschleife bleibt kein alter Fahrbefehl übrig. Fällt der LiDAR vor einem Hindernis aus, bleibt vorwärts bis zum Loslassen
   gesperrt. Die Stopp-Taste gilt auch in der Testfahrt. Steckt das Fahrzeug bei einer Automation fest, bricht sie ab.
-- **Bericht als PDF** (28.12., `bericht.py`): entsteht von selbst nach jeder Automation und nach «Raum selbst erfassen», auch nach
-  einem Abbruch. Karte mit gefahrenem Weg, Diagramme (Tempo, Abstand, Strecke, Akku, WLAN, Temperatur), LiDAR-Karten mit Massen,
-  Fotos, Ablauf, Ereignisse und Dateien. Alle Messwerte dazu als CSV. Beides liegt im laufenden Einsatz, sonst unter «Ohne Einsatz».
+- **Messbericht als PDF** (28.12., `bericht.py`): entsteht von selbst nach jeder Automation und nach «Raum selbst erfassen», auch nach
+  einem Abbruch. Aufgebaut wie das Pflichtenheft: Zusammenfassung, Inhaltsverzeichnis, Ablauf, Messeinrichtung, Ergebnisse,
+  Messunsicherheit und Anhang, mit nummerierten Abbildungen und Tabellen. Enthält Karte mit gefahrenem Weg, Soll und Ist jeder Bewegung,
+  Raummasse, LiDAR-Karten, zwölf Messgrössen im Verlauf mit Kennwerten, Fotos, Einstellungen, Ereignisse und Dateien. Alle Messwerte
+  dazu als CSV (20 Spalten, im Anhang erklärt). Beides liegt im laufenden Einsatz, sonst unter «Ohne Einsatz».
+  `berichtschrift.py` enthält die Schrift Latin Modern (GUST Font License) zum Einbetten.
   Gerechnet wird in einem eigenen Prozess mit tiefer Priorität. Ein Fehler im Bericht hält die Fahrt nicht an.
 - **Automation einfacher** (28.12.): Aufgabe antippen, einstellen, freigeben, losfahren, ohne vorher zu speichern. Das Blatt zeigt
   zuerst, was der Reihe nach passiert, während der Fahrt ist der aktuelle Schritt markiert, danach liegt der Bericht bereit.

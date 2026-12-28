@@ -8,7 +8,7 @@ set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
-MODULE="abnahme.py automation.py bericht.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py rundum.py videos.py waechter.py"
+MODULE="abnahme.py automation.py bericht.py berichtschrift.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py rundum.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
 KONFIG="$HOME/erkundung/einstellungen.json"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }

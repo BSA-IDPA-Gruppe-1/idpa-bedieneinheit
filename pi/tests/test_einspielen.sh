@@ -49,11 +49,11 @@ cp "$PI/abnahme.sh" . && yes "" | bash abnahme.sh > "$W/ein2.log" 2>&1; pruef "D
 pkill -9 -f "fahrzeug.py --sim"; sleep 1; echo | bash zurueck.sh > "$W/zur3.log" 2>&1; pruef "Zurueck auch, wenn das neue Programm abgestuerzt ist" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
 # Vom Stand davor (VOR=Ordner pi des alten Standes) auf den neuen und schrittweise zurueck
 if [ -n "${VOR:-}" ]; then
-  rundum() { stand | grep -q "\"rundum\""; }
-  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne Schutz rundum" 'stand | grep -q "\"abnahme\"" && ! rundum'
-  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit Schutz rundum" 'rundum && [ -f rundum.py ]'
+  bericht() { python3 -c 'import bericht; assert len(bericht.SPALTEN) == 20' 2>/dev/null && [ -f berichtschrift.py ]; }
+  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch mit dem alten Bericht" 'stand | grep -q "\"rundum\"" && ! bericht'
+  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit dem neuen Bericht" 'stand | grep -q "\"rundum\"" && bericht'
   pruef "PDF oeffnet als PDF" 'mkdir -p erkundung/daten; echo x > erkundung/daten/t.pdf; curl -sI -X GET "http://127.0.0.1:8080/daten/t.pdf?ansicht=1" | grep -qi "application/pdf"'
-  echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! rundum && [ ! -f rundum.py ]'
+  echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! bericht && [ ! -f berichtschrift.py ]'
   echo | bash zurueck.sh > "$W/d.log" 2>&1; pruef "Nochmals zurueck auf den ganz alten Stand" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
 fi
 pkill -f "fahrzeug.py"; sleep 1; rm -rf "$W"; [ $schlecht = 0 ] && echo "FEHLER: keine" || echo "FEHLER: siehe oben"; exit $schlecht
