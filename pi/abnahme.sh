@@ -1,14 +1,14 @@
 #!/bin/bash
 # Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 28.12.2026):
 # Abnahme mit Testprotokoll, Grundriss, Rückkehr mit LiDAR, Betriebsbuch mit Neustart, MP4, neue Oberfläche
-# und Bericht als PDF nach jeder Automation.
+# Bericht als PDF nach jeder Automation und Kollisionsschutz rundum.
 # Fehlen «Flüssiger fahren» oder «Automation» noch, kommen sie gleich mit.
 # Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum Stand vor dem letzten Einspielen:  bash zurueck.sh
 set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
-MODULE="abnahme.py automation.py bericht.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py videos.py waechter.py"
+MODULE="abnahme.py automation.py bericht.py betrieb.py erkundung.py fahrspur.py heimweg.py navigation.py raumplan.py rundum.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
 KONFIG="$HOME/erkundung/einstellungen.json"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }
@@ -18,12 +18,12 @@ python3 -c "import numpy" 2>/dev/null || halt "Paket fehlt. Zuerst:  sudo apt in
 [ "$(df --output=avail -m . | tail -1)" -gt 200 ] || halt "Weniger als 200 MB frei auf der Speicherkarte."
 if grep -q "automation.Automation(" fahrzeug.py && ! grep -q '"heim_akku"' fahrzeug.py; then
   halt "Aeltere Automation gefunden. Zuerst fahrzeug.py aus sicherung_*_automation zurueckkopieren."; fi
-read -r -p "Fahrzeug aufgebockt und BEIDE Regler ausgeschaltet? Dann Enter (sonst Ctrl+C) "
+read -r -p "Alle Raeder frei in der Luft und Hauptschalter in Griffnaehe? Dann Enter (sonst Ctrl+C) "
 
 echo "1/4 Laden ..."
 NEU=$(mktemp -d) || exit 1
 mkdir "$NEU/static"
-for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py $MODULE; do
+for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py rundum_einbau.py $MODULE; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || halt "$d nicht geladen. Internet da?"
 done
 for d in $APP; do
@@ -36,7 +36,7 @@ curl -fsSL "$QUELLE/zurueck.sh" -o "$NEU/zurueck.sh" || halt "zurueck.sh nicht g
 echo "2/4 Einbauen, in einer Kopie ..."
 cp fahrzeug.py "$NEU/fahrzeug.py"
 for d in static/*; do [ -e "$NEU/$d" ] || cp -r "$d" "$NEU/static/"; done
-for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau; do
+for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau rundum_einbau; do
   python3 "$NEU/$s.py" "$NEU/fahrzeug.py"; r=$?
   [ $r -eq 0 ] || [ $r -eq 2 ] || halt "$s passt nicht zu diesem fahrzeug.py. Bitte die Meldung oben an Claude geben."
 done
@@ -50,7 +50,7 @@ PROBE=$!
 gut=""
 for _ in $(seq 40); do
   sleep 0.5
-  if curl -fs "http://127.0.0.1:$PORT/api/status" | grep -q '"abnahme"' && curl -fs "http://127.0.0.1:$PORT/api/abnahme" | grep -q '"NF11"' \
+  if curl -fs "http://127.0.0.1:$PORT/api/status" | grep -q '"rundum"' && curl -fs "http://127.0.0.1:$PORT/api/abnahme" | grep -q '"NF11"' \
      && curl -fs "http://127.0.0.1:$PORT/api/automation" | grep -q '"berichte"'; then gut=1; break; fi
   kill -0 $PROBE 2>/dev/null || break
 done
@@ -102,4 +102,4 @@ laeuft=""
 for _ in $(seq 30); do sleep 1; if curl -s -o /dev/null "http://127.0.0.1:8080/"; then laeuft=1; break; fi; done
 sleep 2; grep -E "FEHLER|Error|Traceback|GESPERRT" fahrzeug_start.log
 [ -n "$laeuft" ] || { echo "Das neue Programm antwortet nicht. Zurueck zum alten Stand mit:  cd $HIER; bash zurueck.sh"; exit 1; }
-echo "Laeuft. Jetzt Regler einschalten, Piepsen abwarten, App neu laden und zuerst aufgebockt testen."
+echo "Laeuft. App neu laden und zuerst mit den Raedern in der Luft testen. (Regler auf OFF? Dann jetzt einschalten.)"

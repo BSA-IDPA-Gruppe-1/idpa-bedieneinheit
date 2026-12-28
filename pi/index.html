@@ -117,7 +117,7 @@
 
       <div class="dock" id="fbedien">
         <div id="ffeld">
-          <div class="gesperrt" id="joy" role="application" aria-label="Joystick zum Fahren"><div id="knauf"></div></div>
+          <div class="gesperrt" id="joy" role="application" aria-label="Joystick zum Fahren"><i id="joyzu" aria-hidden="true"></i><div id="knauf"></div></div>
           <div class="pad" id="pad">
             <span></span><button data-r="vor" aria-label="vorwärts"><svg class="s"><use href="#i-hoch"/></svg></button><span></span>
             <button data-r="links" aria-label="links drehen"><svg class="s"><use href="#i-links"/></svg></button>
@@ -167,7 +167,7 @@
 
     <aside class="side" id="fseite">
       <div class="tile" id="fabstand">
-        <small class="label">Abstand<span class="lang"> vorne</span></small>
+        <small class="label" id="fabstandlabel">Abstand vorne</small>
         <b class="big" id="fabstandwert">–</b>
         <div class="gauge" id="fskala"><span id="fzeiger" hidden><i></i></span></div>
         <div class="kv skala"><span>0</span><span>1 m</span><span>2 m</span></div>
@@ -258,6 +258,7 @@
         <b class="big" id="nahwert">–</b>
         <div class="state" id="nahtext">–</div>
         <div class="zeile"><span>Abstand vorne</span><span id="vorne">–</span></div>
+        <div class="zeile" id="hintenzeile" hidden><span>Abstand hinten</span><span id="hinten">–</span></div>
       </div>
       <div class="tile" id="ansichtkarte">
         <div class="kopf"><h2>Ansicht</h2></div>

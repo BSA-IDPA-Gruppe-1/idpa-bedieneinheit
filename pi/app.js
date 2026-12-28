@@ -233,11 +233,22 @@ function zustandText(s) {
   return s.zustand === "Stillstand" ? "freigegeben" : "fährt";
 }
 
-function abstandAnzeigen(mm) {
+function abstandText(mm) {
+  return mm === null || mm === undefined ? "–" : mm >= 1000 ? komma(mm / 1000, 2) + " m" : Math.round(mm / 10) + " cm";
+}
+// Zeigt den Abstand in Fahrtrichtung: vorne, beim Rückwärtsfahren hinten (nur mit «rundum» vom Fahrzeug)
+function abstandAnzeigen(vorne) {
+  const rundum = status && status.kollision && status.kollision.rundum;
+  const nurHinten = !!rundum && rundum.gesperrt.includes("zurueck") && !rundum.gesperrt.includes("vor");
+  const hinten = !!rundum && (nurHinten || status.zustand === "Rückwärts");
+  const mm = hinten ? rundum.hinten_mm : vorne;
+  txt("fabstandlabel", hinten ? "Abstand hinten" : "Abstand vorne");
+  kl($("fabstand"), "hinten", hinten);
+  txt("vorne", abstandText(vorne));
+  zeig("hintenzeile", !!rundum);
+  if (rundum) txt("hinten", abstandText(rundum.hinten_mm));
   const roh = mm === null || mm === undefined;
-  const text = roh ? "–" : mm >= 1000 ? komma(mm / 1000, 2) + " m" : Math.round(mm / 10) + " cm";
-  txt("fabstandwert", text);
-  txt("vorne", text);
+  txt("fabstandwert", abstandText(mm));
   const warn = status && status.kollision && status.kollision.warnung_mm || 300;
   const stopp = status && status.kollision && status.kollision.stopp_mm || 150;
   const gelb = !roh && mm < warn && mm >= stopp, rot = !roh && mm < stopp;
@@ -254,7 +265,15 @@ function kollisionAnzeigen(k) {
   let text = "", rot = false;
   if (k.zustand === "inaktiv") text = "Kollisionsschutz inaktiv";
   else if (k.zustand === "hindernismodus") text = "Hindernismodus, Schutz aus, noch " + k.rest_s + " s";
-  else if (k.zustand === "gesperrt") { text = "Hindernis, vorwärts gesperrt"; rot = true; }
+  // Gesperrte Richtungen: vorne und hinten immer melden, beim Drehen erst, wenn es jemand versucht
+  const zu = k.rundum && k.zustand !== "hindernismodus" ? k.rundum.gesperrt : k.zustand === "gesperrt" ? ["vor"] : [];
+  const vor = zu.includes("vor"), zurueck = zu.includes("zurueck"), drehen = (k.rundum && k.rundum.greift || []).find(r => r === "links" || r === "rechts");
+  if (!text && (vor || zurueck || drehen)) {
+    rot = true;
+    text = vor && zurueck ? "Hindernis vorne und hinten, vor und zurück gesperrt" : vor ? "Hindernis, vorwärts gesperrt" : zurueck ? "Hindernis hinten, rückwärts gesperrt"
+      : "Hindernis, Drehen nach " + drehen + " gesperrt";
+  }
+  sperrenMalen(zu, zurueck && !vor ? "zurueck" : !vor && drehen || "");
   txt("fbanner", text);
   kl($("fbanner"), "rot", rot);
   if (zeig("fbanner", !!text)) { kl(document.body, "banner", !!text); hinweisLage(); }
@@ -262,13 +281,20 @@ function kollisionAnzeigen(k) {
   kl($("fbildbereich"), "gefahr", rot);
   const an = k.zustand === "hindernismodus";
   knopfStand("fhindernis", an ? "warn" : "", an, an ? "Hindernismodus beenden" : "Hindernismodus");
-  const [wort, stufeK] = KOLLISION_TEXT[k.zustand] || ["–", ""];
+  let [wort, stufeK] = KOLLISION_TEXT[k.zustand] || ["–", ""];
+  if (zurueck || vor && k.zustand !== "gesperrt") [wort, stufeK] = [vor ? zurueck ? "Vor und zurück gesperrt" : "Vorwärts gesperrt" : "Rückwärts gesperrt", "bad"];
   txt("fabstandtext", wort);
   setz($("fabstandtext"), "className", "state " + stufeK);
   txt("sikollisionstand", wort);
-  setz($("sikollisionstand"), "className", "etikett " + (k.zustand === "gesperrt" ? "fehler" : stufeK === "warn" ? "warnung" : "ok"));
+  setz($("sikollisionstand"), "className", "etikett " + (stufeK === "bad" ? "fehler" : stufeK === "warn" ? "warnung" : "ok"));
   txt("sihindernis", an ? "noch " + k.rest_s + " s" : "aus");
   setz($("sihindernis"), "className", "etikett" + (an ? " warnung" : ""));
+}
+// Rote Marken am Joystick und am Steuerkreuz, roter Rand am Bild auf der Seite des Hindernisses
+function sperrenMalen(zu, rand) {
+  for (const r of ["vor", "zurueck", "links", "rechts"]) kl($("joy"), "zu-" + r, zu.includes(r));
+  RICHTUNGEN.forEach(b => kl(b, "zu", zu.includes(b.dataset.r)));
+  attr($("fbildbereich"), "data-rand", rand);
 }
 // Zustand eines Funktionsknopfs: Farbe, Ansage und bei Bedarf ein anderer Name im Blatt «Mehr»
 function knopfStand(id, klasse, gedrueckt, name, lang) {
@@ -383,7 +409,9 @@ const DOPPELT = /^(Hindernismodus|Signalverlust|Verbindung wieder|Kollisionsschu
 function anzeigen(n) {
   if (n.kamera_typ) kameraTypZeigen(n.kamera_typ);
   if ("steuergeraet" in n) uebernahmeZeigen(n);
-  status = Object.assign(status || {}, n);
+  // Die kurze Antwort beim Fahren kennt nur einen Teil des Kollisionsschutzes, der Rest bleibt stehen
+  const kollision = n.kollision && {...(status && status.kollision), ...n.kollision};
+  status = Object.assign(status || {}, n, kollision ? {kollision} : {});
   const s = status;
   if (!s.freigegeben && gehalten) allesLoesen();    // nach Not-Stopp nie von selbst weiterfahren
   txt("warnzeile", s.fehler || "");
@@ -1977,6 +2005,14 @@ let ansicht = {zoom: 1, x: 0, y: 0};         // Zoom und Verschieben im Reiter L
 let wandler = null;                          // Umrechnung Canvas <-> mm der letzten Zeichnung
 let mess = {an: false, punkte: []};
 
+// Grenze um das Fahrzeug in einer Richtung (Grad, 0 = vorne), ab LiDAR-Mitte: Umriss als Ellipse plus Abstand.
+// Ohne die Masse vom Fahrzeug (älterer Stand auf dem Pi) bleibt es ein Kreis ab der Front.
+function zoneMm(grad, grenze) {
+  const k = status && status.kollision || {}, front = k.front_mm || 0;
+  if (!k.rundum || !front) return grenze + front;
+  const w = grad * Math.PI / 180, laenge = Math.cos(w) > 0 ? front : k.rundum.heck_mm;
+  return grenze + 1 / Math.hypot(Math.sin(w) / k.rundum.halb_mm, Math.cos(w) / laenge);
+}
 const SEKTOR_VORNE = 15;      // Grad, wie LIDAR_SEKTOR_VORNE im Fahrzeug: Bereich für «Abstand vorne»
 const RUHIG = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Suchstrahl: reine Zierde, zeigt nicht den Messwinkel des Sensors. Er dreht als eigene Ebene (app.css)
@@ -2000,7 +2036,7 @@ function radarMalen(c, reichweite, mini, a) {
   const ox = m + v.x * f, oy = m + v.y * f;
   const e = mini ? g / 240 : f;                 // eine Linienbreite
   const k0 = status && status.kollision || {};
-  const warn = (k0.warnung_mm || 300) + (k0.front_mm || 0), stopp = (k0.stopp_mm || 150) + (k0.front_mm || 0);
+  const warn = k0.warnung_mm || 300, stopp = k0.stopp_mm || 150;
   rc.clearRect(0, 0, g, g);
   rc.strokeStyle = "#222"; rc.lineWidth = Math.max(1, e);
   rc.fillStyle = "#8a8a8a"; rc.font = (14 * f) + "px system-ui";
@@ -2017,10 +2053,13 @@ function radarMalen(c, reichweite, mini, a) {
   rc.fillStyle = "rgba(255,255,255,.05)";
   rc.beginPath(); rc.moveTo(ox, oy); rc.arc(ox, oy, weit, -Math.PI / 2 - halb, -Math.PI / 2 + halb); rc.fill();
   rc.setLineDash([4 * e, 4 * e]);
-  rc.strokeStyle = "rgba(245,180,0,.8)"; rc.beginPath(); rc.arc(ox, oy, warn * s, 0, 2 * Math.PI); rc.stroke();
-  rc.strokeStyle = "rgba(225,6,0,.9)"; rc.beginPath(); rc.arc(ox, oy, stopp * s, 0, 2 * Math.PI); rc.stroke();
-  rc.setLineDash([]);
   const ort = (w10, d) => { const w = w10 / 10 * Math.PI / 180; return [ox + Math.sin(w) * d * s, oy - Math.cos(w) * d * s]; };
+  for (const [grenze, farbe] of [[warn, "rgba(245,180,0,.8)"], [stopp, "rgba(225,6,0,.9)"]]) {
+    rc.strokeStyle = farbe; rc.beginPath();
+    for (let w = 0; w < 360; w += 5) rc.lineTo(...ort(w * 10, zoneMm(w, grenze)));
+    rc.closePath(); rc.stroke();
+  }
+  rc.setLineDash([]);
   // Wandkonturen: benachbarte Messpunkte verbinden, wenn sie zur gleichen Fläche gehören
   const bunt = !mini && farbmodus === "regenbogen";
   rc.strokeStyle = "rgba(255,255,255,.3)"; rc.lineWidth = Math.max(1, bunt ? 2 * e : e);
@@ -2038,7 +2077,7 @@ function radarMalen(c, reichweite, mini, a) {
   const gr = mini ? 2.5 * e : 2.5 * f;
   for (const [w10, d] of lidarPunkte) {
     if (d > reichweite * 1.5) continue;
-    rc.fillStyle = bunt ? regenbogen(d / reichweite) : d < stopp ? "#E10600" : d < warn ? "#F5B400" : mini ? "#fff" : NAH_FERN[Math.min(3, Math.floor(d / reichweite * 4))];
+    rc.fillStyle = bunt ? regenbogen(d / reichweite) : d < zoneMm(w10 / 10, stopp) ? "#E10600" : d < zoneMm(w10 / 10, warn) ? "#F5B400" : mini ? "#fff" : NAH_FERN[Math.min(3, Math.floor(d / reichweite * 4))];
     const [x, y] = ort(w10, d);
     if (!mini && nahAn && d < nahGrenze) {        // Hindernis: gross und blinkend rot
       if (blinkAn()) { rc.fillStyle = "#E10600"; rc.fillRect(x - gr * 1.5, y - gr * 1.5, gr * 3, gr * 3); }
@@ -2480,7 +2519,7 @@ function naechstesZeigen() {
   let nah = null;
   for (const p of lidarPunkte) if (!nah || p[1] < nah[1]) nah = p;
   const k0 = status && status.kollision || {};
-  const warn = (k0.warnung_mm || 300) + (k0.front_mm || 0), stopp = (k0.stopp_mm || 150) + (k0.front_mm || 0);
+  const warn = nah ? zoneMm(nah[0] / 10, k0.warnung_mm || 300) : 0, stopp = nah ? zoneMm(nah[0] / 10, k0.stopp_mm || 150) : 0;
   if (tab !== "lidar") return;
   txt("nahwert", !nah ? "–" : nah[1] >= 1000 ? komma(nah[1] / 1000, 2) + " m" : Math.round(nah[1] / 10) + " cm");
   const grad = nah ? Math.round(((nah[0] / 10 + 540) % 360) - 180) : 0;

@@ -20,7 +20,7 @@ SICH="${SICH%/}"
 [ -n "$SICH" ] && [ -f "$SICH/fahrzeug.py" ] || halt "Keine Sicherung gefunden. Nichts geaendert."
 python3 -m py_compile "$SICH/fahrzeug.py" || halt "Die Sicherung $SICH ist beschaedigt. Nichts geaendert."
 echo "Zurueck zum Stand aus $SICH. Der Pi startet dabei nicht neu, nur das Programm."
-read -r -p "Fahrzeug aufgebockt und BEIDE Regler ausgeschaltet? Dann Enter (sonst Ctrl+C) "
+read -r -p "Alle Raeder frei in der Luft und Hauptschalter in Griffnaehe? Dann Enter (sonst Ctrl+C) "
 
 # 1. Zuerst den neuen Stand zur Seite legen
 NEU="$SICH/neu"
@@ -60,7 +60,7 @@ setsid nohup python3 fahrzeug.py > fahrzeug_start.log 2>&1 < /dev/null &
 for _ in $(seq 30); do
   sleep 1
   if curl -s -o /dev/null "http://127.0.0.1:8080/"; then
-    echo "Laeuft. Jetzt Regler einschalten, Piepsen abwarten und die App neu laden."
+    echo "Laeuft. App neu laden. (Regler auf OFF? Dann jetzt einschalten.)"
     exit 0
   fi
 done

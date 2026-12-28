@@ -173,13 +173,17 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   Gerechnet wird in einem eigenen Prozess mit tiefer Priorität. Ein Fehler im Bericht hält die Fahrt nicht an.
 - **Automation einfacher** (28.12.): Aufgabe antippen, einstellen, freigeben, losfahren, ohne vorher zu speichern. Das Blatt zeigt
   zuerst, was der Reihe nach passiert, während der Fahrt ist der aktuelle Schritt markiert, danach liegt der Bericht bereit.
+- **Kollisionsschutz rundum** (28.12., `rundum.py`): sperrt beim Fahren von Hand auch rückwärts und das Drehen, wenn dort eine Ecke
+  anstossen würde. Die übrigen Richtungen bleiben frei. Joystick, Bildrand und Abstandskachel zeigen, was gesperrt ist.
+  Ausschalten: System > Kollisionsschutz > «Auch hinten und beim Drehen sperren». Der LiDAR misst nur auf seiner Höhe, zuoberst am
+  Fahrzeug: Niedrigere Hindernisse sieht er nicht. Automation, Rückkehr und Raum erfassen prüfen ihren Weg wie bisher selbst.
 - **Neue Bedienoberfläche**, vor allem auf dem Handy (nächster Abschnitt).
 - **Zuverlässigkeit (NF05):** Neustart nach Absturz, Taktwächter für die Regler, Betriebsbuch, «Fahrzeug ausschalten».
 - **Videos (F08)** zusätzlich als MP4. **Kamera (F06)** belichtet im Dunkeln länger. **LiDAR (NF09)** mit Korrektur aus dem Massbandvergleich.
 
 **Nur in der Simulation geprüft.** Der erste Test am Fahrzeug ist immer aufgebockt.
 
-Fahrzeug aufgebockt, beide Regler ausgeschaltet, auf dem Pi:
+Alle Räder frei in der Luft, Hauptschalter in Griffnähe, auf dem Pi (die Regler dürfen auf ON bleiben):
 
     cd ~
     curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi/abnahme.sh

@@ -221,6 +221,9 @@ canvas.radar { aspect-ratio:1; display:block; touch-action:manipulation; }
 body.ohneradar #fradarkachel { display:none; }
 #fbildbereich::after { content:""; position:absolute; inset:0; pointer-events:none; z-index:5; border:6px solid var(--rot); opacity:0; transition:opacity .12s; }
 #fbildbereich.gefahr::after { opacity:1; }
+#fbildbereich[data-rand="zurueck"]::after { border-width:0 0 6px; }
+#fbildbereich[data-rand="links"]::after { border-width:0 0 0 6px; }
+#fbildbereich[data-rand="rechts"]::after { border-width:0 6px 0 0; }
 #fbogen { position:absolute; left:0; right:0; bottom:0; width:100%; height:40px; pointer-events:none; z-index:3; }
 #gitter, #fadenkreuz { position:absolute; inset:0; pointer-events:none; z-index:2; }
 #gitter { background:
@@ -265,6 +268,11 @@ body.ohneradar #fradarkachel { display:none; }
 #joy::before, #joy::after, #kjoy::before, #kjoy::after { content:""; position:absolute; background:var(--rand); }
 #joy::before, #kjoy::before { left:50%; top:9%; bottom:9%; width:1px; }
 #joy::after, #kjoy::after { top:50%; left:9%; right:9%; height:1px; }
+/* Gesperrte Richtungen: rote Bogen am Rand des Joysticks */
+#joyzu { --v:transparent; --r:transparent; --z:transparent; --l:transparent; position:absolute; inset:0; border-radius:50%; pointer-events:none;
+         background:conic-gradient(from -34deg, var(--v) 68deg, transparent 0 90deg, var(--r) 0 158deg, transparent 0 180deg, var(--z) 0 248deg, transparent 0 270deg, var(--l) 0 338deg, transparent 0);
+         -webkit-mask:radial-gradient(closest-side, transparent calc(100% - 10px), #000 calc(100% - 9px)); mask:radial-gradient(closest-side, transparent calc(100% - 10px), #000 calc(100% - 9px)); }
+#joy.zu-vor #joyzu { --v:var(--rot); } #joy.zu-rechts #joyzu { --r:var(--rot); } #joy.zu-zurueck #joyzu { --z:var(--rot); } #joy.zu-links #joyzu { --l:var(--rot); }
 #knauf, #kknauf { position:absolute; left:30%; top:30%; width:40%; height:40%; border-radius:50%; z-index:1; pointer-events:none; will-change:transform;
          background:radial-gradient(circle at 35% 28%, #fff, #c6cbd2); box-shadow:0 8px 20px rgba(0,0,0,.6), inset 0 -3px 6px rgba(0,0,0,.18); }
 #kknauf { left:32%; top:32%; width:36%; height:36%; background:radial-gradient(circle at 35% 28%, #a9d5ff, #4a86c5); }
@@ -273,6 +281,7 @@ body.ohneradar #fradarkachel { display:none; }
 .pad { display:none; grid-template-columns:repeat(3, 64px); grid-auto-rows:64px; gap:4px; touch-action:none; }
 .pad button { display:flex; align-items:center; justify-content:center; border-radius:18px; border:1px solid var(--rand2); background:var(--f1); touch-action:none; padding:0; }
 .pad button.an { background:#fff; color:#000; border-color:#fff; transition:none; }
+.pad button.zu { border-color:var(--rot); color:var(--rothell); }
 .pad button:disabled { opacity:.4; }
 .pad #stopp { background:#000; }
 body.tasten .pad { display:grid; }
