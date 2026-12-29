@@ -1674,7 +1674,7 @@ class Abnahme:
         kopf = self._kopfzeilen(d)
         z = [r"% Testprotokoll des Erkundungsfahrzeugs. Mit pdfLaTeX zweimal übersetzen.", r"\documentclass[11pt,a4paper]{article}", r"\input{preambel}",
              r"\fancyhead[L]{\footnotesize\textsc{Testprotokoll\ \ |\ \ Erkundungsfahrzeug}}", r"\fancyhead[R]{\footnotesize\textsc{Gruppe 1}}",
-             r"\setlength{\headheight}{14pt}", r"\begin{document}", r"\section{Testprotokoll}",
+             r"\setlength{\headheight}{14pt}", r"\begin{document}", r"\noindent\hfill" + logo.tex(11), r"\vspace{-\baselineskip}", r"\section{Testprotokoll}",
              "Das Protokoll folgt dem Testplan aus Kapitel 3.3 des Pflichtenhefts.", "", r"\noindent", r"\begin{tabular}{@{}L{4.2cm}L{10.5cm}@{}}", r"  \toprule"]
         z += [rf"  \textbf{{{tex(k)}}} & {tex(w)} \\" for k, w in kopf] + [r"  \bottomrule", r"\end{tabular}", "", r"\medskip", tex(self._fazit(d)), "",
                                                                                        r"\input{testprotokoll_tabellen}"]

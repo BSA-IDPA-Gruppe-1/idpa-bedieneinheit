@@ -23,7 +23,7 @@ read -r -p "Alle Raeder frei in der Luft und Hauptschalter in Griffnaehe? Dann E
 echo "1/4 Laden ..."
 NEU=$(mktemp -d) || exit 1
 mkdir "$NEU/static"
-for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py rundum_einbau.py logo_einbau.py $MODULE; do
+for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py rundum_einbau.py logo_einbau.py export_einbau.py $MODULE; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || halt "$d nicht geladen. Internet da?"
 done
 for d in $APP; do
@@ -36,7 +36,7 @@ curl -fsSL "$QUELLE/zurueck.sh" -o "$NEU/zurueck.sh" || halt "zurueck.sh nicht g
 echo "2/4 Einbauen, in einer Kopie ..."
 cp fahrzeug.py "$NEU/fahrzeug.py"
 for d in static/*; do [ -e "$NEU/$d" ] || cp -r "$d" "$NEU/static/"; done
-for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau rundum_einbau logo_einbau; do
+for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau rundum_einbau logo_einbau export_einbau; do
   python3 "$NEU/$s.py" "$NEU/fahrzeug.py"; r=$?
   [ $r -eq 0 ] || [ $r -eq 2 ] || halt "$s passt nicht zu diesem fahrzeug.py. Bitte die Meldung oben an Claude geben."
 done

@@ -307,7 +307,7 @@
         <div class="pillen"><button class="pille weiss" id="gkhinzu" disabled>Zur Gesamtkarte hinzufügen</button><button class="pille" id="gkneu" disabled>Neu beginnen</button></div>
         <p class="warnung" id="gkfehler" role="alert" hidden></p>
         <div class="zeile"><span>Raum selbst erfassen</span><span id="ekstand">–</span></div>
-        <p class="klein">Das Fahrzeug misst, fügt den Standort ein, fährt bis 80 cm in eine freie, neue Richtung und misst wieder. Am Schluss fährt es zum Startpunkt zurück. Joystick oder Not-Stopp brechen ab. Die App offen lassen.</p>
+        <p class="klein">Das Fahrzeug fährt selbst durch den Raum und misst dabei laufend. Am Schluss kehrt es zum Startpunkt zurück. Joystick oder Not-Stopp brechen ab. Reisst die Verbindung ab, misst es allein fertig, anhalten geht dann nur am Hauptschalter.</p>
         <div class="pillen"><button class="pille weiss" id="ekstart" disabled>Raum selbst erfassen</button></div>
         <div class="ergebniskarte" id="gkvorschlag" hidden>
           <div class="klein">Vorschlag, noch nicht gespeichert</div>
@@ -351,7 +351,7 @@
         </div>
         <div class="tile">
           <div class="kopf"><h2>Berichte</h2><label class="pille" for="plandatei">PDF vom Gerät</label><input type="file" id="plandatei" accept="application/pdf,.pdf" hidden></div>
-          <p class="klein" id="auberichtleer">Nach jeder Automation liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
+          <p class="klein" id="auberichtleer">Nach jeder Automation, jedem Einsatz und jeder Fahrt von Hand liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
           <div id="auberichte"></div>
           <button class="pille" id="auberichtmehr" hidden>Alle zeigen</button>
         </div>
@@ -437,7 +437,7 @@
       <p class="klein">Prüft das Fahrzeug vor der Fahrt und fragt nach den Reglerschaltern.</p>
       <div class="pillen"><button class="pille" id="ausgangsort">Startpunkt setzen</button></div>
       <p class="klein">Rückkehr (F02): <span id="rueckkehr">–</span></p>
-      <p class="klein">«Zurück zum Startpunkt» fährt den gespeicherten Weg rückwärts ab und weicht Hindernissen mit dem LiDAR aus. Seinen Ort bestimmt das Fahrzeug mit dem LiDAR. Erkennt er ihn nicht, gilt die geschätzte Fahrspur, dann stimmt der Endpunkt nur ungefähr. Bei Signalverlust nur, wenn unter Einstellungen «Rückkehr bei Signalverlust» eingeschaltet ist.</p>
+      <p class="klein">«Zurück zum Startpunkt» wendet, fährt den gespeicherten Weg vorwärts zurück und weicht Hindernissen mit dem LiDAR aus. Wo es zum Wenden zu eng ist, fährt es rückwärts. Seinen Ort bestimmt das Fahrzeug mit dem LiDAR. Erkennt er ihn nicht, gilt die geschätzte Fahrspur, dann stimmt der Endpunkt nur ungefähr. Bei Signalverlust nur, wenn unter Einstellungen «Rückkehr bei Signalverlust» eingeschaltet ist.</p>
     </div>
     <div class="tile">
       <div class="kopf"><h2>Sicherheit</h2></div>
@@ -488,6 +488,24 @@
       <div class="check">Stopp<span>Leertaste</span></div>
       <div class="check">Not-Stopp<span>Esc</span></div>
       <div class="check">Hilfe<span>F1 oder ?</span></div>
+    </div>
+    <div class="tile" id="appkarte" hidden>
+      <div class="kopf"><h2>Als App installieren</h2></div>
+      <p class="klein">Dann liegt die Bedienung als Symbol auf dem Gerät. Sie geht nur auf, wenn das Gerät im gleichen Netz ist wie das Fahrzeug.</p>
+      <details data-geraet="ios"><summary>iPhone und iPad</summary><ol>
+        <li>Diese Seite in <b>Safari</b> öffnen.</li>
+        <li><b>Teilen</b> antippen (Quadrat mit Pfeil nach oben). Ist es nicht zu sehen, zuerst das Menü neben der Adresse öffnen.</li>
+        <li><b>Zum Home-Bildschirm</b> wählen. «Als Web-App öffnen» eingeschaltet lassen, falls es erscheint.</li>
+        <li><b>Hinzufügen</b> antippen.</li></ol></details>
+      <details data-geraet="android"><summary>Android</summary><ol>
+        <li>Diese Seite in <b>Chrome</b> öffnen.</li>
+        <li>Menü <b>⋮</b> oben rechts öffnen.</li>
+        <li><b>Zum Startbildschirm hinzufügen</b> wählen und bestätigen.</li></ol>
+        <p class="klein">Es entsteht nur eine Verknüpfung, die im Browser aufgeht. Mehr erlaubt Android nicht, weil die Verbindung am Fahrzeug nicht verschlüsselt ist.</p></details>
+      <details data-geraet="pc"><summary>Windows</summary><ol>
+        <li>In <b>Edge</b> das Menü <b>…</b> öffnen, dann <b>Weitere Tools</b>, <b>Apps</b>, <b>Diese Website als App installieren</b>.</li>
+        <li>In <b>Chrome</b> das Menü <b>⋮</b> öffnen, dann <b>Streamen, speichern und teilen</b> und <b>Seite als App installieren</b> oder <b>Verknüpfung erstellen</b>.</li></ol></details>
+      <p class="klein">Beim ersten Öffnen fragt die App eventuell nochmals nach der PIN.</p>
     </div>
   </section>
 </main>
@@ -558,10 +576,13 @@
     <div class="kopf"><h2 id="edname">–</h2><button class="rund" id="edzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
     <p class="klein" id="edinfo"></p>
     <p id="ednotiz" hidden></p>
-    <div class="pillen">
-      <a class="pille weiss" id="edbericht" target="_blank" rel="noopener">Einsatzbericht öffnen</a>
-      <a class="pille" id="edzip">Alles als ZIP</a>
-      <a class="pille" id="edlatex">Als LaTeX exportieren</a>
+    <a class="pille weiss" id="edzip" download>Alles exportieren</a>
+    <p class="klein" id="edzipinfo"></p>
+    <div class="pillen" id="edeinzeln">
+      <a class="pille" id="edmess" target="_blank" rel="noopener" hidden>Messbericht (PDF)</a>
+      <a class="pille" id="edwerte" download hidden>Messwerte (CSV)</a>
+      <a class="pille" id="edbericht" target="_blank" rel="noopener">Einsatzbericht</a>
+      <a class="pille" id="edlatex">LaTeX</a>
       <button class="pille" id="edloeschen">Löschen</button>
     </div>
     <div id="edkartenteil" hidden>
@@ -674,7 +695,7 @@
   </div>
 </div>
 <div class="schleier" id="verlust" role="alertdialog" aria-label="Verbindung verloren" hidden>
-  <div class="verlusttext"><b>Verbindung verloren, Fahrzeug steht</b><span id="verlustzeit">Verbinde neu</span></div>
+  <div class="verlusttext"><b id="verlusttitel">Verbindung verloren, Fahrzeug steht</b><span id="verlusthilfe" hidden></span><span id="verlustzeit">Verbinde neu</span></div>
 </div>
 <div class="schleier" id="bestaetigung" data-zu="bestnein" role="alertdialog" aria-label="Kollisionsschutz inaktiv" hidden>
   <div class="dialog">
@@ -690,13 +711,14 @@
     <p>Joystick mit dem linken Daumen, die Mitte ist Stopp. Kleine Ausschläge fahren fein. Im Bild ziehen richtet die Kamera aus, doppelt tippen zentriert, zwei Finger zoomen. Ohne aktive Eingabe stoppt das Fahrzeug nach 0,5 s.</p>
     <h3>Not-Stopp und Sperren</h3>
     <p>Not-Stopp hält sofort an und nimmt die Freigabe zurück, von jedem Gerät aus. Sperren tut dasselbe ohne Alarm, zum Beispiel für eine Pause.</p>
+    <p>Von Hand hält das Fahrzeug ohne Verbindung sofort an. Fährt es selbst (Raum erfassen, Automation, Rückkehr), macht es auch ohne Verbindung fertig und bleibt dann stehen. Der Not-Stopp in der App erreicht es so lange nicht, nur der Hauptschalter am Fahrzeug. Ausschalten: System, Einstellungen, «Selbständiges Fahren ohne Verbindung fortsetzen».</p>
     <h3>Startcheck und Freigabe</h3>
     <p>Pi starten, Programm läuft, Reglerschalter ein, Piepen abwarten. Dann den Startcheck abschliessen und zum Freigeben schieben.</p>
     <h3>Einstellungen und Kalibrieren</h3>
     <p>Werte lassen sich im Bereich System innerhalb fester Grenzen ändern, nur im Stillstand. Die Sicherheitswerte bleiben fest im Programm.</p>
     <h3>Einsätze</h3>
     <p>«Messen» neben einer gespeicherten PDF öffnet ihre Karte: zwei Punkte antippen, der Abstand steht darunter. Die Punkte rasten an Wänden und Ecken ein und lassen sich verschieben. Zwei Finger oder das Mausrad zoomen. «PDF vom Gerät» im Bereich Automation öffnet einen Bericht, der auf diesem Gerät gespeichert ist.</p>
-    <p>Im Bereich Einsätze einen Einsatz starten. Fotos, Videos, Scans, Karten und Markierungen landen dann in seinem Ordner. Daraus entsteht ein druckfertiger Bericht. Fotos erhalten eine Einblendung, das Original bleibt zusätzlich erhalten. Gelöschte Einsätze liegen 7 Tage im Papierkorb.</p>
+    <p>Im Bereich Einsätze einen Einsatz starten. Fotos, Videos, Scans, Karten und Markierungen landen dann in seinem Ordner. Daraus entsteht ein druckfertiger Bericht. Am Ende schreibt das Fahrzeug von selbst einen Messbericht über den ganzen Einsatz, auch über die Fahrten von Hand. «Alles exportieren» beim Einsatz lädt alles in einer ZIP-Datei. Fotos erhalten eine Einblendung, das Original bleibt zusätzlich erhalten. Gelöschte Einsätze liegen 7 Tage im Papierkorb.</p>
     <h3>Licht und Kamera</h3>
     <p id="hilfeir">Die IR LEDs schalten über ihren Lichtsensor selbst. Die App kann sie nicht steuern.</p>
     <p>Das Sonnensymbol im Bereich Fahren schaltet den Nachtmodus, er erhöht die Verstärkung.</p>

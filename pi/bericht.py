@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Bericht nach jeder selbständigen Fahrt als PDF, dazu alle Messwerte als CSV (IDPA Gruppe 1, mit KI-Unterstützung).
+"""Messbericht als PDF, dazu alle Messwerte als CSV: nach jeder selbständigen Fahrt, über jeden ganzen Einsatz und
+nach Fahrten von Hand ohne Einsatz (IDPA Gruppe 1, mit KI-Unterstützung).
 
 Fahrtenschreiber  schreibt während einer Automation und während «Raum selbst erfassen» mit: Weg, Abstand, Akku, WLAN,
                   Schritte, Fotos, LiDAR-Karten und Ereignisse. takt() läuft im Regeltakt und tut darum nur das Nötigste.
+Einsatzschreiber  schreibt daneben den ganzen Einsatz mit, auch wenn von Hand gefahren wird.
 bericht_pdf()     zeichnet daraus den Bericht. Das macht ein eigener Prozess (python3 bericht.py daten.json), damit das
                   Rechnen die Steuerung nie aufhält und ein Fehler im Bericht das Fahrzeug nicht betrifft.
 
 Die PDF und die CSV liegen dort, wo auch die Fotos liegen: im laufenden Einsatz, sonst unter «Ohne Einsatz».
 """
 import base64
+import bisect
 import csv
 import heapq
 import io
@@ -18,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -44,8 +48,17 @@ KOERPER_MM = 250             # nähere Punkte können das Fahrzeug selbst sein
 NACHLAUF_S = 3.0             # so lange wartet er nach dem Ende auf Fotos, Karten und das Nachmessen
 KURZ_S = 3.0                 # kürzere Fahrten ohne Weg, Foto und Karte bekommen keinen Bericht
 RECHNEN_MAX_S = 180
+EXPORT_WARTEN_S = 40         # so lange wartet der Export auf einen Bericht, danach bricht der Browser ab
 LISTE_MAX = 200
 ROHDATEN_MAX = 30
+# Bericht über einen ganzen Einsatz oder eine Fahrt von Hand
+PAUSE_S = 15.0               # so lange ohne Bewegung zählt noch als dieselbe Fahrt von Hand
+RUHE_S = 60.0                # ohne Einsatz endet die Fahrt von Hand nach so langem Stillstand
+HAND_KURZ_S, HAND_KURZ_MM = 10.0, 300      # kürzeres Rangieren ohne Einsatz bekommt keinen Bericht
+CSV_TAKT_S = 5.0             # so oft wandern die Messwerte des laufenden Einsatzes auf die microSD
+PROBEN_VOLL, PROBEN_HALB = 9000, 20000     # nach 30 min Fahrt jede Sekunde messen, nach 20000 Werten alle 5 s
+EREIGNISSE_MAX, EREIGNISSE_PDF = 3000, 300
+FOTOS_PDF = 40
 
 SPALTEN = ("Zeit_s", "X_mm", "Y_mm", "Blickrichtung_Grad", "Strecke_mm", "Gas_links_%", "Gas_rechts_%", "Abstand_vorne_mm",
            "Akku_geschaetzt_%", "WLAN_dBm", "CPU_C", "Schritt", "Abstand_hinten_mm", "Naechstes_Hindernis_mm",
@@ -118,6 +131,7 @@ class Fahrtenschreiber:
         self.faeden = []
         self.lock = threading.Lock()         # für die Liste
         st.protokoll.beobachter.append(self._ereignis)
+        self.einsatz = None if isinstance(self, Einsatzschreiber) else Einsatzschreiber(st, m, ordner, self)
 
     # ---------- Beginn und Ende ----------
 
@@ -136,6 +150,8 @@ class Fahrtenschreiber:
             self.fahrt, self.gestoert = None, True
             self.letzter = {"id": None, "name": "", "stand": "fehler", "text": f"Bericht nicht möglich: {e}", "seit": jetzt}
             self.st.protokoll.schreiben(f"Bericht nicht möglich: {type(e).__name__} {e}", self.st)
+        if self.einsatz:
+            self.einsatz.takt(jetzt)
 
     def _takt(self, jetzt):
         f, st, art = self.fahrt, self.st, self._art()
@@ -165,26 +181,29 @@ class Fahrtenschreiber:
         self._karte_neu(f)
 
     def _beginnen(self, art, lauf, jetzt):
-        st, m, k = self.st, self.m, self.m["konfig"]
         a = lauf["a"] if lauf else None
-        einsatz = m["einsaetze"].stand()
-        self.fahrt = f = {
-            "id": uuid.uuid4().hex[:8], "art": art, "lauf": lauf, "luft": None, "start": jetzt, "probe": -math.inf, "stand": False,
-            "T": ursprung_aus((0.0, 0.0, 0.0), st.spur_pose), "T_karte": None, "ort": None, "weg": 0.0, "dreh": 0.0, "blick": 0.0,
-            "bild": None, "karte_info": st.lidar.karte_info, "misst": None, "schluss": None, "ab": time.time(),
-            "ordner": str(m["ablage_ordner"]()), "gesamt": art == "erkunden", "nur_raum": art == "erkunden",
-            "daten": {
-                "name": a["name"] if a else "Raum selbst erfassen", "zeit": m["datetime"].now().isoformat(timespec="seconds"),
-                "einsatz": einsatz and einsatz["name"], "simulation": bool(st.livebild.sim), "version": m.get("VERSION", ""),
-                "proben": [], "schritte": [], "ereignisse": [], "fotos": [], "karten": [], "bilder": [], "gesamtkarte": None,
-                "teile": [],
-                "einstellungen": self._einstellungen(a)}}
-        f["daten"]["sperre_mm"], f["daten"]["warnung_mm"] = k["kollision_stopp_mm"], k["kollision_warnung_mm"]
-        f["daten"]["eingemessen"] = {"front": k["lidar_front_mm"] > 0, "heck": k["lidar_heck_mm"] > 0}
+        einsatz = self.m["einsaetze"].stand()
+        self.fahrt = f = self._leer(art, a["name"] if a else "Raum selbst erfassen", einsatz and einsatz["name"], a, jetzt)
+        f.update(lauf=lauf, gesamt=art == "erkunden", nur_raum=art == "erkunden")
         if art == "erkunden":
             f["T"] = f["T_karte"] = (0.0, 0.0, 0.0)
         self.letzter = None
         self._schritt(f, art, lauf, jetzt)
+
+    def _leer(self, art, name, einsatz, a, jetzt):
+        st, m, k = self.st, self.m, self.m["konfig"]
+        return {
+            "id": uuid.uuid4().hex[:8], "art": art, "lauf": None, "luft": None, "start": jetzt, "probe": -math.inf, "stand": False,
+            "T": ursprung_aus((0.0, 0.0, 0.0), st.spur_pose), "T_karte": None, "ort": None, "weg": 0.0, "dreh": 0.0, "blick": 0.0,
+            "bild": None, "bild_mm": BILD_MM, "karte_info": st.lidar.karte_info, "misst": None, "schluss": None, "ab": time.time(),
+            "ordner": str(m["ablage_ordner"]()), "gesamt": False, "nur_raum": False,
+            "daten": {
+                "art": art, "name": name, "zeit": m["datetime"].now().isoformat(timespec="seconds"),
+                "einsatz": einsatz, "simulation": bool(st.livebild.sim), "version": m.get("VERSION", ""),
+                "proben": [], "schritte": [], "ereignisse": [], "fotos": [], "karten": [], "bilder": [], "gesamtkarte": None,
+                "teile": [], "einstellungen": self._einstellungen(a),
+                "sperre_mm": k["kollision_stopp_mm"], "warnung_mm": k["kollision_warnung_mm"],
+                "eingemessen": {"front": k["lidar_front_mm"] > 0, "heck": k["lidar_heck_mm"] > 0}}}
 
     def _einstellungen(self, a):
         """Was für diese Fahrt eingestellt war: [(Name, Wert)]."""
@@ -301,15 +320,18 @@ class Fahrtenschreiber:
                                      round(st.akku.leistung(st.links.prozent() / 100, st.rechts.prozent() / 100), 1),
                                      round(st.lidar.frequenz, 1), punkte, round(st.schwenken.winkel), round(st.neigen.winkel)])
         b, bilder = f["bild"], f["daten"]["bilder"]
-        if st.ek or not st.lidar.daten_frisch or len(bilder) >= BILDER_MAX:
-            return                           # «Raum selbst erfassen» zeichnet seine eigene Karte
-        if b and math.dist(b[:2], (x, y)) < BILD_MM and abs(rund(a - b[2])) < BILD_RAD:
+        if not self._bild_noetig(f) or not st.lidar.daten_frisch:
+            return
+        if b and math.dist(b[:2], (x, y)) < f["bild_mm"] and abs(rund(a - b[2])) < BILD_RAD:
             return
         if not steht and (abs(st.links.prozent() - st.rechts.prozent()) > 12 or not b):
             return                           # beim Drehen ist eine Umdrehung verzerrt
         f["bild"] = (x, y, a)
-        bilder.append({"lage": [round(x, 1), round(y, 1), round(a, 4)],
+        bilder.append({"t": round(jetzt - f["start"], 1), "lage": [round(x, 1), round(y, 1), round(a, 4)],
                        "punkte": [[round(px), round(py)] for px, py in st.lidar.scan_punkte() if KOERPER_MM < math.hypot(px, py) < SICHT_MM]})
+
+    def _bild_noetig(self, f):
+        return not self.st.ek and len(f["daten"]["bilder"]) < BILDER_MAX       # «Raum selbst erfassen» zeichnet seine eigene Karte
 
     def _karte_neu(self, f):
         """Fertig gemessene LiDAR-Karte (40 Umdrehungen) übernehmen."""
@@ -322,7 +344,7 @@ class Fahrtenschreiber:
         f["karte_info"] = info
         if info and f["misst"]:
             x, y, a = f["misst"]
-            f["daten"]["karten"].append({"name": info["name"], "zeit": info["zeit"], "streuung_mm": info["streuung_mm"],
+            f["daten"]["karten"].append({"t": round(self.m["time"].monotonic() - f["start"], 1), "name": info["name"], "zeit": info["zeit"], "streuung_mm": info["streuung_mm"],
                                          "umdrehungen": info["scans"], "lage": [round(x, 1), round(y, 1), round(a, 4)],
                                          "punkte": [[round(k) for k in self.m["polar_zu_xy"](w, d)] for w, d in list(lidar.karte)
                                                     if KOERPER_MM < d < SICHT_MM]})
@@ -353,6 +375,8 @@ class Fahrtenschreiber:
     def spur_neu(self):
         """Aufruf, kurz bevor die Fahrspur neu bei null beginnt. Der Bericht zeichnet in seiner eigenen Karte weiter."""
         f = self.fahrt
+        if self.einsatz:
+            self.einsatz.spur_neu()
         if not f:
             return
         if self.st.ek and not self.st.gesamtkarte.standorte:      # die Raumerfassung beginnt ihre Karte erst jetzt
@@ -380,13 +404,22 @@ class Fahrtenschreiber:
             g = st.gesamtkarte
             with g.lock:
                 d["gesamtkarte"] = {"lage": list(f["T_karte"]), "punkte": list(g.punkte), "standorte": [dict(o) for o in g.standorte]}
-        zeit = datetime.fromisoformat(d["zeit"])
-        teil = re.sub(r"[^A-Za-z0-9]+", "-", d["name"].translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"}))).strip("-")[:30] or "Fahrt"
+        self._auftrag(f, self._dateiname(d, d["name"]))
+
+    @staticmethod
+    def _dateiname(d, name):
+        teil = re.sub(r"[^A-Za-z0-9]+", "-", name.translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"}))).strip("-")[:30] or "Fahrt"
+        return f"bericht_{datetime.fromisoformat(d['zeit']):%Y%m%d_%H%M%S}_{teil}"
+
+    def _auftrag(self, f, datei):
+        """In einem eigenen Faden schreiben lassen."""
+        d = f["daten"]
         kopf = {"id": f["id"], "name": d["name"], "zeit": d["zeit"], "dauer_s": round(d["dauer_s"]), "weg_m": round(f["weg"] / 1000, 1),
                 "fotos": len(d["fotos"]), "ok": all(t["ok"] for t in d["teile"]), "text": " ".join(t["text"] for t in d["teile"]),
-                "ordner": f["ordner"], "datei": f"bericht_{zeit:%Y%m%d_%H%M%S}_{teil}"}
+                "ordner": f["ordner"], "datei": datei}
         self.letzter = dict(kopf, stand="schreibt", seit=self.m["time"].monotonic())
         faden = threading.Thread(target=self._schreiben, args=(kopf, d, f["ab"]), daemon=True)
+        faden.ordner = f["ordner"]
         self.faeden = [t for t in self.faeden if t.is_alive()] + [faden]
         faden.start()
 
@@ -394,16 +427,10 @@ class Fahrtenschreiber:
         ziel = Path(kopf["ordner"]) / kopf["datei"]
         fehler = None
         try:
-            d["dateien"] = sorted([p.name, p.stat().st_size] for p in Path(kopf["ordner"]).iterdir()
-                                  if p.is_file() and p.stat().st_mtime >= ab and not p.name.startswith((".", "fahrprotokoll", "bericht_", "einsatz")))
+            d["dateien"] = self._dateien(kopf, ab)
             self.ordner.mkdir(parents=True, exist_ok=True)
-            roh = self.ordner / (kopf["datei"] + ".json")
-            roh.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-            p = subprocess.run([sys.executable, os.path.abspath(__file__), str(roh), str(ziel)], capture_output=True, text=True,
-                               timeout=RECHNEN_MAX_S)
-            if p.returncode:
-                fehler = (p.stderr.strip().splitlines() or ["unbekannter Fehler"])[-1]
-            else:
+            fehler = self._rechnen(d, self.ordner / (kopf["datei"] + ".json"), ziel)
+            if not fehler:
                 self._eintragen(kopf)
             for alt in sorted(self.ordner.glob("bericht_*.json"))[:-ROHDATEN_MAX]:
                 alt.unlink()
@@ -413,6 +440,54 @@ class Fahrtenschreiber:
             if self.letzter and self.letzter["id"] == kopf["id"]:
                 self.letzter.update(stand="fehler" if fehler else "fertig")
             self.st.protokoll.schreiben(f"Bericht nicht geschrieben: {fehler}" if fehler else f"Bericht {kopf['datei']}.pdf", self.st)
+
+    def _dateien(self, kopf, ab):
+        """Was während der Fahrt gespeichert wurde: [[Name, Grösse]]."""
+        return sorted([p.name, p.stat().st_size] for p in Path(kopf["ordner"]).iterdir()
+                      if p.is_file() and p.stat().st_mtime >= ab and not p.name.startswith((".", "fahrprotokoll", "bericht_", "einsatz")))
+
+    @staticmethod
+    def _rechnen(d, roh, ziel):
+        """PDF und CSV in einem eigenen Prozess rechnen. Gibt den Fehler zurück, sonst None."""
+        with open(roh, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)          # schreibt stückweise und lässt der Regelschleife ihre Zeit
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), str(roh), str(ziel)], capture_output=True, text=True,
+                           timeout=RECHNEN_MAX_S)
+        return (p.stderr.strip().splitlines() or ["unbekannter Fehler"])[-1] if p.returncode else None
+
+    # ---------- Alles exportieren ----------
+
+    def fuer_export(self, ordner, latex=None, plaene=()):
+        """Was im ZIP eines Einsatzes zu den Dateien im Ordner dazukommt: {Name: Bytes}. latex(ordner) liefert das LaTeX-Projekt,
+        plaene sind die Grundrisse mit Massen: [(Name, Bytes)]."""
+        ordner = Path(ordner)
+        dazu, fehlt = self._messbericht_abwarten(ordner), []
+        dazu.update(plaene)
+        try:
+            dazu.update({f"latex/{n}": b for n, b in (latex(ordner) if latex else {}).items()})
+        except Exception as e:                       # ohne PIL oder mit einem defekten Bild: der Rest kommt trotzdem
+            fehlt.append(f"Das LaTeX-Projekt liess sich nicht erstellen ({e}).")
+        namen = {p.name for p in ordner.iterdir() if p.is_file() and not p.name.startswith(".")} | set(dazu)
+        if not any(re.match(r"bericht_\d{8}_\d{6}_Einsatz.*\.pdf$", n) for n in namen):
+            fehlt.append("Zu diesem Einsatz gibt es keinen Messbericht (PDF). Er entsteht am Ende des Einsatzes, bei Einsätzen vor diesem Programmstand gar nicht. "
+                         "Temperatur und Signale zu jedem Ereignis stehen in fahrprotokoll.csv.")
+        dazu["INHALT.txt"] = export_inhalt(ordner, namen, fehlt).encode("utf-8-sig")
+        return dazu
+
+    def _messbericht_abwarten(self, ordner, hoechstens=EXPORT_WARTEN_S):
+        """Wartet, bis die Berichte dieses Ordners fertig sind. Läuft der Einsatz noch, kommt ein Zwischenstand zurück: {Name: Bytes}."""
+        ordner, ende, e = str(ordner), time.monotonic() + hoechstens, self.einsatz
+        def offen():
+            with self.st.lock:
+                laeuft = self.m["einsaetze"].aktiv
+                laeuft = bool(laeuft) and Path(ordner).name == laeuft["id"]
+                fahrten = [] if laeuft else [s for s in (self, e) if s.fahrt and s.fahrt["ordner"] == ordner]
+                return laeuft, bool(fahrten) or any(t.is_alive() and t.ordner == ordner for s in (self, e) for t in s.faeden)
+        laeuft, warten = offen()
+        while warten and time.monotonic() < ende:
+            time.sleep(0.2)
+            laeuft, warten = offen()
+        return e.zwischenstand() if laeuft else {}
 
     # ---------- Liste für die App ----------
 
@@ -456,6 +531,182 @@ class Fahrtenschreiber:
         if k["id"] is None:
             return {"id": None, "name": "", "stand": "fehler", "text": k["text"]}
         return dict(self._fuer_app(k), stand=k["stand"])
+
+
+def export_inhalt(ordner, namen, fehlt=()):
+    """INHALT.txt im ZIP: was welche Datei ist, das Wichtigste zuerst."""
+    try:
+        e = json.loads((ordner / "einsatz.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        e = {}
+    arten = (("Messbericht über den ganzen Einsatz (PDF)", r"bericht_\d+_\d+_Einsatz.*\.pdf"),
+             ("Alle Messwerte des Einsatzes als Tabelle, mit Zeit, Ort, Abständen, Temperatur und Akku (für Excel)", r"bericht_\d+_\d+_Einsatz.*\.csv"),
+             ("Messberichte der einzelnen selbständigen Fahrten (PDF) und ihre Messwerte (CSV)", r"bericht_\d.*\.(pdf|csv)"),
+             ("Einsatzbericht mit Karten samt Massen, Fotos und Markierungen, im Browser öffnen", r"bericht\.html"),
+             ("Grundrisse mit Massen im Massstab (PDF), in der App mit «Messen» ausmessbar", r"grundriss_.*\.pdf"),
+             ("Karten aus «Raum selbst erfassen»: Grundriss (PDF), Bild (PNG, SVG), für CAD (DXF), alle Messpunkte (CSV)", r"raumkarte_.*"),
+             ("Fahrprotokoll: jedes Ereignis mit Zeit, Signalen und Temperatur", r"fahrprotokoll.*"),
+             ("Fotos, «_original» ohne Einblendung", r"foto_.*"), ("Videos", r".*\.(avi|mp4)"),
+             ("LiDAR-Karten und Scans, als Bild und mit allen Messpunkten", r"lidar_.*"),
+             ("LaTeX-Projekt des Einsatzberichts, zum Beispiel für Overleaf (latex/bericht.tex)", r"latex/.*"),
+             ("Angaben, Markierungen und Einstellungen des Einsatzes", r"einsatz\.json"), ("Weitere Dateien", r".*"))
+    zeilen = ["Einsatz " + str(e.get("name", ordner.name)), "Beginn " + str(e.get("start", "")).replace("T", ", "), ""]
+    rest = set(namen) | {"bericht.html"}
+    for titel, muster in arten:
+        treffer = sorted(n for n in rest if re.fullmatch(muster, n))
+        rest -= set(treffer)
+        if treffer:
+            zeilen += [titel + ":"] + ["  " + n for n in treffer] + [""]
+    return "\r\n".join(zeilen + [f"Hinweis: {f}" for f in fehlt] + [""])
+
+
+class Einsatzschreiber(Fahrtenschreiber):
+    """Schreibt den ganzen Einsatz mit, auch die Fahrten von Hand. Ohne Einsatz jede Fahrt von Hand für sich.
+    Die Schritte im Bericht sind hier die Abschnitte: von Hand, Automation, Stillstand."""
+
+    def __init__(self, st, m, ordner, haupt):
+        super().__init__(st, m, ordner)
+        self.haupt = haupt
+        self.csv_faden = None
+
+    def takt(self, jetzt):
+        aktiv = self.m["einsaetze"].aktiv            # ohne Sperre: beim Speichern des Einsatzes darf hier nichts warten
+        faehrt = bool(self.st.links.signal or self.st.rechts.signal)
+        if self.gestoert:
+            self.gestoert = bool(aktiv) or faehrt
+            return
+        try:
+            self._takt_einsatz(aktiv, faehrt, jetzt)
+        except Exception as e:
+            self.fahrt, self.gestoert = None, True
+            self.st.protokoll.schreiben(f"Messbericht nicht möglich: {type(e).__name__} {e}", self.st)
+
+    def _takt_einsatz(self, aktiv, faehrt, jetzt):
+        f, art, kennung = self.fahrt, self.haupt._art(), aktiv["id"] if aktiv else None
+        if f and (f["kennung"] != kennung or kennung is None and (art or jetzt - f["hand"] > RUHE_S)):
+            self._ende(f, jetzt)
+            f = None
+        if f is None:
+            if kennung is None and (art or not faehrt):
+                return
+            f = self._anfang(aktiv, jetzt)
+        if faehrt and not art:
+            f["hand"] = jetzt
+        self._abschnitt(f, art or ("hand" if jetzt - f["hand"] < PAUSE_S else "stand"), jetzt)
+        n = len(f["daten"]["proben"])
+        if jetzt - f["probe"] >= (5.0 if n > PROBEN_HALB else 1.0 if n > PROBEN_VOLL or not faehrt and f["stand"] else PROBE_S):
+            f["probe"], f["stand"] = jetzt, not faehrt
+            self._messen(f, jetzt, not faehrt)
+        self._karte_neu(f)
+        if kennung and jetzt - f["csv_zeit"] >= CSV_TAKT_S and not (self.csv_faden and self.csv_faden.is_alive()):
+            f["csv_zeit"], teil = jetzt, f["daten"]["proben"][f["csv_n"]:]
+            self.csv_faden = threading.Thread(target=self._csv_weiter, args=(f, teil), daemon=True)
+            f["csv_n"] += len(teil)
+            self.csv_faden.start()
+
+    def _anfang(self, aktiv, jetzt):
+        name = aktiv["name"] if aktiv else "Fahrt von Hand"
+        self.fahrt = f = self._leer("einsatz" if aktiv else "hand", name, aktiv and name, None, jetzt)
+        f.update(kennung=aktiv["id"] if aktiv else None, hand=-math.inf, csv_zeit=jetzt, csv_n=0,
+                 datei=self._dateiname(f["daten"], "Einsatz-" + name if aktiv else name))
+        for k in ("objekt", "bediener", "notiz"):
+            f["daten"][k] = aktiv.get(k, "") if aktiv else ""
+        return f
+
+    def _abschnitt(self, f, art, jetzt):
+        lauf, liste = self.st.automation.lauf, f["daten"]["schritte"]
+        wo = (art, id(lauf) if art == "automation" else 0)
+        if f.get("wo") == wo:
+            return
+        ab = jetzt
+        if liste:
+            if art == "stand" and liste[-1]["art"] == "hand":      # der Stillstand begann schon mit der letzten Bewegung
+                ab = max(f["hand"], f["start"] + liste[-1]["ab"])
+            self._schritt_zu(f, ab)
+        f["wo"] = wo
+        text = {"hand": "Fahrt von Hand", "stand": "Stillstand", "automation": f"Automation «{lauf['a']['name']}»" if lauf else ""}.get(art)
+        liste.append({"art": art, "text": text or schritt_text({"art": art}), "runde": None, "nr": None,
+                      "ab": round(ab - f["start"], 1), "bis": None, "weg": f["weg"], "dreh": f["dreh"]})
+
+    def _bild_noetig(self, f):
+        """Auch ein langer Einsatz soll überall Aufnahmen haben: Ist die Liste voll, bleibt jede zweite, und die neuen liegen weiter auseinander."""
+        bilder = f["daten"]["bilder"]
+        if len(bilder) >= BILDER_MAX:
+            del bilder[1::2]
+            f["bild_mm"] *= 2
+        return True
+
+    def _merken(self, f, text):
+        if len(f["daten"]["ereignisse"]) < EREIGNISSE_MAX:
+            super()._merken(f, text)
+
+    def spur_neu(self):
+        f = self.fahrt
+        if f:
+            f["T"] = plus(f["T"], self.st.spur_pose)
+
+    def _ende(self, f, jetzt):
+        self.fahrt, d = None, f["daten"]
+        if f["kennung"] is None:                     # der Stillstand am Schluss gehört nicht mehr zur Fahrt
+            if d["schritte"][-1]["art"] == "stand":
+                d["schritte"].pop()
+            else:
+                self._schritt_zu(f, jetzt)
+            d["proben"] = [p for p in d["proben"] if p[T] <= d["schritte"][-1]["bis"] + 1]
+            if d["schritte"][-1]["bis"] < HAND_KURZ_S or f["weg"] < HAND_KURZ_MM:
+                return
+        else:
+            self._schritt_zu(f, jetzt)
+        d["teile"].append({"art": f["art"], "text": "Einsatz beendet." if f["kennung"] else "Fahrt beendet.", "ok": True})
+        d["dauer_s"], d["weg_mm"] = d["schritte"][-1]["bis"], round(f["weg"])
+        self._auftrag(f, f["datei"])
+
+    def _csv_weiter(self, f, teil):
+        """Messwerte laufend anhängen: Geht der Strom aus, bleiben sie erhalten. Am Schluss schreibt der Bericht die Datei neu."""
+        try:
+            pfad = Path(f["ordner"]) / (f["datei"] + ".csv")
+            neu = not pfad.exists()
+            with open(pfad, "a", encoding="utf-8-sig" if neu else "utf-8", newline="") as datei:
+                datei.write(bericht_csv({"proben": teil}, neu))
+                datei.flush()
+                os.fsync(datei.fileno())
+        except OSError:
+            pass                                     # das Fahrprotokoll meldet eine volle Karte bereits
+
+    def _schreiben(self, kopf, d, ab):
+        if self.csv_faden:
+            self.csv_faden.join(30)
+        super()._schreiben(kopf, d, ab)
+
+    def _eintragen(self, kopf):
+        self.haupt._eintragen(kopf)                  # eine Liste für alle Berichte
+
+    def _dateien(self, kopf, ab):
+        return sorted([p.name, p.stat().st_size] for p in Path(kopf["ordner"]).iterdir()
+                      if p.is_file() and p.stat().st_mtime >= ab and p.stem != kopf["datei"] and not p.name.startswith((".", "einsatz")))
+
+    def zwischenstand(self):
+        """PDF und CSV des laufenden Einsatzes, ohne ihn zu beenden: {Name: Bytes}."""
+        with self.st.lock:
+            f = self.fahrt
+            if not f or not f["kennung"] or not f["daten"]["schritte"]:
+                return {}
+            d = {k: list(v) if isinstance(v, list) else v for k, v in f["daten"].items()}
+            jetzt = self.m["time"].monotonic() - f["start"]
+            letzter = dict(d["schritte"][-1])
+            letzter.update(bis=round(jetzt, 1), weg_mm=round(f["weg"] - letzter["weg"]), grad=round(math.degrees(f["dreh"] - letzter["dreh"])))
+            d["schritte"][-1] = letzter
+            d.update(dauer_s=letzter["bis"], weg_mm=round(f["weg"]), laeuft=True,
+                     teile=[{"art": "einsatz", "text": "Zwischenstand, der Einsatz läuft noch.", "ok": True}])
+            datei, ab = f["datei"], f["ab"]
+        try:
+            d["dateien"] = self._dateien({"ordner": f["ordner"], "datei": datei}, ab)
+            with tempfile.TemporaryDirectory() as t:
+                if self._rechnen(d, Path(t) / "roh.json", Path(t) / datei):
+                    return {}
+                return {datei + e: (Path(t) / (datei + e)).read_bytes() for e in (".pdf", ".csv")}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
 
 
 # =====================================================================
@@ -647,6 +898,110 @@ def pdf_zusammensetzen(seiten, titel):
 
 
 # ---------- Karte ----------
+
+def einpassen(np, p, karte, normalen, lage):
+    """Punkte (N x 2, vom Fahrzeug aus) auf die Karte schieben und drehen, Abstand zu den Wänden so klein wie möglich. Gibt die Lage oder None zurück."""
+    x, y, a = lage
+    for grenze in (350, 350, 250, 250, 160, 160, 110, 110, 80, 80):
+        c, s = math.cos(a), math.sin(a)
+        rel = np.column_stack((p[:, 0] * c + p[:, 1] * s, -p[:, 0] * s + p[:, 1] * c))
+        q = rel + (x, y)
+        weit = ((q[:, None] - karte[None]) ** 2).sum(2)
+        i = weit.argmin(1)
+        gut = weit[np.arange(len(q)), i] < grenze ** 2
+        if gut.sum() < max(30, 0.4 * len(q)):
+            return None
+        n, fehlt = normalen[i[gut]], q[gut] - karte[i[gut]]
+        r = (n * fehlt).sum(1)
+        A = np.column_stack((n, n[:, 0] * rel[gut, 1] - n[:, 1] * rel[gut, 0]))      # Drehung im Uhrzeigersinn
+        g = 1 / (1 + (r / 40) ** 2)                                                 # Ausreisser zählen wenig
+        dx, dy, da = np.linalg.solve(A.T @ (A * g[:, None]) + np.diag((1.0, 1.0, 1e4)), -(A * g[:, None]).T @ r)
+        x, y, a = x + float(dx), y + float(dy), a + float(da)
+    return (x, y, a) if float(np.median(np.abs(r))) < 40 else None
+
+
+def aufnahmen_ausrichten(aufnahmen):
+    """Über einen langen Einsatz wandert die Ortung. Jede Aufnahme wird darum an die davor angelegt, gleiche Wände liegen dann aufeinander.
+    aufnahmen: [(lage, punkte)] in der Reihenfolge der Zeit. Gibt die korrigierten Lagen zurück."""
+    try:
+        import numpy as np
+    except ImportError:
+        return [tuple(l) for l, _ in aufnahmen]
+    neu, teile, vor = [], [], None
+    for lage, punkte in aufnahmen:
+        lage = tuple(lage)
+        schaetzung = plus(neu[-1], ursprung_relativ(vor, lage)) if neu else lage
+        p = np.asarray(punkte, float).reshape(-1, 2)
+        p = p[np.argsort(np.arctan2(p[:, 0], p[:, 1]))]
+        ergebnis = None
+        if teile and len(p) >= 30:
+            nah = sorted(range(len(teile)), key=lambda i: (i < len(teile) - 2, math.dist(neu[teile[i][2]][:2], schaetzung[:2])))[:8]
+            ergebnis = einpassen(np, p, np.vstack([teile[i][0] for i in nah]), np.vstack([teile[i][1] for i in nah]), schaetzung)
+            if ergebnis and (math.dist(ergebnis[:2], schaetzung[:2]) > 400 or abs(rund(ergebnis[2] - schaetzung[2])) > 0.35):
+                ergebnis = None                      # so weit wandert sie zwischen zwei Aufnahmen nicht
+        neu.append(ergebnis or schaetzung)
+        vor = lage
+        if len(p) >= 30:                             # Wandrichtung aus den Nachbarn, Kanten und Einzelpunkte fallen weg
+            v = np.roll(p, -2, 0) - np.roll(p, 2, 0)
+            lang = np.hypot(*v.T)
+            ok = (lang > 5) & (lang < 400)
+            if ok.sum() >= 20:
+                x, y, a = neu[-1]
+                c, s = math.cos(a), math.sin(a)
+                dreh = np.array([[c, -s], [s, c]])
+                n = np.column_stack((-v[ok, 1], v[ok, 0])) / lang[ok, None]
+                teile.append((p[ok] @ dreh + (x, y), n @ dreh, len(neu) - 1))
+    return neu
+
+
+def ursprung_relativ(a, b):
+    """Lage b von der Lage a aus gesehen: plus(a, ursprung_relativ(a, b)) == b."""
+    dx, dy, c, s = b[0] - a[0], b[1] - a[1], math.cos(a[2]), math.sin(a[2])
+    return dx * c - dy * s, dx * s + dy * c, rund(b[2] - a[2])
+
+
+def karte_ausrichten(d):
+    """Aufnahmen, Karten, Weg und Fotos eines langen Einsatzes in eine gemeinsame, ausgerichtete Karte legen (nur für die Zeichnung)."""
+    alle = sorted((b for b in d["karten"] + d["bilder"] if len(b["punkte"]) > 5 and "t" in b), key=lambda b: b["t"])
+    if len(alle) < 2:
+        return
+    zeiten, alt = [b["t"] for b in alle], [tuple(b["lage"]) for b in alle]
+    neu = aufnahmen_ausrichten([(b["lage"], b["punkte"]) for b in alle])
+    def lage(t, l):                                  # zwischen zwei Aufnahmen gleitend
+        i = bisect.bisect_right(zeiten, t) - 1
+        a, b = max(0, i), min(len(alle) - 1, i + 1)
+        pa, pb = (plus(neu[k], ursprung_relativ(alt[k], l)) for k in (a, b))
+        k = min(1.0, max(0.0, (t - zeiten[a]) / (zeiten[b] - zeiten[a]))) if zeiten[b] > zeiten[a] else 0.0
+        return [pa[0] + (pb[0] - pa[0]) * k, pa[1] + (pb[1] - pa[1]) * k, pa[2] + rund(pb[2] - pa[2]) * k]
+    for b, l in zip(alle, neu):
+        b["lage"] = list(l)
+    d["weg"] = [lage(p[T], (p[X], p[Y], math.radians(p[GRAD]))) for p in d["proben"] if p[X] is not None]
+    d["fotos"] = [dict(f, karte=lage(f["t"], f["lage"])) for f in d["fotos"]]
+
+
+def waende_bereinigen(waende, punkte):
+    """Aus vielen Aufnahmen während der Fahrt: Linien ohne Messpunkte (Schattenkanten) und mehrfach gefundene Wände weglassen."""
+    felder = {(int(p[0] // 60), int(p[1] // 60)) for p in punkte}
+    def belegt(w):
+        (ax, ay), (bx, by) = w["a"], w["b"]
+        n = max(2, int(math.dist(w["a"], w["b"]) / 60))
+        orte = [(int((ax + (bx - ax) * i / n) // 60), int((ay + (by - ay) * i / n) // 60)) for i in range(n + 1)]
+        return sum(any((x + i, y + j) in felder for i in (-1, 0, 1) for j in (-1, 0, 1)) for x, y in orte) / len(orte)
+    aus = []
+    for w in sorted(waende, key=lambda w: -math.dist(w["a"], w["b"])):
+        if belegt(w) < 0.7:
+            continue
+        for v in aus:
+            lang = math.dist(v["a"], v["b"])
+            ex, ey = (v["b"][0] - v["a"][0]) / lang, (v["b"][1] - v["a"][1]) / lang
+            neben = [abs((p[0] - v["a"][0]) * ey - (p[1] - v["a"][1]) * ex) for p in (w["a"], w["b"])]
+            entlang = [(p[0] - v["a"][0]) * ex + (p[1] - v["a"][1]) * ey for p in (w["a"], w["b"])]
+            if max(neben) < 160 and min(neben) < 90 and min(entlang) > -120 and max(entlang) < lang + 120:
+                break
+        else:
+            aus.append(w)
+    return aus
+
 
 def karte_vorbereiten(d):
     """Alle LiDAR-Punkte in der Karte der Fahrt: (Punkte mit Nummer des Standorts, Standorte, Grundriss)."""
@@ -903,6 +1258,9 @@ class Bericht:
         self.abb = self.tab = self.kap = self.unter = 0
         self.dauer = d["dauer_s"]
         self.vermessen = d.get("eingemessen") or {}
+        self.art = d.get("art")
+        self.ganz = self.art in ("einsatz", "hand")       # Abschnitte statt Schritte, nicht nur selbständig gefahren
+        self.wort = "Abschnitt" if self.ganz else "Schritt"
 
     # ----- Satz -----
 
@@ -1019,7 +1377,11 @@ class Bericht:
 
     def alles(self):
         d = self.d
+        if self.ganz:
+            karte_ausrichten(d)
         self.punkte, self.standorte, self.g = karte_vorbereiten(d)
+        if self.ganz and self.g and not d["gesamtkarte"]:
+            self.g["waende"] = waende_bereinigen(self.g["waende"], self.punkte)
         self.werte_vorbereiten()
         self.titelblatt()
         ort = self.verzeichnis_platz()
@@ -1074,15 +1436,20 @@ class Bericht:
 
     def zusammenfassung(self):
         d = self.d
-        saetze = [f"Das Fahrzeug führte am {self.zeit:%d.%m.%Y} um {self.zeit:%H:%M} Uhr {'in der Simulation ' if d['simulation'] else ''}selbständig «{d['name']}» aus."]
+        saetze = self.zusammenfassung_einsatz() if self.ganz else [f"Das Fahrzeug führte am {self.zeit:%d.%m.%Y} um {self.zeit:%H:%M} Uhr {'in der Simulation ' if d['simulation'] else ''}selbständig «{d['name']}» aus."]
         n = len(d["schritte"])
-        if self.gut:
+        if self.ganz:
+            pass
+        elif self.gut:
             saetze.append(f"{'Der einzige Schritt wurde' if n == 1 else f'Alle {n} Schritte wurden'} in {dauer_text(self.dauer)} abgeschlossen.")
         else:
             saetze.append(f"Die Fahrt dauerte {dauer_text(self.dauer)} und wurde nicht vollständig ausgeführt.")
         tempo = statistik(self.fahrend, self.dauer)
         if d["weg_mm"] >= 100:
-            saetze.append(f"Es legte dabei {zahl(d['weg_mm'] / 1000, 2)} m zurück" + (f", im Fahren im Mittel mit {zahl(tempo[2])} cm/s." if tempo else "."))
+            saetze.append(f"{'Das Fahrzeug' if self.ganz else 'Es'} legte dabei {zahl(d['weg_mm'] / 1000, 2)} m zurück" + (f", im Fahren im Mittel mit {zahl(tempo[2])} cm/s." if tempo else "."))
+        warm = statistik(spalte(d["proben"], CPU), self.dauer)
+        if warm:
+            saetze.append(f"Der Raspberry Pi war im Mittel {zahl(warm[2])} °C und höchstens {zahl(warm[3])} °C warm.")
         if self.g and self.g["laenge_mm"]:
             saetze.append(f"Aus den LiDAR-Daten ergibt sich ein Raum von {raumplan.meter(self.g['laenge_mm'])} m × {raumplan.meter(self.g['breite_mm'])} m.")
         weg = [abs(g[5]) for g in self.genau if g[2] == "cm" and not g[1].startswith("Rückkehr")]
@@ -1091,6 +1458,18 @@ class Bericht:
         if self.zurueck is not None:
             saetze.append(f"Nach der Rückkehr stand das Fahrzeug {self.zurueck} cm neben dem Startpunkt.")
         return " ".join(saetze)
+
+    def zusammenfassung_einsatz(self):
+        d = self.d
+        von = f"am {self.zeit:%d.%m.%Y} um {self.zeit:%H:%M} Uhr{' in der Simulation' if d['simulation'] else ''}"
+        saetze = [f"Der Einsatz «{d['name']}» begann {von} und dauert{'' if d.get('laeuft') else 'e'} {'bis jetzt ' if d.get('laeuft') else ''}{dauer_text(self.dauer)}."
+                  if self.art == "einsatz" else f"Diese Fahrt von Hand begann {von} und dauerte {dauer_text(self.dauer)}."]
+        zeiten = {k: sum(s["bis"] - s["ab"] for s in d["schritte"] if s["art"] in arten)
+                  for k, arten in (("von Hand", ("hand",)), ("selbständig", ("automation", "erkunden", "rueckkehr")), ("im Stillstand", ("stand",)))}
+        teile = [f"{dauer_text(t)} {k}" for k, t in zeiten.items() if t >= 1]
+        if len(teile) > 1:
+            saetze.append("Davon entfallen " + ", ".join(teile[:-1]) + " und " + teile[-1] + ".")
+        return saetze
 
     def titelblatt(self):
         d = self.d
@@ -1110,12 +1489,15 @@ class Bericht:
             y -= 9
             s.text(RAND, y, z, 8.2, FETT)
         y -= 7
-        s.text(RAND, y, "Selbständige Fahrt, vom Fahrzeug aufgezeichnet und ausgewertet", GROSS)
+        s.text(RAND, y, {"einsatz": "Ganzer Einsatz", "hand": "Von Hand gesteuerte Fahrt"}.get(self.art, "Selbständige Fahrt") + ", vom Fahrzeug aufgezeichnet und ausgewertet", GROSS)
         y -= 9
         s.linie(RAND, y, BREITE - RAND, y, 0.35)
         y -= 5.5
         zeilen = [("Gruppe", "1"), ("Datum", f"{self.zeit:%d.%m.%Y, %H:%M} Uhr"), ("Einsatz", d["einsatz"] or "ohne Einsatz"),
-                  ("Programmversion", str(d["version"])), ("Ausgang", "Abgeschlossen" if self.gut else "Nicht vollständig")]
+                  ("Programmversion", str(d["version"]))]
+        if self.ganz:
+            zeilen += [(n, " ".join(d[k].split())) for n, k in (("Objekt, Ort", "objekt"), ("Bedienung", "bediener"), ("Notiz", "notiz")) if d.get(k)]
+        zeilen.append(("Ausgang", "Zwischenstand" if d.get("laeuft") else "Abgeschlossen" if self.gut else "Nicht vollständig"))
         for name, wert in zeilen:
             s.text(RAND, y, name, GROSS, KAPITAELCHEN)
             s.text(RAND + 40, y, s.kuerzen(wert, INNEN - 40), GROSS, FETT if name == "Ausgang" else NORMAL)
@@ -1137,10 +1519,13 @@ class Bericht:
             zeilen.append(["Kleinster Abstand vorne", f"{zahl(vorne[1])} cm"])
         if self.g:
             zeilen.append(["Einsehbare Fläche", f"{zahl(self.g['flaeche_m2'], 1)} m²"])
+        warm = statistik(spalte(d["proben"], CPU), self.dauer)
+        if warm:
+            zeilen.append(["Temperatur des Raspberry Pi, Mittel und höchster Wert", f"{zahl(warm[2])} und {zahl(warm[3])} °C"])
         zeilen.append(["Fotos und gemessene LiDAR-Karten", f"{len(d['fotos'])} und {len(d['karten'])}"])
         if self.akku:
             zeilen.append(["Akku am Anfang und am Ende, geschätzt", f"{zahl(self.akku[0])} % und {zahl(self.akku[1])} %"])
-        self.tabelle("Wichtigste Ergebnisse", [("Grösse", 80, "l"), ("Wert", 45, "r")], zeilen)
+        self.tabelle("Wichtigste Ergebnisse", [("Grösse", 84, "l"), ("Wert", 45, "r")], zeilen)
 
     def verzeichnis_platz(self):
         """Inhaltsverzeichnis oben auf Seite 2. Die Seitenzahlen kommen erst am Schluss dazu."""
@@ -1170,17 +1555,21 @@ class Bericht:
     def ablauf(self):
         d = self.d
         self.kapitel("Aufgabe und Ablauf")
-        self.absatz(f"Tabelle {self.tab + 1} zeigt die Schritte in der Reihenfolge, in der das Fahrzeug sie ausgeführt hat. Die Zeit zählt ab dem Start. "
-                    "Die Strecke zählt vorwärts und rückwärts zusammen, die Drehung ist die Blickrichtung am Ende minus die am Anfang des Schritts.")
+        self.absatz((f"Tabelle {self.tab + 1} teilt die Aufzeichnung in Abschnitte. Ein neuer Abschnitt beginnt, wenn die Art der Steuerung wechselt oder das "
+                     f"Fahrzeug länger als {zahl(PAUSE_S)} s stillsteht. Die Zeit zählt ab dem Beginn. " if self.ganz else
+                     f"Tabelle {self.tab + 1} zeigt die Schritte in der Reihenfolge, in der das Fahrzeug sie ausgeführt hat. Die Zeit zählt ab dem Start. ")
+                    + "Die Strecke zählt vorwärts und rückwärts zusammen, die Drehung ist die Blickrichtung am Ende minus die am Anfang des " + self.wort + "s.")
         mehrere = any((s["runde"] or 1) > 1 for s in d["schritte"])
         zeilen = []
         for i, s in enumerate(d["schritte"], 1):
             zeilen.append([str(i), s["text"] + (f" (Durchgang {s['runde']})" if mehrere and s["runde"] else ""), uhr(s["ab"]), f"{zahl(s['bis'] - s['ab'], 1)}",
                            zahl(s["weg_mm"] / 10) if s["weg_mm"] >= 50 else "–", vorzeichen(s["grad"]) if abs(s["grad"]) >= 3 else "–"])
-        self.tabelle("Ausgeführte Schritte", [("Nr.", 10, "m"), ("Schritt", 70, "l"), ("Beginn in min:s", 19, "r"), ("Dauer in s", 18, "r"),
+        self.tabelle("Abschnitte der Aufzeichnung" if self.ganz else "Ausgeführte Schritte", [("Nr.", 10, "m"), (self.wort, 70, "l"), ("Beginn in min:s", 19, "r"), ("Dauer in s", 18, "r"),
                                               ("Strecke in cm", 20, "r"), ("Drehung in Grad", 21, "r")], zeilen)
         satz = "Bei der Drehung bedeutet Plus nach rechts und Minus nach links."
-        if any("LiDAR eingemessen" in e["text"] for e in d["ereignisse"]):
+        if self.ganz and any(s["art"] in ("automation", "erkunden") for s in d["schritte"]):
+            satz += " Zu jeder selbständigen Fahrt gibt es zusätzlich einen eigenen Messbericht mit allen Schritten."
+        elif any("LiDAR eingemessen" in e["text"] for e in d["ereignisse"]):
             satz += (" Vor dem ersten Fahrschritt fuhr das Fahrzeug kurz vor und zurück, um die Ausrichtung des LiDAR zu messen. "
                      "Dieser Weg ist in der Strecke enthalten.")
         self.absatz(satz)
@@ -1191,7 +1580,8 @@ class Bericht:
         d = self.d
         self.kapitel("Messeinrichtung und Verfahren")
         self.abschnitt("Messgrössen")
-        self.absatz(f"Tabelle {self.tab + 1} nennt zu jeder Grösse die Quelle. Gemessen wird im Fahren alle {zahl(PROBE_S, 1)} s, im Stand jede Sekunde. "
+        self.absatz(f"Tabelle {self.tab + 1} nennt zu jeder Grösse die Quelle. Gemessen wird im Fahren alle {zahl(PROBE_S, 1)} s, im Stand jede Sekunde"
+                    + (", in langen Aufzeichnungen später seltener. " if len(d["proben"]) > PROBEN_VOLL else ". ") +
                     f"Insgesamt sind es {len(d['proben'])} Messreihen.")
         self.tabelle("Messgrössen und ihre Herkunft", [("Grösse", 42, "l"), ("Quelle", 72, "l"), ("Art", 40, "l")], [
             ["Abstand, Karte", "LiDAR D500 (STL-19P), 360°", "gemessen"],
@@ -1207,7 +1597,7 @@ class Bericht:
                        f"{'Front und Heck' if not front and not heck else 'die Front' if not front else 'das Heck'} noch nicht eingemessen {'sind' if not front and not heck else 'ist'}. ")
                     + "Das nächste Hindernis rundum zählt immer ab der Mitte des LiDAR.")
         self.abschnitt("Einstellungen", 45)
-        self.tabelle("Einstellungen während der Fahrt", [("Einstellung", 58, "l"), ("Wert", 96, "l")],
+        self.tabelle("Einstellungen am Anfang der Aufzeichnung" if self.ganz else "Einstellungen während der Fahrt", [("Einstellung", 58, "l"), ("Wert", 96, "l")],
                      [list(e) for e in d["einstellungen"]] + [["Programmversion", str(d["version"])]])
         self.abschnitt("Auswertung")
         self.absatz("Der Ursprung des Koordinatensystems ist der Startpunkt. Die Achse y zeigt in die Blickrichtung am Start, x nach rechts. "
@@ -1236,7 +1626,7 @@ class Bericht:
     def karte_und_weg(self):
         d = self.d
         self.abschnitt("Karte und gefahrener Weg", 125)
-        weg = [(p[X], p[Y]) for p in d["proben"] if p[X] is not None]
+        weg = [tuple(p[:2]) for p in d["weg"]] if "weg" in d else [(p[X], p[Y]) for p in d["proben"] if p[X] is not None]
         if not self.punkte and len(weg) < 2:
             self.absatz("Für diese Fahrt sind keine LiDAR-Daten aufgezeichnet.")
             return
@@ -1245,10 +1635,10 @@ class Bericht:
                     + (f" Am Ende stand es bei x = {zahl(letzte[X] / 1000, 2)} m und y = {zahl(letzte[Y] / 1000, 2)} m, gedreht um {vorzeichen(letzte[GRAD])}°." if letzte else ""))
         h = min(150, self.y - UNTEN - 24)
         marken = [(chr(65 + i % 26), k["lage"][:2]) for i, k in enumerate(d["karten"])]
-        fotos = [(str(i), k["lage"][:2]) for i, k in enumerate(d["fotos"], 1)]
+        fotos = [(str(i), k.get("karte", k["lage"])[:2]) for i, k in enumerate(d["fotos"], 1)]
         s = self.s
         self.y -= h - 2
-        m, w = karte_zeichnen(s, (RAND, self.y, INNEN, h), self.punkte, self.standorte, self.g, weg, fotos[:40], marken, math.radians(letzte[GRAD]) if letzte else 0.0)
+        m, w = karte_zeichnen(s, (RAND, self.y, INNEN, h), self.punkte, self.standorte, self.g, weg, fotos[:40], marken, d["weg"][-1][2] if d.get("weg") else math.radians(letzte[GRAD]) if letzte else 0.0)
         self.y -= 6
         massstab_zeichnen(s, RAND, self.y, m, w)
         self.y -= 6
@@ -1348,7 +1738,7 @@ class Bericht:
         blick = ohne_sprung(spalte(proben, GRAD))
         gross = max((abs(w) for _, w in blick if w is not None), default=0) > 60
         gruppen = [
-            ("Bewegung des Fahrzeugs", "Oben steht die Nummer des Schritts aus Tabelle 2.", [
+            ("Bewegung des Fahrzeugs", f"Oben steht die Nummer des {self.wort}s aus Tabelle 2.", [
                 ("Tempo", "cm/s", [("", self.tempo)], {"unten": 0}),
                 ("Gefahrene Strecke", "m", [("", spalte(proben, WEG, 1000))], {"unten": 0}),
                 ("Blickrichtung, 0 am Start, nach rechts positiv", "Grad", [("", blick)], {"achse": [-180, -90, 0, 90, 180]} if gross else rahmen(blick, 10)),
@@ -1379,7 +1769,7 @@ class Bericht:
                 if mitte - letzt > 3.8 + (i > 9) * 1.4:
                     s.text(mitte, y, str(i), 2.8, KURSIV, True)
                     letzt = mitte
-            s.text(RAND, y, "Schritt", 2.8, KURSIV)
+            s.text(RAND, y, self.wort, 2.8, KURSIV)
             for i, (name, einheit, reihen, mehr) in enumerate(tafeln):
                 y -= je + 7
                 diagramm(s, y, je, f"({chr(97 + i)}) {name}", einheit, reihen, self.dauer, schritte, zeitachse=i == len(tafeln) - 1, **mehr)
@@ -1399,7 +1789,7 @@ class Bericht:
         if not zeilen:
             self.absatz("Für diese Fahrt gibt es keine Messwerte zum Auswerten.")
             return
-        self.absatz(f"Tabelle {self.tab + 1} fasst die Messwerte der ganzen Fahrt zusammen. n ist die Anzahl der gültigen Werte."
+        self.absatz(f"Tabelle {self.tab + 1} fasst die Messwerte {'der ganzen Aufzeichnung' if self.ganz else 'der ganzen Fahrt'} zusammen. n ist die Anzahl der gültigen Werte."
                     + (f" Der geschätzte Energieverbrauch beträgt {zahl(self.energie, 2)} Wh." if self.energie else ""))
         self.tabelle("Kennwerte der Messgrössen", [("Grösse", 60, "l"), ("n", 14, "r"), ("Minimum", 20, "r"), ("Mittelwert", 21, "r"), ("Maximum", 20, "r"), ("Standard- abweichung", 23, "r")], zeilen)
 
@@ -1407,7 +1797,9 @@ class Bericht:
         self.abschnitt("Fotos", 75)
         self.absatz(f"Die Nummern der Fotos stehen auch in der Karte (Kapitel {self.nr}.1). Schwenken und Neigen sind die Winkel der Kamera.")
         luecke = 6
-        b, alle = (INNEN - luecke) / 2, self.d["fotos"]
+        b, alle = (INNEN - luecke) / 2, self.d["fotos"][:FOTOS_PDF]
+        if len(self.d["fotos"]) > len(alle):
+            self.absatz(f"Der Bericht zeigt die ersten {len(alle)} von {len(self.d['fotos'])} Fotos, alle liegen als Datei daneben.")
         for ab in range(0, len(alle), 2):
             teil = [(f, foto_laden(f["datei"])) for f in alle[ab:ab + 2]]
             h = min(68, max(b * bild[2] / bild[1] if bild else b * 0.5 for _, bild in teil))
@@ -1442,6 +1834,9 @@ class Bericht:
                      [["bis 0,5 m", "±1 cm"], ["über 0,5 m bis 2 m", "±2 cm"], ["über 2 m", "±3 cm"]])
         self.absatz("Der LiDAR misst nur in einer waagrechten Ebene auf seiner Höhe. Niedrigere, überhängende, sehr dunkle oder spiegelnde Gegenstände können in der Karte fehlen. "
                     "Radsensoren hat das Fahrzeug nicht. In grossen, leeren oder gleichförmigen Räumen kann die Ortung darum ungenauer sein.")
+        if self.ganz:
+            self.absatz("Für die Karte werden die Aufnahmen von vielen Orten zusätzlich aneinander ausgerichtet. Orte in Tabellen, Fotos und CSV-Datei stammen direkt aus der "
+                        "Ortung während der Fahrt und können davon leicht abweichen. Je länger der Weg, desto grösser kann der Fehler werden.")
         self.absatz("Akkustand, Leistung und Energie sind nicht gemessen, sondern aus den Stellsignalen geschätzt. Sie taugen für den Vergleich zwischen Fahrten, nicht als genaue Werte.")
 
     # ----- Anhang -----
@@ -1449,10 +1844,13 @@ class Bericht:
     def anhang(self):
         d = self.d
         self.kapitel("Ereignisse", True)
-        self.absatz("Alle Einträge des Fahrprotokolls während der Fahrt, mit der Zeit seit Beginn und dem Ort des Fahrzeugs.")
+        alle, ereignisse = d["ereignisse"], d["ereignisse"][:EREIGNISSE_PDF]
+        self.absatz((f"Die ersten {len(ereignisse)} von {len(alle)} Einträgen des Fahrprotokolls" if len(alle) > len(ereignisse) else "Alle Einträge des Fahrprotokolls")
+                    + f" während {'der Aufzeichnung' if self.ganz else 'der Fahrt'}, mit der Zeit seit Beginn und dem Ort des Fahrzeugs."
+                    + (" Der Rest steht in der Datei fahrprotokoll.csv." if len(alle) > len(ereignisse) else ""))
         ort = lambda e, i: zahl(e["lage"][i] / 1000, 2) if e.get("lage") else "–"
         self.tabelle("Fahrprotokoll", [("Zeit in min:s", 22, "r"), ("x in m", 16, "r"), ("y in m", 16, "r"), ("Ereignis", 104, "l")],
-                     [[uhr(e["t"]), ort(e, 0), ort(e, 1), e["text"]] for e in d["ereignisse"]] or [["–", "–", "–", "keine"]])
+                     [[uhr(e["t"]), ort(e, 0), ort(e, 1), e["text"]] for e in ereignisse] or [["–", "–", "–", "keine"]])
         self.kapitel("Daten", True)
         if d.get("dateien"):
             self.tabelle("Während der Fahrt gespeicherte Dateien", [("Name", 110, "l"), ("Grösse", 30, "r")],
@@ -1465,10 +1863,11 @@ def bericht_pdf(d):
     return Bericht(d).alles()
 
 
-def bericht_csv(d):
+def bericht_csv(d, kopf=True):
     puffer = io.StringIO()
     schreiber = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
-    schreiber.writerow(SPALTEN)
+    if kopf:
+        schreiber.writerow(SPALTEN)
     schreiber.writerows([["" if w is None else w for w in p] for p in d["proben"]])
     return puffer.getvalue()
 

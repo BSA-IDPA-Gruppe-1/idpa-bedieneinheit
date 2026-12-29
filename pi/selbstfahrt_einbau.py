@@ -34,7 +34,25 @@ STELLEN = (
         """Selbständiges Fahren braucht die App nicht: Der LiDAR hält es von Hindernissen fern, und am Schluss bleibt es stehen."""
         return bool(self.rueckkehr or (konfig["weiter_ohne_app"] and self._faehrt_selbst()))
 
+    def uebernehmen(self, client, pfad):
+        """Fährt es ohne App weiter und das Steuergerät ist weg, gehorcht es dem nächsten Gerät, das etwas drückt."""
+        with self.lock:
+            if (pfad in ("/api/fahren", "/api/sperren", "/api/erkunden", "/api/rueckkehr", "/api/automation") and self.freigegeben
+                    and self.signalverlust and client != self.aktiver_client and self._faehrt_ohne_app() and not self._anderes_geraet(client)):
+                self.aktiver_client, self.signalverlust, self.anfrage = client, False, None
+                self.protokoll.schreiben(f"Gerät {konfig.geraet_name(client)} ({client}) übernimmt, das bisherige ist weg", self, client)
+
     def _anderes_geraet(self, client):
+'''),
+    ("Nächstes Gerät übernimmt", '''            steuerung.kontakt(client)
+            # Andere Geräte schauen nur zu, nur die Übernahme dürfen sie anfragen
+''', '''            steuerung.kontakt(client)
+            steuerung.uebernehmen(client, pfad)
+            # Andere Geräte schauen nur zu, nur die Übernahme dürfen sie anfragen
+'''),
+    ("Status für die App", '''                "rueckkehr_aktiv": konfig["rueckkehr_signalverlust"],
+''', '''                "rueckkehr_aktiv": konfig["rueckkehr_signalverlust"],
+                "weiter_ohne_app": konfig["weiter_ohne_app"],
 '''),
     ("Signalverlust", '''                    self.signalverlust = True
                     self.signalverlust_seit = jetzt

@@ -4,7 +4,7 @@
 
 Schliesst einsatzkarte.py an fahrzeug.py an: Jede Karte eines Einsatzes steht als Grundriss im Massstab im Einsatzbericht, mit Tabelle
 der Masse, im Browser und im LaTeX-Export. Die App misst darin und speichert Masse in den Einsatz. Leere Kapitel fallen weg, und die
-Ereignisse im Bericht sind erklärt.
+Ereignisse im Bericht sind erklärt. Braucht export_einbau.py («Alles exportieren»).
 
 Aufruf:  python3 einsatz_einbau.py fahrzeug.py
 Ende: 0 geändert, 1 passt nicht (nichts geändert), 2 schon drin.
@@ -206,18 +206,9 @@ def ereignis_art(text):
                     self._text(str(f), "text/plain; charset=utf-8", 404)
             elif url.path == "/daten/alle.zip":
 '''),
-    ("Karten im ZIP", '''                    self._zip(ordner, pfad[:-4], einsatz_bericht(ordner, "fonts"))
-''', '''                    self._zip(ordner, pfad[:-4], einsatz_bericht(ordner, "fonts"), einsatzkarte.alle_blaetter(ordner, Einsaetze._lesen(ordner) or {}))
-'''),
-    ("ZIP", '''        def _zip(self, ordner=None, titel=None, bericht=None):
-''', '''        def _zip(self, ordner=None, titel=None, bericht=None, dazu=()):
-'''),
-    ("ZIP Inhalt", '''                    if bericht:
-                        z.writestr("bericht.html", bericht)
-''', '''                    for name, inhalt in dazu:
-                        z.writestr(name, inhalt)
-                    if bericht:
-                        z.writestr("einsatzbericht.html", bericht)
+    ("Karten im ZIP", '''                    dazu = steuerung.automation.schreiber.fuer_export(ordner, einsatz_latex)
+''', '''                    dazu = steuerung.automation.schreiber.fuer_export(ordner, einsatz_latex,
+                                                                       einsatzkarte.alle_blaetter(ordner, Einsaetze._lesen(ordner) or {}))
 '''),
 )
 

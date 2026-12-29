@@ -106,6 +106,11 @@ main[data-von="links"] .view { animation-name:einlinks; }
 .label { display:block; font-size:11px; font-weight:600; color:var(--leise); letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
 .big { display:block; font-size:44px; font-weight:650; line-height:1.05; letter-spacing:-.02em; white-space:nowrap; margin-top:8px; }
 .klein { color:var(--leise); font-size:13px; }
+#appkarte summary { cursor:pointer; min-height:44px; display:flex; align-items:center; list-style:none; }
+#appkarte summary::-webkit-details-marker { display:none; }
+#appkarte summary::before { content:"›"; width:16px; }
+#appkarte details[open] > summary::before { transform:rotate(90deg); transform-origin:4px 55%; }
+#appkarte ol { margin:0 0 8px; padding-left:22px; color:var(--leise); } #appkarte li { margin:6px 0; } #appkarte li b { color:var(--text); font-weight:600; }
 .feldname { color:var(--leise); font-size:13px; margin:14px 0 8px; }
 .kopf { display:flex; align-items:center; gap:8px; margin-bottom:8px; min-height:32px; flex-wrap:wrap; }
 .kopf h2 { font-size:16px; font-weight:650; letter-spacing:-.005em; margin:0; flex:1; }
@@ -536,6 +541,9 @@ body:not(.frei) #austartlos { display:none; }
 .schleier[hidden] .dialog { transform:scale(.97); }
 @keyframes dialogein { from { transform:scale(.96) translateY(8px); } }
 .dialog.breit { width:min(640px, 100%); }
+#edzip { width:100%; justify-content:center; margin-top:14px; }
+#edzipinfo { margin:8px 0 0; }
+#edeinzeln { margin-top:14px; }
 /* Karte aus einer PDF: füllt den ganzen Platz unter dem Kopf */
 .dialog.plan { width:min(1200px, 100%); height:100%; display:flex; flex-direction:column; gap:12px; overflow:hidden; padding-bottom:20px; }
 .dialog.plan > .kopf { flex:none; }
@@ -563,9 +571,10 @@ body:not(.frei) #austartlos { display:none; }
 .ergebnis { color:#fff !important; font-size:15px !important; text-align:left; min-height:24px; }
 .schritte { justify-content:center; }
 .schritte .pille { min-width:64px; }
-.verlusttext { display:flex; flex-direction:column; gap:8px; text-align:center; }
-.verlusttext b { font-size:28px; font-weight:650; letter-spacing:-.01em; }
-.verlusttext span { color:var(--mittel); font-size:16px; }
+.verlusttext { display:flex; flex-direction:column; gap:12px; text-align:center; max-width:460px; padding:24px; background:var(--flaeche); border:1px solid var(--rand2); border-radius:24px; }
+.verlusttext b { font-size:24px; font-weight:650; letter-spacing:-.01em; line-height:1.25; text-wrap:balance; }
+.verlusttext span { color:var(--mittel); font-size:15px; }
+#verlusthilfe { color:var(--text); line-height:1.5; }
 #asgfrei .schieber { max-width:320px; }
 #mehrraster { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:4px 0 20px; }
 .statuszeile { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:44px; border-bottom:1px solid var(--rand); font-size:14px; }

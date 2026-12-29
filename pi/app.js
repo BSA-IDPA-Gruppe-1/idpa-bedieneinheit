@@ -140,6 +140,21 @@ function stufe(id, name, wert, klasse, zusatz) {
   setz(el, "className", "st " + klasse + (el.classList.contains("st-b") ? " st-b" : ""));
   statusWerte[id] = [name, wert + (zusatz || ""), klasse];
 }
+// Fährt das Fahrzeug selbst, macht es auch ohne Verbindung fertig. Der Not-Stopp in der App erreicht es dann aber nicht.
+const faehrtSelbst = s => !!s && (s.zustand === "Rückkehr" || s.zustand === "Erkundung" || s.zustand === "Automation");
+const faehrtOhneApp = s => faehrtSelbst(s) && (s.zustand === "Rückkehr" || !!s.weiter_ohne_app);
+const OHNE_APP = "Reisst die Verbindung ab, fährt es allein fertig. Anhalten geht dann nur am Hauptschalter.";
+// Was das Fahrzeug tut, solange dieses Gerät keine Verbindung hat: [Titel, Erklärung]
+function verlustText(s) {
+  const nichts = " Der Not-Stopp in der App wirkt erst wieder mit Verbindung. Sofort anhalten geht nur am Hauptschalter.";
+  if (faehrtOhneApp(s)) return ["Verbindung weg, das Fahrzeug fährt selbst weiter",
+    (s.zustand === "Rückkehr" ? "Es fährt zum Startpunkt zurück und bleibt dort stehen."
+      : s.zustand === "Erkundung" ? "Es misst den Raum fertig und kehrt zum Startpunkt zurück." : "Es fährt den Ablauf fertig und bleibt dann stehen.") + nichts];
+  if (s && s.freigegeben && !s.anderes_geraet && s.rueckkehr_aktiv && s.rueckweg_m > 0)
+    return ["Verbindung verloren, Fahrzeug steht", "Kommt sie nicht wieder, fährt es nach 3 s selbst zum Startpunkt zurück." + nichts];
+  return ["Verbindung verloren, Fahrzeug steht", ""];
+}
+let verlustFahrt = false, wiederDa = false;       // fuhr es beim Verlust selbst; warten auf den ersten Status danach
 function verbindung(ok) {
   kl($("punkt"), "ok", ok);
   txt("verbindung", ok ? "verbunden" : "keine Verbindung");
@@ -149,7 +164,8 @@ function verbindung(ok) {
       $("verlust").hidden = true;
       if (bildTab) bildStarten(bildTab);    // Bild neu verbinden
       stromStart(true);
-      hinweis("Verbindung wieder da. Zum Fahren neu drücken.");
+      if (verlustFahrt) wiederDa = true;       // der nächste Status sagt, was inzwischen geschah
+      else hinweis("Verbindung wieder da. Zum Fahren neu drücken.");
     }
     return;
   }
@@ -161,6 +177,9 @@ function verbindung(ok) {
     if (verlustSeit === null) {
       verlustSeit = Date.now();
       allesLoesen();                  // nach der Wiederverbindung fährt erst ein neuer Druck
+      verlustFahrt = faehrtOhneApp(status);
+      const [titel, mehr] = verlustText(status);
+      txt("verlusttitel", titel); txt("verlusthilfe", mehr); zeig("verlusthilfe", !!mehr);
       $("verlust").hidden = false;
     }
     txt("verlustzeit", "Verbinde neu, seit " + Math.round((Date.now() - verlustSeit) / 1000) + " s");
@@ -225,7 +244,7 @@ function sperrenAnzeigen() {
 
 function zustandText(s) {
   if (s.anderes_geraet) return "anderes Gerät steuert";
-  if (s.signalverlust) return "Signalverlust";
+  if (s.signalverlust && !faehrtSelbst(s)) return "Signalverlust";
   if (!s.freigegeben) return "bereit";
   if (s.zustand === "Rückkehr") return "Rückkehr";
   if (s.zustand === "Erkundung") return "Erkundung";
@@ -315,7 +334,7 @@ function ptzZeigen() {
 function schieberAnzeigen(s) {
   const frei = s.freigegeben && !s.anderes_geraet;
   const fahrt = s.zustand && s.zustand !== "Stillstand";
-  const etikett = s.signalverlust ? "Signalverlust" : s.zustand === "Rückkehr" || s.zustand === "Erkundung" || s.zustand === "Automation" ? s.zustand : fahrt ? "fährt" : "freigegeben";
+  const etikett = faehrtSelbst(s) ? s.zustand : s.signalverlust ? "Signalverlust" : fahrt ? "fährt" : "freigegeben";
   for (const el of SCHIEBER) {
     setz(el, "hidden", !!frei);
     kl(el, "gesperrt", s.anderes_geraet);
@@ -423,7 +442,7 @@ function anzeigen(n) {
     letzteMeldung = s.meldung;
   }
   txt("zustandtext", zustandText(s));
-  setz($("zustandpunkt"), "className", "dot " + (s.anderes_geraet || s.signalverlust ? "warn" : s.freigegeben ? "ok" : ""));
+  setz($("zustandpunkt"), "className", "dot " + (s.anderes_geraet || s.signalverlust && !faehrtSelbst(s) ? "warn" : s.freigegeben ? "ok" : ""));
   txt("a1", s.links_us + " µs");
   txt("a2", s.rechts_us + " µs");
   balken("a1b", s.links_prozent); balken("a2b", s.rechts_prozent);
@@ -433,7 +452,8 @@ function anzeigen(n) {
   sperrenAnzeigen();
   if (n.fahrzeit === undefined) return;      // kurze Antwort auf einen Fahrbefehl
 
-  const fehlerText = s.fehler || (s.signalverlust ? s.meldung : "");
+  if (wiederDa) { wiederDa = false; hinweis(faehrtSelbst(s) ? "Verbindung wieder da. Das Fahrzeug fährt noch selbst." : s.meldung); }
+  const fehlerText = s.fehler || (!s.signalverlust ? "" : faehrtSelbst(s) ? "Steuergerät weg. Joystick oder Stopp übernimmt." : s.meldung);
   zeig("fmeldung", !!fehlerText);
   txt("fmeldung", fehlerText);
   if ($("fahrzeit").childNodes.length !== 2) $("fahrzeit").replaceChildren("", document.createElement("span"));
@@ -785,7 +805,7 @@ $("fzurueck").onclick = async () => {
   if (status.zustand === "Rückkehr") { senden("/api/rueckkehr", {aktion: "stopp"}); return; }
   if (!await bestaetigen("Zurück zum Startpunkt",
       "Das Fahrzeug fährt den gespeicherten Weg (" + komma(status.rueckweg_m || 0) + " m) selbst zurück und weicht " +
-      "Hindernissen aus. Joystick, Not-Stopp oder dieser Knopf brechen sofort ab.", "Losfahren")) return;
+      "Hindernissen aus. Joystick, Not-Stopp oder dieser Knopf brechen sofort ab. " + OHNE_APP, "Losfahren")) return;
   await senden("/api/rueckkehr", {aktion: "start"});
 };
 function tempoAendern(d) { if (status) senden("/api/tempo", {tempo: (status.tempo + d) / 100}); }
@@ -1714,7 +1734,8 @@ function auBlattOeffnen(b) {
   const m = $("austartmehr"); m.textContent = "";
   for (const [text, tun] of b.knoepfe || []) { const k = auEl("button", "pille", text); k.onclick = tun; m.append(k); }
   m.hidden = !m.childNodes.length;
-  $("austartachtung").textContent = [b.achtung, "App offen lassen. Stoppen: Stopp, Joystick oder Not-Stopp. Danach liegt hier der Bericht."].filter(Boolean).join(" ");
+  $("austartachtung").textContent = [b.achtung, status && status.weiter_ohne_app ? "Stoppen: Stopp, Joystick oder Not-Stopp. " + OHNE_APP : "App offen lassen. Stoppen: Stopp, Joystick oder Not-Stopp.",
+    "Danach liegt hier der Bericht."].filter(Boolean).join(" ");
   $("austartlos").textContent = b.knopf || "Losfahren";
   auBlattFolge();
   $("austreckenblatt").hidden = true; $("austartblatt").hidden = false; $("austartblatt").querySelector(".dialog").scrollTop = 0;
@@ -1780,7 +1801,7 @@ function auStrecke(s) {
 function auRaum() {
   const g = status && status.gesamtkarte;
   auBlattOeffnen({titel: "Raum erfassen", info: "Das Fahrzeug fährt selbst durch den Raum, bis alles gemessen ist.",
-    schritte: () => [{symbol: "i-lidar", satz: "LiDAR einmessen, dabei kurz vor und zurück fahren"}, {symbol: "i-raum", satz: "An mehreren Standorten messen und zur Gesamtkarte zusammensetzen"},
+    schritte: () => [{symbol: "i-lidar", satz: "LiDAR einmessen, dabei kurz vor und zurück fahren"}, {symbol: "i-raum", satz: status && status.weiter_ohne_app ? "Durch den Raum fahren und dabei laufend messen" : "An mehreren Standorten messen und zur Gesamtkarte zusammensetzen"},
                      {symbol: "i-heim", satz: "Zurück zum Startpunkt fahren"}],
     achtung: g && g.standorte ? "Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "",
     los: () => apiFehler("/api/erkunden", {aktion: "start"})});
@@ -2362,7 +2383,7 @@ $("ekstart").onclick = $("ferkunden").onclick = async () => {
       "Das Fahrzeug fährt selbst durch den Raum, misst ihn aus und kommt danach hierher zurück. " +
       "Die Karte erscheint in der LiDAR-Ansicht." +
       (g && g.standorte ? " Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "") +
-      " Stoppen: diesen Knopf, den Joystick oder Not-Stopp.", "Losfahren")) return;
+      " Stoppen: diesen Knopf, den Joystick oder Not-Stopp." + (status.weiter_ohne_app ? " " + OHNE_APP : ""), "Losfahren")) return;
   apiFehler("/api/erkunden", {aktion: "start"});
 };
 $("gkok").onclick = () => apiFehler("/api/karte", {aktion: "uebernehmen"});
@@ -3223,7 +3244,7 @@ $("einsatzstart").onclick = async () => {
   if (j) { ["einsatzname", "einsatznotiz", "einsatzobjekt"].forEach(i => $(i).value = ""); einsaetzeHolen(); }
 };
 $("einsatzende").onclick = async () => {
-  if (await apiFehler("/api/einsatz", {aktion: "ende"})) einsaetzeHolen();
+  if (await apiFehler("/api/einsatz", {aktion: "ende"})) { hinweis("Einsatz beendet. In der Liste antippen, um alles zu exportieren."); einsaetzeHolen(); }
 };
 function einsatzAnzeigen(s) {
   const e = s.einsatz;
@@ -3269,6 +3290,28 @@ function einsatzKartenZeigen(e) {
   }
   zeig("edkartenteil", liste.length > 0);
 }
+// Der Messbericht über den ganzen Einsatz entsteht nach dem Ende. Solange nur die Messwerte da sind, wird er noch geschrieben.
+function einsatzMessbericht(e, basis, mal) {
+  const datei = endung => (e.dateien.find(d => /^bericht_\d+_\d+_Einsatz/.test(d.name) && d.name.endsWith(endung)) || {}).name;
+  const pdf = datei(".pdf"), csv = datei(".csv"), schreibt = !!(e.ende && csv && !pdf && mal > 0);
+  for (const [id, name, mehr] of [["edmess", pdf, "?ansicht=1"], ["edwerte", csv, ""]]) {
+    $(id).hidden = !name;
+    if (name) $(id).href = basis + encodeURIComponent(name) + mehr; else $(id).removeAttribute("href");
+  }
+  $("edzipinfo").textContent = (pdf || csv ? "Eine ZIP-Datei mit Messbericht, allen Messwerten samt Temperatur, Fotos, Videos, Karten und Fahrprotokoll."
+      : "Eine ZIP-Datei mit Fotos, Videos, Karten, Einsatzbericht und Fahrprotokoll samt Temperatur. Einen Messbericht gibt es zu diesem Einsatz nicht.")
+    + (e.aktiv ? " Der Einsatz läuft noch, der Messbericht darin ist ein Zwischenstand." : schreibt ? " Der Messbericht wird gerade geschrieben." : "");
+  if (schreibt) setTimeout(async () => {
+    const offen = () => offenerEinsatz && offenerEinsatz.id === e.id && !$("einsatzdialog").hidden;
+    if (!offen()) return;
+    let neu = e;
+    try { neu = await (await fetch("/api/einsatz?id=" + encodeURIComponent(e.id), {cache: "no-store"})).json(); } catch (f) {}
+    if (!offen() || !neu.dateien) return;
+    $("eddateien").replaceChildren(...dateiZeilen(neu.dateien, basis, basis + "vorschau/"));
+    einsatzMessbericht(neu, basis, mal - 1);
+  }, 2000);
+}
+$("edzip").onclick = () => hinweis("Wird zusammengestellt. Das kann bis zu einer Minute dauern.");
 async function einsatzOeffnen(id) {
   const e = await (await fetch("/api/einsatz?id=" + encodeURIComponent(id), {cache: "no-store"})).json();
   offenerEinsatz = e;
@@ -3279,6 +3322,7 @@ async function einsatzOeffnen(id) {
   $("edbericht").href = basis + "bericht.html";
   $("edzip").href = "/einsatz/" + encodeURIComponent(e.id) + ".zip";
   $("edlatex").href = basis + "latex.zip";
+  einsatzMessbericht(e, basis, 25);
   $("edloeschen").disabled = e.aktiv;
   einsatzKartenZeigen(e);
   const marken = $("edmark"); marken.textContent = "";
@@ -3531,6 +3575,15 @@ function kameraTypZeigen(t) {
   $("kfokus").hidden = !t.autofokus;
 }
 $("kfokus").onclick = () => senden("/api/kamera_fokus", {});
+
+// ---------- Als App installieren ----------
+// Nur im Browser am Fahrzeug: Die Fernmodus-Seite hat auf der Anmeldung eine eigene Anleitung, und in der installierten App braucht es keine
+if (!window.FERN_LAEUFT && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) {
+  const ua = navigator.userAgent;
+  const geraet = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : /Windows/.test(ua) ? "pc" : "";
+  $("appkarte").querySelectorAll("details").forEach(d => { d.open = d.dataset.geraet === geraet; });
+  $("appkarte").hidden = false;
+}
 
 // ---------- Abnahme: Tests aus dem Pflichtenheft, in eigenen Dateien ----------
 // Per fetch statt im HTML, damit es im WLAN und im Fernmodus gleich geht. Fehlen die Dateien, läuft die App ohne sie.

@@ -49,11 +49,11 @@ cp "$PI/abnahme.sh" . && yes "" | bash abnahme.sh > "$W/ein2.log" 2>&1; pruef "D
 pkill -9 -f "fahrzeug.py --sim"; sleep 1; echo | bash zurueck.sh > "$W/zur3.log" 2>&1; pruef "Zurueck auch, wenn das neue Programm abgestuerzt ist" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
 # Vom Stand davor (VOR=Ordner pi des alten Standes) auf den neuen und schrittweise zurueck
 if [ -n "${VOR:-}" ]; then
-  logo() { [ -f logo.py ] && grep -q "^import logo" fahrzeug.py bericht.py; }
-  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne Logo" 'stand | grep -q "\"rundum\"" && ! logo'
-  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit Logo" 'stand | grep -q "\"rundum\"" && logo'
+  neu() { grep -q "schreiber.fuer_export(" fahrzeug.py && grep -q "def fuer_export" bericht.py; }
+  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne «Alles exportieren»" 'stand | grep -q "\"rundum\"" && ! neu'
+  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit «Alles exportieren»" 'stand | grep -q "\"rundum\"" && neu'
   pruef "PDF oeffnet als PDF" 'mkdir -p erkundung/daten; echo x > erkundung/daten/t.pdf; curl -sI -X GET "http://127.0.0.1:8080/daten/t.pdf?ansicht=1" | grep -qi "application/pdf"'
-  echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! logo && [ ! -f logo.py ]'
+  echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! neu'
   echo | bash zurueck.sh > "$W/d.log" 2>&1; pruef "Nochmals zurueck auf den ganz alten Stand" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
 fi
 pkill -f "fahrzeug.py"; sleep 1; rm -rf "$W"; [ $schlecht = 0 ] && echo "FEHLER: keine" || echo "FEHLER: siehe oben"; exit $schlecht
