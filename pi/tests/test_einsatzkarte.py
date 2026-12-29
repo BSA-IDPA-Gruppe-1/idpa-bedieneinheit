@@ -66,10 +66,10 @@ try:
     post("/api/einsatz",{"aktion":"ende"}); pruef("Auch nach dem Ende des Einsatzes",post("/api/einsatz",dict(M,karte="raumkarte_20261229_110000",x1=-900,y1=0,x2=1100,y2=0))[0]==200)
     # Berichte
     b=get(f"/einsatz/{eid}/bericht.html").decode(); pruef("Bericht: beide Karten mit Massstab und Tabelle",b.count("<svg")>=2 and "Massstab 1:" in b and "Raum, Länge" in b and "5,20 m" in b and "3,60 m" in b and "M1, von Hand gemessen" in b and "5,00 m" in b)
-    pruef("Bericht: offener Gang ehrlich angeschrieben","Länge, so weit gemessen" in b and "24,0" in b); pruef("Bericht: Ereignisse erklärt, keine leeren Kapitel","Bedeutung" in b and "LiDAR Scans" not in b and "Keine Abstände" not in b)
+    pruef("Bericht: offener Gang ehrlich angeschrieben","Länge, so weit gemessen" in b and "24,0" in b); pruef("Bericht: Ereignisse erklärt, keine leeren Kapitel","Bedeutung" in b and "LiDAR Scans" not in b and "Keine Abstände" not in b and "Keine Markierungen" not in b)
     svg=re.findall(r'<svg[^>]*width="([\d.]+)mm" height="([\d.]+)mm" viewBox="0 0 ([\d.]+) ([\d.]+)"',b); pruef("Bericht: Zeichnung in Millimetern, passt auf die Seite",len(svg)==2 and all(a==c and h==i and float(a)<=158 and float(h)<=203 for a,h,c,i in svg),svg)
     z=zipfile.ZipFile(io.BytesIO(get(f"/einsatz/{eid}.zip"))); n=z.namelist(); pruef("ZIP mit Einsatzbericht und Grundrissen","bericht.html" in n and sum(x.startswith("grundriss_") for x in n)==2 and z.testzip() is None,n)
-    z=zipfile.ZipFile(io.BytesIO(get(f"/einsatz/{eid}/latex.zip"))); n=z.namelist(); t=z.read("bericht.tex").decode(); pruef("LaTeX: Zeichnungen in Originalgrösse","karte01.pdf" in n and "karte02.pdf" in n and r"\includegraphics{karte01.pdf}" in t and "5,20 m" in t,n)
+    z=zipfile.ZipFile(io.BytesIO(get(f"/einsatz/{eid}/latex.zip"))); n=z.namelist(); t=z.read("bericht.tex").decode(); pruef("LaTeX: Zeichnungen in Originalgrösse","karte01.pdf" in n and "karte02.pdf" in n and r"\includegraphics{karte01.pdf}" in t and "5,20 m" in t and "Keine Markierungen" not in t,n)
     if shutil.which("pdflatex"):
         o=Path(tempfile.mkdtemp()); z.extractall(o); r=subprocess.run(["pdflatex","-interaction=nonstopmode","bericht.tex"],cwd=o,capture_output=True,text=True,errors="replace"); f_=[x for x in r.stdout.splitlines() if x.startswith("!") and "babel" not in x]
         pruef("LaTeX lässt sich übersetzen",(o/"bericht.pdf").is_file() and not f_,f_[:3])

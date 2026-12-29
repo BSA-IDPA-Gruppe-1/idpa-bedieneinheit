@@ -70,7 +70,13 @@ figcaption { text-align:center; font-size:9.5pt;'''),
     if plaene:
         t += [kapitel("Karten" if len(einsatzkarte.karten(ordner)) > 1 else "Gesamtkarte")] + plaene
         zaehler["abbildung"] = len(einsatzkarte.karten(ordner))
-    t.append(kapitel(f"Markierungen ({len(b['markierungen'])})"))
+    if b["markierungen"] or not plaene:
+        t.append(kapitel(f"Markierungen ({len(b['markierungen'])})"))
+'''),
+    ("Bericht: keine Markierungen", '''    else:
+        t.append("<p>Keine Markierungen gesetzt.</p>")
+''', '''    elif not plaene:
+        t.append("<p>Keine Markierungen gesetzt.</p>")
 '''),
     ("Bericht: ohne leere Kapitel", '''    if b["gesamt"]:
         t.append(kapitel("Gesamtkarte"))
@@ -108,7 +114,15 @@ figcaption { text-align:center; font-size:9.5pt;'''),
 ''', '''    plaene = einsatzkarte.latex_bloecke(ordner, daten, dateien, tabelle, tex)
     if plaene:
         t += [r"\\section{" + ("Karten" if len(einsatzkarte.karten(ordner)) > 1 else "Gesamtkarte") + "}"] + plaene
-    t.append(rf"\\section{{Markierungen ({len(b['markierungen'])})}}")
+    # Überschrift und Tabelle bleiben zusammen: zu wenig Platz auf der Seite, dann beides auf die nächste
+    platz = r"\\par\\penalty-100\\ifdim\\dimexpr\\pagegoal-\\pagetotal\\relax<0.22\\textheight\\vfil\\break\\fi"
+    if b["markierungen"] or not plaene:
+        t += [platz, rf"\\section{{Markierungen ({len(b['markierungen'])})}}"]
+'''),
+    ("LaTeX: keine Markierungen", '''    else:
+        t.append("Keine Markierungen gesetzt.")
+''', '''    elif not plaene:
+        t.append("Keine Markierungen gesetzt.")
 '''),
     ("LaTeX: ohne leere Kapitel", '''    if b["gesamt"]:
         t.append(r"\\section{Gesamtkarte}")
@@ -129,7 +143,7 @@ figcaption { text-align:center; font-size:9.5pt;'''),
     ("LaTeX: Abstände", '''    t.append(r"\\section{Abstände}")
     if b["abstaende"]:
 ''', '''    if b["abstaende"] or not plaene:
-        t.append(r"\\section{Abstände}")
+        t += [platz, r"\\section{Abstände}"]
     if b["abstaende"]:
 '''),
     ("LaTeX: keine Abstände", '''    else:
@@ -138,7 +152,7 @@ figcaption { text-align:center; font-size:9.5pt;'''),
         t.append("Keine Abstände erfasst.")
 '''),
     ("LaTeX: Überschrift bei ihrer Tabelle", '''    t.append(r"\\section{Fahrprotokoll, Zusammenfassung}")
-''', '''    t += [r"\\par\\vspace{0pt plus 0.35\\textheight}\\penalty-200\\vspace{0pt plus -0.35\\textheight}", r"\\section{Fahrprotokoll, Zusammenfassung}"]
+''', '''    t += [platz, r"\\section{Fahrprotokoll, Zusammenfassung}"]
 '''),
     ("Seiten: Tabelle nie nur mit Kopf", '''          z.remove();
           teil = leer();
