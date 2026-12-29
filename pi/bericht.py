@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import erkundung
+import logo
 import raumplan
 from berichtschrift import SCHRIFTEN
 from navigation import in_karte, plus, ursprung_aus
@@ -1096,6 +1097,7 @@ class Bericht:
         s.text(RAND, y, "Interdisziplinäre Projektarbeit (IDPA)", GROSS, KAPITAELCHEN)
         s.text(RAND, y - 5.2, "Erkundungsfahrzeug mit LiDAR", GROSS, KAPITAELCHEN)
         s.linie(RAND, y - 9, BREITE - RAND, y - 9, 0.35)
+        logo.pdf(s, BREITE - RAND, y + 7, 13.5)
         if d["simulation"]:
             s.text(BREITE - RAND, y - 14, "SIMULATION, ohne echtes Fahrzeug", GROSS, FETT, rechts=True)
         y -= 30

@@ -40,7 +40,7 @@ header { grid-area:top; position:relative; z-index:20; background:var(--bg); dis
 #menuknopf { display:none; }
 .logo { grid-area:logo; display:flex; align-items:center; gap:12px; min-width:0; }
 .logobild { flex:none; width:36px; height:36px; border-radius:11px; border:1px solid var(--rand2); background:linear-gradient(180deg, #1c2025, #0c0e10); display:grid; place-items:center; }
-.logobild svg { width:20px; height:20px; }
+.logobild svg.s { width:24px; height:20px; }
 .marke-text { display:none; flex-direction:column; line-height:1.15; min-width:0; }
 .marke-text b { font-size:15px; font-weight:650; white-space:nowrap; }
 .marke-text small { font-size:12px; color:var(--leise); white-space:nowrap; }

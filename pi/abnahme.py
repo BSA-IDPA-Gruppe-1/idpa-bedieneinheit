@@ -26,6 +26,7 @@ import zipfile
 from collections import deque
 from datetime import datetime
 
+import logo
 import raumplan
 from betrieb import dauer_text, json_ablegen, zahl
 
@@ -1717,6 +1718,7 @@ class Abnahme:
              "ul{margin:6px 0 0;padding-left:18px}.fotos{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.fotos img{height:150px;border-radius:4px}",
              "@media print{body{padding:0;max-width:none;font-size:11px}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}}",
              "@media(max-width:700px){thead{display:none}tr,td{display:block;border:0;padding:2px 0}tr{border-bottom:1px solid #ccc;padding:12px 0}}</style>",
+             logo.svg("56px", "float:right;margin-left:16px"),
              "<h1>Testprotokoll Erkundungsfahrzeug</h1><p class='klein'>IDPA Gruppe 1, Testplan aus Kapitel 3.3 des Pflichtenhefts</p><p>"]
         t += [f"<b>{h(k)}:</b> {h(w) or '–'}<br>" for k, w in self._kopfzeilen(d)] + [f"</p><p><b>{h(self._fazit(d))}</b></p>"]
         for p in (True, False):
