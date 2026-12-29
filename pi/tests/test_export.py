@@ -12,7 +12,8 @@ def fahrer(s,sek,seed=1):
     ende=s.uhr.t+sek; joy,bis,dreht,n=(0,0),0,False,0
     while s.uhr.t<ende:
         if n%10==0 and s.uhr.t>=bis:
-            if not dreht and frei()<650: dreht=True; joy=(z.choice((-.9,.9)),0); bis=s.uhr.t+z.uniform(.5,1.2)
+            if st.rundum.greift and abs(s.vl)+abs(s.vr)<40 and joy[1]>=0: dreht=False; joy=(0,-.8); bis=s.uhr.t+.7      # in einer Ecke: zurücksetzen
+            elif not dreht and frei()<650: dreht=True; joy=(z.choice((-.9,.9)),0); bis=s.uhr.t+z.uniform(.5,1.2)
             else: dreht=False; joy=(z.uniform(-.25,.25),.8); bis=s.uhr.t+.2
         if n%5==0: st.fahren_stufenlos(joy[0],joy[1],"app"); st.kontakt("app")
         s.tick(); n+=1

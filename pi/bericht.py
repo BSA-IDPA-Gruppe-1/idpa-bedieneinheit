@@ -542,7 +542,7 @@ def export_inhalt(ordner, namen, fehlt=()):
     arten = (("Messbericht über den ganzen Einsatz (PDF)", r"bericht_\d+_\d+_Einsatz.*\.pdf"),
              ("Alle Messwerte des Einsatzes als Tabelle, mit Zeit, Ort, Abständen, Temperatur und Akku (für Excel)", r"bericht_\d+_\d+_Einsatz.*\.csv"),
              ("Messberichte der einzelnen selbständigen Fahrten (PDF) und ihre Messwerte (CSV)", r"bericht_\d.*\.(pdf|csv)"),
-             ("Einsatzbericht mit Karten samt Massen, Fotos und Markierungen, im Browser öffnen", r"bericht\.html"),
+             ("Einsatzbericht mit Fotos, Markierungen und Karten samt Massen, im Browser öffnen", r"bericht\.html"),
              ("Grundrisse mit Massen im Massstab (PDF), in der App mit «Messen» ausmessbar", r"grundriss_.*\.pdf"),
              ("Karten aus «Raum selbst erfassen»: Grundriss (PDF), Bild (PNG, SVG), für CAD (DXF), alle Messpunkte (CSV)", r"raumkarte_.*"),
              ("Fahrprotokoll: jedes Ereignis mit Zeit, Signalen und Temperatur", r"fahrprotokoll.*"),

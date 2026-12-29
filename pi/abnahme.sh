@@ -1,14 +1,15 @@
 #!/bin/bash
-# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 28.12.2026):
+# Neuster Stand der Software auf den Pi bringen (IDPA Gruppe 1, 30.12.2026):
 # Abnahme mit Testprotokoll, Grundriss, Rückkehr mit LiDAR, Betriebsbuch mit Neustart, MP4, neue Oberfläche
-# Bericht als PDF nach jeder Automation und Kollisionsschutz rundum.
+# Bericht als PDF nach jeder Automation und Kollisionsschutz rundum, flüssig selbst fahren (auch ohne Verbindung zur App),
+# Einsatzbericht mit Grundriss und Massen.
 # Fehlen «Flüssiger fahren» oder «Automation» noch, kommen sie gleich mit.
 # Aufruf auf dem Pi:  bash abnahme.sh        Zurück zum Stand vor dem letzten Einspielen:  bash zurueck.sh
 set -u
 QUELLE="${QUELLE:-https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/abnahme/pi}"
 cd "${ZIEL:-/home/niklas}" || exit 1
 HIER="$PWD"
-MODULE="abnahme.py automation.py bericht.py berichtschrift.py betrieb.py erkundung.py fahrspur.py heimweg.py logo.py navigation.py raumplan.py rundum.py videos.py waechter.py"
+MODULE="abnahme.py automation.py bericht.py berichtschrift.py betrieb.py einsatzkarte.py erkundung.py fahrer.py fahrspur.py heimweg.py logo.py navigation.py raumplan.py rundum.py videos.py waechter.py"
 APP="app.js app.css index.html abnahme.js abnahme.css"
 KONFIG="$HOME/erkundung/einstellungen.json"
 halt() { echo "FEHLER: $1 Nichts geaendert."; exit 1; }
@@ -23,7 +24,7 @@ read -r -p "Alle Raeder frei in der Luft und Hauptschalter in Griffnaehe? Dann E
 echo "1/4 Laden ..."
 NEU=$(mktemp -d) || exit 1
 mkdir "$NEU/static"
-for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py rundum_einbau.py logo_einbau.py export_einbau.py $MODULE; do
+for d in fluessig.py automation_einbau.py abnahme_einbau.py erkundung_einbau.py bericht_einbau.py rundum_einbau.py logo_einbau.py export_einbau.py selbstfahrt_einbau.py einsatz_einbau.py $MODULE; do
   curl -fsSL "$QUELLE/$d" -o "$NEU/$d" || halt "$d nicht geladen. Internet da?"
 done
 for d in $APP; do
@@ -36,7 +37,7 @@ curl -fsSL "$QUELLE/zurueck.sh" -o "$NEU/zurueck.sh" || halt "zurueck.sh nicht g
 echo "2/4 Einbauen, in einer Kopie ..."
 cp fahrzeug.py "$NEU/fahrzeug.py"
 for d in static/*; do [ -e "$NEU/$d" ] || cp -r "$d" "$NEU/static/"; done
-for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau rundum_einbau logo_einbau export_einbau; do
+for s in fluessig automation_einbau abnahme_einbau erkundung_einbau bericht_einbau rundum_einbau logo_einbau export_einbau selbstfahrt_einbau einsatz_einbau; do
   python3 "$NEU/$s.py" "$NEU/fahrzeug.py"; r=$?
   [ $r -eq 0 ] || [ $r -eq 2 ] || halt "$s passt nicht zu diesem fahrzeug.py. Bitte die Meldung oben an Claude geben."
 done
@@ -97,6 +98,22 @@ pkill -f "waechter.py"                 # sonst startet er das Programm mitten im
 pkill -f "fahrzeug.py"
 for _ in $(seq 20); do pgrep -f "fahrzeug.py" > /dev/null || break; sleep 0.5; done
 pkill -9 -f "fahrzeug.py" && sleep 1
+# «Erkundung vom Startpunkt höchstens»: 20 m war bis am 29.12.2026 der Standard und ist nur darum gespeichert, neu sind es 30 m
+python3 - "$KONFIG" <<'P'
+import json, os, shutil, sys
+p = sys.argv[1]
+try:
+    d = json.load(open(p, encoding="utf-8"))
+    if d.get("erkunden_reichweite") == 20:
+        del d["erkunden_reichweite"]
+        with open(p + ".neu", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        shutil.copymode(p, p + ".neu")
+        os.replace(p + ".neu", p)
+        print("Reichweite der Erkundung: neu 30 m statt 20 m.")
+except (OSError, ValueError, AttributeError):
+    pass
+P
 setsid nohup python3 fahrzeug.py > fahrzeug_start.log 2>&1 < /dev/null &
 laeuft=""
 for _ in $(seq 30); do sleep 1; if curl -s -o /dev/null "http://127.0.0.1:8080/"; then laeuft=1; break; fi; done

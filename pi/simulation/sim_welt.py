@@ -328,8 +328,8 @@ class Simulation:
         heim = Path(heim)
         heim.mkdir(parents=True, exist_ok=True)
         (heim / "erkundung").mkdir(exist_ok=True)
-        if einstellungen is None and echt:
-            einstellungen = EINSTELLUNGEN
+        if einstellungen is None:                      # erfundene Motoren (echt=0): nur die Regler sind wie am Fahrzeug
+            einstellungen = EINSTELLUNGEN if echt else {k: EINSTELLUNGEN[k] for k in ("regler_voll", "anlauf", "doppeltipp")}
         if einstellungen:
             (heim / "erkundung" / "einstellungen.json").write_text(json.dumps(einstellungen))
         os.environ["HOME"] = str(heim)
