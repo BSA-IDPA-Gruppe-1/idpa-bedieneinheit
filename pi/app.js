@@ -2883,7 +2883,7 @@ async function planOeffnen(quelle, name) {
     if (!karten.length) throw new Error("In dieser PDF ist keine Karte mit Massstab. Messen geht in den Messberichten und Grundrissen des Fahrzeugs.");
     plan.karten = karten;
     if (karten.length > 1) {
-      $("planwahl").append(...karten.map((k, i) => { const b = document.createElement("button"); b.textContent = k.name || "Ganze Fahrt"; b.onclick = () => planWaehlen(i); return b; }));
+      $("planwahl").append(...karten.map((k, i) => { const b = document.createElement("button"); b.textContent = k.name || (i ? "Karte " + (i + 1) : "Ganze Fahrt"); b.onclick = () => planWaehlen(i); return b; }));
       zeig("planwahl", true);
     }
     leer(""); planWaehlen(0);
