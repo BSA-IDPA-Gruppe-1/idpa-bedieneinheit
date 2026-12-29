@@ -206,7 +206,7 @@ const oben=parent!==window,sag=a=>oben?parent.postMessage({start:a},location.ori
 document.querySelectorAll("[data-verbinden]").forEach(b=>b.onclick=()=>sag("verbinden"));
 document.querySelectorAll("[data-demo]").forEach(b=>b.onclick=()=>sag("demo"));
 // Kontaktformular: Adresse der Web-App aus Google Apps Script. Solange sie leer ist, bleibt der Abschnitt weg
-{const KONTAKT="",d=document,ziel=KONTAKT||(location.hostname==="127.0.0.1"&&new URLSearchParams(location.search).get("kontakt"))||"",f=d.getElementById("post"),st=d.getElementById("poststand"),k=f.querySelector("button");
+{const KONTAKT="https://script.google.com/macros/s/AKfycbxkYh9Y-vb-ifwYv9VJQOqrAUzBBssQCcFhwmaIOBtGuibmsYRPMTurdsAkWnINFIQloA/exec",d=document,ziel=KONTAKT||(location.hostname==="127.0.0.1"&&new URLSearchParams(location.search).get("kontakt"))||"",f=d.getElementById("post"),st=d.getElementById("poststand"),k=f.querySelector("button");
  if(ziel){d.querySelectorAll('#kontakt,[href="#kontakt"]').forEach(x=>x.hidden=false);
  f.onsubmit=async e=>{e.preventDefault();k.disabled=true;k.textContent="Wird gesendet …";st.textContent="";let a={};
   try{const r=await fetch(ziel,{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(f))),signal:AbortSignal.timeout(20000)});a=await r.json()}catch{}
