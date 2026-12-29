@@ -2197,7 +2197,7 @@ function startseite() {
   $("fern").classList.add("wartet", "ueber"); stand(""); schritt(0);
   if (buehne) { buehne.inert = false; melden({pause: false}); buehne.focus(); }
   else {
-    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=10" + (/[?&]fps/.test(location.search) ? "&fps" : "");
+    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=11" + (/[?&]fps/.test(location.search) ? "&fps" : "");
     document.body.append(buehne);
     setTimeout(() => { if (buehne && !buehneDa) { buehne.remove(); buehne = null; $("fern").classList.remove("wartet", "ueber"); $("fernzurueck").hidden = true; } }, 8000);
   }
