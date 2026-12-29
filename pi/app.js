@@ -143,7 +143,7 @@ function stufe(id, name, wert, klasse, zusatz) {
 // Fährt das Fahrzeug selbst, macht es auch ohne Verbindung fertig. Der Not-Stopp in der App erreicht es dann aber nicht.
 const faehrtSelbst = s => !!s && (s.zustand === "Rückkehr" || s.zustand === "Erkundung" || s.zustand === "Automation");
 const faehrtOhneApp = s => faehrtSelbst(s) && (s.zustand === "Rückkehr" || !!s.weiter_ohne_app);
-const OHNE_APP = "Reisst die Verbindung ab, fährt es allein fertig. Anhalten geht dann nur am Hauptschalter.";
+const OHNE_APP = "Ohne Verbindung fährt es allein fertig, dann hält es nur der Hauptschalter an.";
 // Was das Fahrzeug tut, solange dieses Gerät keine Verbindung hat: [Titel, Erklärung]
 function verlustText(s) {
   const nichts = " Der Not-Stopp in der App wirkt erst wieder mit Verbindung. Sofort anhalten geht nur am Hauptschalter.";

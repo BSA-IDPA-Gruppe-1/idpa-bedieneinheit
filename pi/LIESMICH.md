@@ -119,9 +119,9 @@ Video, LiDAR-Karte, Markierung, Wache halten, am Schluss Rückkehr oder Raum sel
 - **Von selbst zurückkommen:** bei tiefem Akku oder schwachem WLAN, ab Werk ausgeschaltet. Warnt 10 s vorher.
   Läuft auch ohne Verbindung weiter, dann wirkt der Not-Stopp in der App nicht! Der Akkustand ist geschätzt.
 
-**Sicherheit:** nur mit Freigabe und LiDAR. Joystick, Stopp, Not-Stopp und Signalverlust brechen sofort ab
-(Ausnahme: Rückkehr). App offen und im Vordergrund lassen. Der LiDAR sieht nur eine Ebene: Treppen, Kabel und
-Gegenstände darüber oder darunter erkennt er nicht.
+**Sicherheit:** nur mit Freigabe und LiDAR. Joystick, Stopp und Not-Stopp brechen sofort ab. Ohne Verbindung fährt es seit dem
+30.12. fertig, dann wirkt der Not-Stopp in der App nicht (siehe «Flüssig selbst fahren»). Der LiDAR sieht nur eine Ebene:
+Treppen, Kabel und Gegenstände darüber oder darunter erkennt er nicht.
 
 **Genauigkeit:** kein Radsensor. Das Programm vergleicht den LiDAR-Scan mit der Karte und bessert nach. In langen,
 glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie nur geschätzt.
@@ -143,24 +143,29 @@ glatten Gängen ohne Ecken erkennt der LiDAR die Strecke schlecht, dort ist sie 
 
 Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/
 
-# Abnahme und neuster Stand (23.12.2026)
+# Abnahme und neuster Stand (30.12.2026)
 
 `abnahme.sh` bringt den ganzen neusten Stand auf den Pi. Fehlen «Flüssiger fahren» oder «Automation» noch, kommen
 sie gleich mit, `fluessig.sh`, `automation.sh` und `erkundung.sh` braucht es dann nicht mehr. Das Skript baut alles zuerst in einer
 Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Dateien. Passt etwas nicht, ändert es nichts.
 
 **Neu:**
+- **Flüssig selbst fahren, auch ohne Verbindung** (30.12., `fahrer.py`): Raum erfassen, Rückkehr und Automation fahren gleichmässig in
+  einem Zug und machen fertig, wenn die Verbindung abreisst. Eigener Abschnitt unten.
+- **Karten mit Massen im Einsatzbericht** (30.12., `einsatzkarte.py`, `einsatz_einbau.py`): Jede Karte eines Einsatzes steht als Grundriss im
+  Massstab im Einsatzbericht, mit Tabelle: Länge, Breite, Abstände von Wand zu Wand, Fläche. Gilt für den Bericht im Browser, für LaTeX und als
+  PDF im Export. In der App einen Einsatz antippen, bei der Karte «Messen», zwei Punkte antippen, «In den Bericht»: Das Mass steht danach als
+  M1, M2 ... im Plan und in der Tabelle. Geht auch mit Karten von früher. Geprüft mit `tests/test_einsatzkarte.py`.
 - **Abnahme** (System > Abnahme): führt durch die 19 Tests aus dem Pflichtenheft, misst mit, schreibt das Testprotokoll
   (Drucken, CSV, LaTeX, ZIP mit Fotos).
 - **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.
 - **Weg und Tempo aus dem LiDAR** (`fahrspur.py`): misst 10 Mal pro Sekunde, wo das Fahrzeug steht und wie schnell es fährt, auch von
   Hand. Rückkehr und Automation regeln damit das Tempo. Grundlage sind die Motorwerte aus der Aufzeichnung vom 23.12.
   Simulation mit diesen Werten: Rückkehr 2 bis 8 cm neben dem Start, Automation auf rund 1 cm und 1° genau.
-- **Rückkehr (F02):** fährt mit dem LiDAR denselben Weg rückwärts zurück, ohne zu wenden. Kommt die Verbindung wieder,
-  fährt es weiter, bis jemand übernimmt.
-- **Raum selbst erfassen, Version 2.1** (`erkundung.py`, unverändert aus dem Zweig `erkundung-2`): misst die LiDAR-Ausrichtung
-  selbst ein, zählt Abstände ab der Kameraspitze. Neu im Zusammenspiel: Reisst die Verbindung ab und ist F02 eingeschaltet,
-  oder wird der Akku tief, endet die Erfassung und das Fahrzeug fährt heim.
+- **Rückkehr (F02):** wendet und fährt den Weg mit dem LiDAR vorwärts zurück, ohne die Umwege. Rückwärts nur, wo es zum Wenden zu eng oder
+  das Stück kurz ist. Kommt die Verbindung wieder, fährt es weiter, bis jemand übernimmt.
+- **Raum selbst erfassen, Version 3** (`erkundung.py`): misst die LiDAR-Ausrichtung selbst ein, zählt Abstände ab der Kameraspitze. Wird der Akku
+  tief, endet die Erfassung und das Fahrzeug fährt heim.
 - **Verdrehter LiDAR** (24.12.): Rückkehr und Automation korrigieren die Einstellung «LiDAR Ausrichtung» jetzt selbst, auch beim
   Fahren von Hand. Die erste Automation nach dem Programmstart fährt dafür zuerst 20 cm vor und zurück. In der Simulation mit
   21° bis 44° Verdrehung: Rückkehr 3 bis 6 cm neben dem Start, vorher 87 cm und Abbruch.
@@ -233,6 +238,31 @@ einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starte
 
 `abnahme_einbau.py` enthält nur die Anschlüsse in `fahrzeug.py`. Pins, Drehrichtung und Kamera-Mitte des Pi bleiben.
 
+# Flüssig selbst fahren (30.12.2026), bisher nur in der Simulation getestet
+
+Grundlage ist der Test vom 29.12. in einem rund 30 m langen Kellergang, ausgewertet aus den vier Fahrten `erkundung_20261229_*.csv`:
+
+| Beobachtet | Ursache | Neu |
+|---|---|---|
+| Fuhr schnell und ruckelte | Das beim Einmessen geschätzte Gas war fast doppelt so hoch wie nötig, und der Regler durfte es nur wenig senken. Es fuhr im Mittel 0,9 und höchstens 1,4 statt 0,45 m/s und bremste immer wieder ab | Lernt beim Fahren laufend, wie viel Tempo wie viel Gas gibt. Fährt sanft an, bremst rechtzeitig |
+| Brauchte lange, obwohl der Gang gerade ist | Hielt an jedem Messpunkt an und plante im Stand | Misst alle 0,1 s während der Fahrt, plant unterwegs weiter und hält nur, wo es wenden muss |
+| Fuhr nicht gerade | Steuerte den nächsten Punkt an, bei jedem neuen Plan einen anderen | Folgt einer Linie in der Mitte des freien Wegs und schaut dabei voraus |
+| Rückkehr rückwärts, sehr langsam, alle 20 cm hin und her | Fuhr die aufgezeichnete Spur Punkt für Punkt rückwärts ab | Wendet und fährt vorwärts in einem Zug, die Umwege lässt es weg |
+| Verbindung weg: von vorne beginnen | Hielt an, nach 10 s war die Freigabe weg. Zwei von vier Fahrten brachen so ab | Fährt weiter, misst fertig, kehrt zum Start zurück und speichert die Karte |
+| Karte am Ende des Gangs unvollständig | Höchstens 20 m vom Start | 30 m, einstellbar bis 45 m |
+
+**Ohne Verbindung:**
+- Gilt für Raum erfassen, Automation und Rückkehr. Von Hand hält das Fahrzeug weiterhin nach 0,5 s an.
+- **Der Not-Stopp in der App erreicht das Fahrzeug dann nicht.** Er wirkt erst, wenn die Verbindung wieder da ist. Sofort anhalten geht nur am
+  Hauptschalter. Jemand bleibt darum in der Nähe. Die App zeigt das auch so an.
+- Am Schluss bleibt es stehen und hebt die Freigabe auf. Meldet sich inzwischen ein anderes Gerät, kann es mit Joystick oder Stopp übernehmen.
+- Ausschalten: System > Einstellungen > Fahren > «Selbständiges Fahren ohne Verbindung fortsetzen». Dann hält es an und bricht nach 10 s ab.
+
+Dreht das Fahrzeug 10 s lang nur die Räder, bricht es ab und meldet, dass es feststeckt.
+
+Zum Ausprobieren ohne Fahrzeug: `python3 pi/simulation/echtzeit.py ~/fahrzeug.py keller` und http://127.0.0.1:8110 öffnen. Das ganze Programm mit App
+läuft dann in einem simulierten Raum. Geprüft wird das Verhalten ohne Verbindung mit `tests/test_ohne_verbindung.py`.
+
 # Neue Bedienoberfläche, vor allem Handy (23.12.2026), nur in der Simulation getestet
 
 Geändert sind nur `app.js`, `app.css` und `index.html`. `fahrzeug.py` und das Fahren (Sendetakt, Watchdog) bleiben gleich.
@@ -254,14 +284,15 @@ Fernmodus: https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/ (seit 23.12.2
 Für neue Karten und Dialoge in `app.js`: `klappbar(karte)` macht eine Karte im Bereich System zuklappbar,
 `dialogAnmelden(schleier)` meldet einen später eingesetzten Dialog an. Leisten gehören als `.leiste` in `#stapel`.
 
-# Raum selbst erfassen, Version 2.1 (23.12.2026)
+# Raum selbst erfassen, Version 3 (30.12.2026)
 
-Version 2 ist neu geschrieben und steht in einer eigenen Datei `erkundung.py`. Version 2.1 kam nach dem Test im
-langen Gang am 23.12. dazu.
+Seit Version 2 steht sie in einer eigenen Datei `erkundung.py`. Version 2.1 kam nach dem Test im langen Gang am 23.12. dazu, Version 3 nach dem
+Test im Keller am 29.12. (siehe «Flüssig selbst fahren» oben).
 
 ## Einspielen
 
-Mit dem gemeinsamen Stand kommt sie über `abnahme.sh` (oben), dann braucht es den folgenden Befehl nicht. Einzeln auf dem Pi:
+Version 3 kommt nur mit dem gemeinsamen Stand über `abnahme.sh` (oben), sie braucht die anderen neuen Dateien. Der folgende Befehl bringt die
+ältere Version 2.1 einzeln auf den Pi:
 
     cd ~ && curl -fsSLO https://raw.githubusercontent.com/BSA-IDPA-Gruppe-1/idpa-bedieneinheit/erkundung-2/pi/erkundung.sh && bash erkundung.sh
 
@@ -299,17 +330,18 @@ Der Gang war rund 31 m lang. Das Fahrzeug brauchte 6 min 45 s für ein kurzes St
 1. Einmessen: Fahrtrichtung, nötiges Gas und Zug zur Seite. Dann Startplatz messen.
 2. Ein Raster merkt sich, was frei, belegt oder unbekannt ist. Aus allen offenen Stellen entsteht der kürzeste
    Rundweg zurück zum Start.
-3. Fährt bis 45 cm/s (Einstellung «Tempo der Erkundung» 25 %) und hält 11 cm vor einem Hindernis. Kleine Knicke fährt
-   es ohne Halt, in engen Lücken rangiert es.
+3. Fährt bis 45 cm/s (Einstellung «Tempo der Erkundung» 25 %) und hält 11 cm vor einem Hindernis. Es misst während der Fahrt und plant den
+   nächsten Abschnitt, bevor der letzte zu Ende ist. In engen Lücken rangiert es.
 4. **Fertig**, wenn keine offene Stelle mehr da ist, die sich lohnt: ab 35 cm Breite und höchstens 6 m Umweg (bei
    breiteren Stellen mehr, ab 1,2 m immer). Sonst spätestens nach 25 Standorten oder 15 min. Dann zurück zum Start.
-5. Kurzer Verbindungsunterbruch: Es bleibt stehen und fährt danach weiter. Länger als 10 s: Ende.
+5. Ohne Verbindung fährt es weiter und macht fertig.
 
 ## Gesamtkarte einer Fahrt
 
 Am Schluss, auch nach einem Abbruch ab zwei Standorten, steht im Datenordner und damit in der App unter «Einsätze», «Ohne Einsatz», zuoberst:
 
 - `raumkarte_<Datum_Uhrzeit>.png`: Bild mit Boden, Wänden, gefahrenem Weg, Standorten und Massstab
+- `.pdf`: Grundriss im Massstab mit Massen, in der App mit «Messen» ausmessbar
 - `.svg` und `.dxf`: Vektorgrafik und CAD (Meter), `.csv`: alle Wandpunkte
 
 Während und nach der Fahrt gibt es das gleiche Bild auch im Reiter LiDAR unter Export «PNG». In der LiDAR-Ansicht zeigt
@@ -320,7 +352,7 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 - Kollisionsschutz: «Abstand LiDAR-Mitte bis Front» und «bis Heck». 0 heisst Schätzung aus Fotos (23 und 15 cm).
   **Bitte einmal nachmessen und eintragen.**
-- Fahren: «Erkundung höchstens» (25 Standorte), «Erkundung vom Startpunkt höchstens» (20 m).
+- Fahren: «Erkundung höchstens» (25 Standorte), «Erkundung vom Startpunkt höchstens» (30 m, bis am 29.12. 20 m).
 - Fahren: «Geradeaus-Korrektur vorwärts» und «rückwärts». Setzt die Erkundung selbst, minus heisst links weniger Gas.
 - «Abstand vorne» und die Kollisionssperre zählen auch beim Fahren von Hand ab der Kameraspitze. Die angezeigten
   Werte sind darum rund 23 cm kleiner als vor Version 2.
@@ -329,10 +361,10 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 - Der LiDAR misst nur in einer Ebene, rund 23 cm über dem Boden. Glas und alles, was niedriger ist (Schuhe, Kabel,
   Schwellen), bemerkt das Fahrzeug erst beim Anstossen. Es setzt dann zurück und merkt sich die Stelle.
-- **Treppen und Absätze erkennt es nicht.** Mit 20 m Reichweite kommt es weiter als früher: Treppen und offene Türen mit
-  etwas mindestens 25 cm Hohem versperren (Karton, Tasche, Stuhl quer) oder die Reichweite kleiner stellen. Jemand bleibt dabei.
+- **Treppen und Absätze erkennt es nicht.** Mit 30 m Reichweite kommt es weit: Treppen und offene Türen mit etwas mindestens 25 cm Hohem
+  versperren (Karton, Tasche, Stuhl quer) oder die Reichweite kleiner stellen. Jemand bleibt dabei, auch weil ohne Verbindung nur der
+  Hauptschalter hilft.
 - Zum Start braucht es rundum rund 30 cm Platz.
-- Die App muss offen bleiben.
 
 ## Tests
 

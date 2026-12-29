@@ -258,6 +258,8 @@ def strahlen(seg, x, y, winkel, nummer=False):
 # ---------------------------------------------------------------- künstliche Uhr und Fäden
 
 class Uhr:
+    kuenstlich = True
+
     def __init__(self):
         self.t = 1000.0
         self.warteschlange = []
@@ -355,6 +357,8 @@ class Simulation:
             vorher(self)
         self.st = m.Steuerung(sim=True)
         self.st.lidar.quelle = object()
+        if getattr(uhr, "kuenstlich", False) and "betrieb" in sys.modules:       # der Taktwächter misst in echter Zeit
+            sys.modules["betrieb"].HAENGER_S = sys.modules["betrieb"].HAENGER_ENDE_S = math.inf
         # Lage des LiDAR in der Welt
         self.x, self.y, self.a = (float(k) for k in welt.start)
         self.vl = self.vr = 0.0
