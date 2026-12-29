@@ -76,7 +76,7 @@ class Rundum:
             for name, sinn in (("links", -1), ("rechts", 1)):
                 self.zu[name] = self._anstossen(punkte, sinn * (DREH_LOESEN if self.zu[name] else DREH_VORAUS))
         if self.zu["zurueck"] and not vorher["zurueck"]:
-            st.protokoll.schreiben(f"Kollision: rückwärts gesperrt, {self.mm['zurueck'] / 10:.0f} cm", st)
+            st._faehrt_selbst() or st.protokoll.schreiben(f"Kollision: rückwärts gesperrt, {self.mm['zurueck'] / 10:.0f} cm", st)
         return self.zu != vorher
 
     def _frei(self):

@@ -2657,6 +2657,7 @@ function pdfKarten(seite) {
       case "S": fertig(false, true); break;
       case "s": if (weg) weg.push(weg[0]); fertig(false, true); break;
       case "B": case "B*": fertig(true, true); break;
+      case "KARTE": blatt.zurueck = v; break;                 // Bemerkung in der Datei: so rechnet man vom Blatt in die Karte
       case "BT": tm = [1, 0, 0, 1, 0, 0]; break;
       case "Tf": schrift = werte[0]; gross = v[1]; break;
       case "Tm": tm = v.slice(-6); break;
@@ -2665,6 +2666,7 @@ function pdfKarten(seite) {
         const m = /Massstab 1:(\d+)/.exec(text), k = karten[karten.length - 1], name = /Karte ([A-Z]),/.exec(text);
         if (m && k && !k.mass) k.mass = +m[1]; else if (m && !k) blatt.mass = +m[1];
         if (name && k && k.mass && !k.name) k.name = "Karte " + name[1];
+        if (k && k.mass && !k.name && text.startsWith("Grundriss mit Massen")) k.name = "Mit Massen";
         const [x, y] = ort(tm[4], tm[5]);
         form("text", {text, x, y, winkel: Math.atan2(tm[1], tm[0]), gross, fett: schrift === "/F2", farbe: z.f});
       }
@@ -2675,8 +2677,8 @@ function pdfKarten(seite) {
   return karten.filter(k => k.mass).map(planKarte).filter(k => k.waende.length || k.messpunkte.length);
 }
 // Formen einer Karte sortieren: Boden, Messpunkte, Linien, Zeichen fester Grösse, Beschriftung
-function planKarte({kasten, formen, mass, name}) {
-  const k = {kasten, mm: mass / PT, name, boden: [], messpunkte: [], linien: [], zeichen: [], texte: [], waende: [], ecken: []};
+function planKarte({kasten, formen, mass, name, zurueck}) {
+  const k = {kasten, mm: mass / PT, name, zurueck, boden: [], messpunkte: [], linien: [], zeichen: [], texte: [], waende: [], ecken: []};
   const drin = (x, y) => x > kasten[0] - PT && x < kasten[2] + PT && y > kasten[1] - PT && y < kasten[3] + PT;
   const farbe = f => "rgb(" + f.split(" ").map(w => Math.round(w * 255)).join(",") + ")";
   const dunkel = f => f.split(" ").every(w => w < 0.15);
@@ -2687,11 +2689,15 @@ function planKarte({kasten, formen, mass, name}) {
   };
   for (const f of formen) {
     if (f.art === "text") {
-      if (!drin(f.x, f.y)) continue;
-      const t = Object.assign({}, f, {farbe: farbe(f.farbe)});
-      if (f.text.length < 3 && letztes && Math.hypot(letztes.x - f.x, letztes.y - f.y) < 2.5 * PT) letztes.teile.push(t); else k.texte.push(t);
+      if (!drin(f.x, f.y) || !f.text.trim()) continue;
+      const t = Object.assign({}, f, {farbe: farbe(f.farbe)}), c = Math.cos(f.winkel), q = Math.sin(f.winkel);
+      // Mitte der Schrift: Auf dem Bildschirm ist sie anders gross als auf dem Papier
+      const b = [...f.text].reduce((a, z) => a + (/[ ,.:]/.test(z) ? 0.28 : z === "m" ? 0.83 : /[A-Z]/.test(z) ? 0.67 : 0.55), 0) * f.gross / 2, h = 0.35 * f.gross;
+      t.x += b * c - h * q; t.y += b * q + h * c;
+      if (f.text.length < 3 && letztes && Math.hypot(letztes.x - t.x, letztes.y - t.y) < 1.8 * PT) letztes.teile.push(t); else k.texte.push(t);
       continue;
     }
+    if (f.art === "flaeche" && f.farbe === "1 1 1" && f.wege.every(w => w.length < 6)) continue;             // weisser Grund einer Beschriftung
     const xs = f.wege.flat().map(p => p[0]), ys = f.wege.flat().map(p => p[1]);
     const x0 = xs.reduce((a, b) => Math.min(a, b)), x1 = xs.reduce((a, b) => Math.max(a, b)), y0 = ys.reduce((a, b) => Math.min(a, b)), y1 = ys.reduce((a, b) => Math.max(a, b));
     const klein = Math.max(x1 - x0, y1 - y0) < 8 * PT, g = {wege: f.wege, farbe: farbe(f.farbe), w: f.w, strich: f.strich, eng: f.eng, flaeche: f.art === "flaeche"};
@@ -2716,6 +2722,8 @@ function planKarte({kasten, formen, mass, name}) {
   }));
   const alle = k.waende.flat().concat(k.messpunkte, k.zeichen.map(q => [q.x, q.y]), k.linien.filter(g => !g.wand).flatMap(g => g.wege.flat())).filter(p => drin(...p));
   k.rahmen = [0, 1].map(i => alle.reduce((a, p) => Math.min(a, p[i]), 1e9)).concat([0, 1].map(i => alle.reduce((a, p) => Math.max(a, p[i]), -1e9)));
+  const eigen = t => /^M\d/.test(t.text);     // wo es eng wird, gewinnt das Wichtigere: eigene Masse, Raummasse, von Wand zu Wand, Wandlängen
+  k.texte.sort((a, b) => (eigen(b) - eigen(a)) || (b.fett - a.fett) || (b.gross - a.gross));
   return k;
 }
 // Nächster Punkt auf der Strecke a–b, dazu der Fusspunkt auf der ganzen Geraden
@@ -2765,9 +2773,16 @@ function planInhalt(rc, k, s, ox, oy) {
     rc.strokeStyle = g.farbe; rc.lineWidth = Math.max(g.wand ? 2.5 : g.w > 0.5 * PT ? 2 : 1, g.w * dick); rc.setLineDash((g.strich || []).map(w => w * dick)); rc.stroke();
   }
   rc.setLineDash([]);
-  const text = (t, x, y) => {
-    rc.save(); rc.translate(x, y); rc.rotate(-t.winkel);
-    rc.font = (t.fett ? "600 " : "") + Math.max(11, t.gross * dick) + "px system-ui, sans-serif"; rc.fillStyle = t.farbe; rc.fillText(t.text, 0, 0); rc.restore();
+  const belegt = [], zeichen = k.zeichen.map(q => [X(q.x) - 6, Y(q.y) - 6, X(q.x) + 6, Y(q.y) + 6]);
+  const text = (t, x, y) => {                // nur wo Platz ist: beim Heranzoomen kommen mehr Masse dazu, zuletzt die Länge jeder Wand
+    if (!t.fett && t.gross * s < 5 * (plan.ganz > 1.2 ? 1.4 : 1)) return;
+    const eigen = /^M\d/.test(t.text), g = Math.max(11, Math.min(20, t.gross * dick)), c = Math.abs(Math.cos(t.winkel)), q = Math.abs(Math.sin(t.winkel));
+    rc.font = (t.fett ? "600 " : "") + g + "px system-ui, sans-serif";
+    const b = rc.measureText(t.text).width / 2 + 2, u = b * c + 0.6 * g * q, v = b * q + 0.6 * g * c, r = [x - u, y - v, x + u, y + v];
+    if ((eigen ? belegt : belegt.concat(zeichen)).some(e => r[0] < e[2] && r[2] > e[0] && r[1] < e[3] && r[3] > e[1])) return;
+    belegt.push(r);
+    rc.save(); rc.translate(x, y); rc.rotate(-t.winkel); rc.textAlign = "center"; rc.textBaseline = "middle";
+    rc.strokeStyle = "rgba(255,255,255,.9)"; rc.lineWidth = 4; rc.strokeText(t.text, 0, 0); rc.fillStyle = t.farbe; rc.fillText(t.text, 0, 0); rc.restore();
   };
   for (const q of k.zeichen) {
     const m = Math.max(dick, 5.5 / (2 * PT)), px = X(q.x), py = Y(q.y);
@@ -2856,7 +2871,7 @@ function planStand() {
   txt("planwert", n === 2 ? planText() : "–");
   txt("planhilfe", !da ? "" : n === 0 ? "Ersten Punkt antippen. Er rastet an Wänden und Ecken ein." : n === 1 ? "Zweiten Punkt antippen." :
     (grob > 1 ? "Messpunkte sind in dieser Karte auf " + grob + " cm genau. " : plan.punkte[1].art.startsWith("recht") ? "Rechtwinklig zur Wand. " : "Nochmals tippen beginnt neu. ") + "Punkte lassen sich verschieben.");
-  aus("planneu", n === 0); aus("planganz", !da);
+  aus("planneu", n === 0); aus("planganz", !da); aus("planmerken", n !== 2 || plan.speichert);
   planPlanen();
 }
 function planWaehlen(nr) {
@@ -2864,20 +2879,21 @@ function planWaehlen(nr) {
   [...$("planwahl").children].forEach((b, i) => { b.classList.toggle("aktiv", i === nr); b.setAttribute("aria-pressed", i === nr); });
   planGanz(); planStand();
 }
-// quelle: Adresse auf dem Fahrzeug oder eine Datei von diesem Gerät
-async function planOeffnen(quelle, name) {
+async function planHolen(quelle) {
+  const a = await fetch(quelle, {cache: "no-store", warten: 180000}).catch(() => null);     // warten gilt im Fernmodus
+  if (!a || !a.ok) throw new Error(a && a.status === 404 ? "Diese PDF gibt es auf dem Fahrzeug nicht mehr." : "PDF nicht geladen. Verbindung zum Fahrzeug prüfen.");
+  return a.arrayBuffer();
+}
+// quelle: Adresse auf dem Fahrzeug oder eine Datei von diesem Gerät. ziel: Karte eines Einsatzes, dort lassen sich Masse speichern
+async function planOeffnen(quelle, name, ziel) {
   const lauf = ++plan.lauf, vomPi = typeof quelle === "string", leer = text => { txt("planleer", text); zeig("planleer", !!text); };
-  plan.karten = []; plan.punkte = []; plan.zieht = -1;
+  plan.karten = []; plan.punkte = []; plan.zieht = -1; plan.ziel = ziel || null; plan.quelle = quelle; plan.speichert = false;
+  zeig("planmerken", !!ziel); planMasseZeigen();
   txt("planname", name); $("planwahl").textContent = ""; zeig("planwahl", false);
   zeig("planpdf", vomPi); if (vomPi) $("planpdf").href = quelle + "?ansicht=1";
   leer("Karte wird geladen …"); $("planblatt").hidden = false; planStand();
   try {
-    let daten;
-    if (vomPi) {
-      const a = await fetch(quelle, {cache: "no-store", warten: 180000}).catch(() => null);     // warten gilt im Fernmodus
-      if (!a || !a.ok) throw new Error(a && a.status === 404 ? "Diese PDF gibt es auf dem Fahrzeug nicht mehr." : "PDF nicht geladen. Verbindung zum Fahrzeug prüfen.");
-      daten = await a.arrayBuffer();
-    } else daten = await quelle.arrayBuffer();
+    const daten = vomPi ? await planHolen(quelle) : await quelle.arrayBuffer();
     const karten = (await pdfSeiten(daten)).flatMap(pdfKarten);
     if (lauf !== plan.lauf) return;
     if (!karten.length) throw new Error("In dieser PDF ist keine Karte mit Massstab. Messen geht in den Messberichten und Grundrissen des Fahrzeugs.");
@@ -2891,13 +2907,57 @@ async function planOeffnen(quelle, name) {
     if (lauf === plan.lauf) { leer(e instanceof TypeError || e instanceof RangeError ? "Diese PDF lässt sich nicht lesen. Bitte die Originaldatei vom Fahrzeug nehmen." : e.message); planStand(); }
   }
 }
+// Gespeicherte Masse einer Karte: M1 2,31 m. Antippen und nochmals antippen löscht eines
+function planMasseZeigen() {
+  const ziel = $("planmasse"), liste = plan.ziel ? plan.ziel.masse : [];
+  ziel.textContent = "";
+  for (const m of liste) {
+    const b = document.createElement("button"), text = "M" + m.nr + "  " + komma(m.mm / 1000, 2) + " m"; b.type = "button"; b.className = "pille"; b.textContent = text;
+    b.setAttribute("aria-label", "Mass " + m.nr + " löschen");
+    b.onclick = () => {
+      if (b.dataset.sicher) { planSpeichern({aktion: "mass_loeschen", nummer: m.nr}, "M" + m.nr + " gelöscht."); return; }
+      b.dataset.sicher = "1"; b.textContent = "M" + m.nr + " löschen?"; b.classList.add("rot");
+      setTimeout(() => { delete b.dataset.sicher; b.textContent = text; b.classList.remove("rot"); }, 3000);
+    };
+    ziel.append(b);
+  }
+  zeig("planmasse", liste.length > 0);
+}
+async function planSpeichern(daten, meldung) {
+  const ziel = plan.ziel, lauf = plan.lauf;
+  plan.speichert = true; planStand();
+  const ok = await apiFehler("/api/einsatz", Object.assign({id: ziel.einsatz, karte: ziel.karte}, daten));
+  plan.speichert = false;
+  if (ok) {
+    if (daten.aktion === "mass") plan.punkte = [];
+    try {                                                         // Karte neu holen, das Mass ist jetzt eingezeichnet. Ausschnitt und Zoom bleiben
+      const e = await (await fetch("/api/einsatz?id=" + encodeURIComponent(ziel.einsatz), {cache: "no-store"})).json();
+      const karte = e.kartenliste.find(k => k.id === ziel.karte);
+      ziel.masse = karte ? karte.masse : [];
+      const neu = (await pdfSeiten(await planHolen(plan.quelle))).flatMap(pdfKarten);
+      if (lauf !== plan.lauf) return;
+      if (neu.length) plan.karten = neu;
+      if (offenerEinsatz && offenerEinsatz.id === e.id) { offenerEinsatz = e; einsatzKartenZeigen(e); }
+    } catch (e) {}
+    planMasseZeigen(); txt("planhilfe", meldung);
+  }
+  aus("planmerken", plan.punkte.length !== 2); aus("planneu", plan.punkte.length === 0);
+  if (!plan.punkte.length) txt("planwert", "–");
+  planPlanen();
+}
+$("planmerken").onclick = () => {
+  const k = plan.karten[plan.nr], z = k && k.zurueck;
+  if (!z || plan.punkte.length !== 2) return;
+  const [a, b] = plan.punkte.map(q => [z[0] * q.p[0] + z[1] * q.p[1] + z[4], z[2] * q.p[0] + z[3] * q.p[1] + z[5]]);
+  planSpeichern({aktion: "mass", x1: a[0], y1: a[1], x2: b[0], y2: b[1]}, "Gespeichert. Das Mass steht jetzt im Einsatzbericht.");
+};
 $("planzu").onclick = () => { $("planblatt").hidden = true; plan.lauf++; };
 $("planneu").onclick = () => { plan.punkte = []; planStand(); };
 $("planganz").onclick = planGanz;
 $("plandatei").onchange = e => { const d = e.target.files[0]; e.target.value = ""; if (d) planOeffnen(d, d.name.replace(/\.pdf$/i, "")); };
-function planKnopf(url, name) {
+function planKnopf(url, name, ziel) {
   const b = document.createElement("button"); b.type = "button"; b.className = "pille"; b.textContent = "Messen";
-  b.setAttribute("aria-label", "In der Karte von " + name + " messen"); b.onclick = () => planOeffnen(url, name);
+  b.setAttribute("aria-label", "In der Karte von " + name + " messen"); b.onclick = () => planOeffnen(url, name, ziel);
   return b;
 }
 { // Antippen setzt einen Punkt, ein Punkt lässt sich ziehen, ein Finger verschiebt die Karte, zwei Finger oder das Mausrad zoomen
@@ -3039,12 +3099,43 @@ function langDruck(el, text) {
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach(n => el.addEventListener(n, () => clearTimeout(t)));
 }
+// Was zusammengehört (Karte als Bild, CAD und Tabelle, Messbericht mit Werten), steht in einer Zeile
+const DATEI_ARTEN = [[/^raumkarte_/, () => "Karte, Raum selbst erfasst"], [/^bericht_\d+_\d+_/, n => "Messbericht, " + n.replace(/^bericht_\d+_\d+_/, "").replace(/-/g, " ")],
+                     [/^lidar_gesamtkarte/, () => "Gesamtkarte, letzter Stand"], [/^lidar_karte_/, () => "LiDAR-Karte"], [/^lidar_scan_/, () => "LiDAR-Scan"]];
+const DATEI_FOLGE = ["pdf", "png", "svg", "dxf", "csv", "json"];
+function dateiGruppe(stamm, dateien, titel, basis, vorschau) {
+  const nach = Object.fromEntries(dateien.map(d => [d.name.slice(stamm.length + 1), d])), z = document.createElement("div"); z.className = "datei gruppe"; z.dataset.name = stamm;
+  if (nach.png) { const i = document.createElement("img"); i.loading = "lazy"; i.alt = ""; i.src = vorschau + encodeURIComponent(nach.png.name); z.append(i); z.classList.add("mitbild"); }
+  const n = document.createElement("div"), t = document.createElement("div"), k = document.createElement("div"); t.className = "dateiname"; t.textContent = titel; langDruck(t, stamm);
+  const m = /(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)/.exec(stamm);
+  k.className = "klein"; k.textContent = (m ? m[3] + "." + m[2] + "." + m[1] + ", " + m[4] + ":" + m[5] : dateien[0].zeit || "") + ", " + groesseText(dateien.reduce((a, d) => a + d.kb, 0));
+  n.append(t, k);
+  const links = document.createElement("div"); links.className = "dateilinks";
+  if (nach.pdf) links.append(planKnopf(basis + encodeURIComponent(nach.pdf.name), titel));
+  else if (/^raumkarte_/.test(stamm) && nach.csv) links.append(planKnopf(basis + "plan/" + encodeURIComponent(stamm) + ".pdf", titel));
+  for (const endung of DATEI_FOLGE) if (nach[endung]) {
+    const a = document.createElement("a"); a.className = "pille"; a.href = basis + encodeURIComponent(nach[endung].name) + (endung === "pdf" ? "?ansicht=1" : ""); a.textContent = endung.toUpperCase();
+    if (endung === "pdf") { a.target = "_blank"; a.rel = "noopener"; }
+    a.setAttribute("aria-label", nach[endung].name + (endung === "pdf" ? " öffnen" : " laden")); links.append(a);
+  }
+  z.append(n, links);
+  return z;
+}
 // Ein Eintrag pro Foto: Original als zweiter Download, nicht als eigene Zeile
 function dateiZeilen(liste, basis, vorschau) {
   const namen = new Set(liste.map(d => d.name));
-  const zeilen = [];
+  const zeilen = [], gruppen = new Map();
+  for (const d of liste) {
+    const m = /^(.+)\.(pdf|png|svg|dxf|csv|json)$/.exec(d.name);
+    if (m && DATEI_ARTEN.some(([muster]) => muster.test(d.name))) gruppen.set(m[1], (gruppen.get(m[1]) || []).concat(d));
+  }
   for (const d of liste) {
     if (d.name.endsWith("_original.jpg") && namen.has(d.name.replace("_original.jpg", ".jpg"))) continue;
+    const stamm = d.name.replace(/\.[a-z0-9]+$/, ""), gruppe = gruppen.get(stamm);
+    if (gruppe && gruppe.length > 1 && gruppe.includes(d)) {
+      if (gruppe[0] === d) zeilen.push(dateiGruppe(stamm, gruppe, DATEI_ARTEN.find(([muster]) => muster.test(d.name))[1](stamm), basis, vorschau));
+      continue;
+    }
     const istFoto = /^foto_.*\.jpg$/.test(d.name);
     const z = document.createElement("div"); z.className = "datei" + (istFoto ? " mitbild" : ""); z.dataset.name = d.name;
     if (istFoto) {
@@ -3158,6 +3249,26 @@ $("feinsatz").onclick = async () => {
   }
 };
 let offenerEinsatz = null;
+function einsatzKartenZeigen(e) {
+  const basis = "/einsatz/" + encodeURIComponent(e.id) + "/", ziel = $("edkarten"), liste = e.kartenliste || [];
+  ziel.textContent = "";
+  for (const k of liste) {
+    const z = document.createElement("div"); z.className = "datei gruppe" + (k.bild ? " mitbild" : ""); z.dataset.id = k.id;
+    if (k.bild) { const i = document.createElement("img"); i.loading = "lazy"; i.alt = ""; i.src = basis + "vorschau/" + encodeURIComponent(k.bild); z.append(i); }
+    const n = document.createElement("div"), t = document.createElement("div"), u = document.createElement("div");
+    t.className = "dateiname"; t.textContent = k.titel + ", " + k.zeit; u.className = "klein";
+    u.textContent = k.text + (k.masse.length ? ", " + mehrzahl(k.masse.length, "eigenes Mass", "eigene Masse") : ""); n.append(t, u);
+    const links = document.createElement("div"); links.className = "dateilinks";
+    if (k.messbar) {
+      const url = basis + "plan/" + encodeURIComponent(k.id) + ".pdf", b = planKnopf(url, k.titel + ", " + k.zeit, {einsatz: e.id, karte: k.id, masse: k.masse});
+      b.classList.add("weiss");
+      const a = document.createElement("a"); a.className = "pille"; a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Grundriss als PDF";
+      links.append(b, a);
+    }
+    z.append(n, links); ziel.append(z);
+  }
+  zeig("edkartenteil", liste.length > 0);
+}
 async function einsatzOeffnen(id) {
   const e = await (await fetch("/api/einsatz?id=" + encodeURIComponent(id), {cache: "no-store"})).json();
   offenerEinsatz = e;
@@ -3169,6 +3280,7 @@ async function einsatzOeffnen(id) {
   $("edzip").href = "/einsatz/" + encodeURIComponent(e.id) + ".zip";
   $("edlatex").href = basis + "latex.zip";
   $("edloeschen").disabled = e.aktiv;
+  einsatzKartenZeigen(e);
   const marken = $("edmark"); marken.textContent = "";
   $("edmarkt").textContent = "Markierungen (" + e.markierungen.length + ")";
   for (const m of e.markierungen) {

@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+import einsatzkarte
 import erkundung
 import logo
 import raumplan
@@ -260,14 +261,16 @@ class Fahrtenschreiber:
         return plus(f["T"], self.st.spur_pose)
 
     def _bewegt(self, f):
-        """Strecke und Drehung nachführen. Kleines Zittern der Ortung zählt nicht."""
+        """Strecke und Drehung nachführen. Kleines Zittern der Ortung zählt nicht. Gemessen wird in der Mitte des Fahrzeugs: Der LiDAR
+        sitzt weiter hinten und schwenkt beim Drehen auf der Stelle zur Seite."""
         x, y, a = self._lage(f)
+        mitte = erkundung.achse((x, y, a))
         if f["ort"] is None:
-            f["ort"], f["blick"] = (x, y), a
-        weit = math.dist(f["ort"], (x, y))
+            f["ort"], f["blick"] = mitte, a
+        weit = math.dist(f["ort"], mitte)
         if weit >= SCHRITT_MM:
             f["weg"] += weit
-            f["ort"] = (x, y)
+            f["ort"] = mitte
         d = rund(a - f["blick"])
         if abs(d) >= 0.02:
             f["dreh"] += d
@@ -485,6 +488,7 @@ class Seite(raumplan.Pdf):
 
     def text(self, x, y, text, gross=GROSS, art=NORMAL, mitte=False, winkel=0.0, farbe=SCHWARZ, rechts=False, sperren=0.0):
         """sperren: zusätzliche Breite je Leerzeichen in mm, für Blocksatz."""
+        art = FETT if art is True else NORMAL if art is False else art              # raumplan kennt nur fett oder nicht
         b = self.textbreite(text, gross, art)
         a, m = math.radians(winkel), raumplan.MM
         weg = b if rechts else b / 2 if mitte else 0
@@ -651,7 +655,7 @@ def karte_vorbereiten(d):
     if g and g["punkte"]:
         lage = tuple(g["lage"])
         orte = in_karte(lage, [(o["x"], o["y"]) for o in g["standorte"]]) if g["standorte"] else []
-        standorte += [{"x": float(o[0]), "y": float(o[1]), "winkel": 0.0} for o in orte]
+        standorte += [{"x": float(o[0]), "y": float(o[1]), "winkel": 0.0, "dicht": bool(k.get("dicht"))} for o, k in zip(orte, g["standorte"])]
         punkte += [(float(x), float(y), int(p[2])) for (x, y), p in zip(in_karte(lage, [p[:2] for p in g["punkte"]]), g["punkte"])]
     for b in d["karten"] + ([] if g and g["punkte"] else d["bilder"]):
         if len(b["punkte"]) > 5:
@@ -678,7 +682,7 @@ def karte_zeichnen(s, kasten, punkte, standorte, g, weg=(), fotos=(), marken=(),
     fest = weg + orte + ([dreh(p) for p in g["ecken"]] if g and g["ecken"] else [])
     xs, ys = xs + [p[0] for p in fest] + [-400, 400], ys + [p[1] for p in fest] + [-400, 400]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    luft = 11 if masse and g and g["ecken"] else 4
+    luft = 12 if masse and g else 4
     quer = (x1 - x0) > (y1 - y0) * 1.15 and kh > kb * 1.15 or (y1 - y0) > (x1 - x0) * 1.15 and kb > kh * 1.15
     if quer:                                         # hochkant liegende Räume drehen, damit die Karte gross wird
         dq = lambda p: (-p[1], p[0]) + tuple(p[2:])
@@ -692,23 +696,22 @@ def karte_zeichnen(s, kasten, punkte, standorte, g, weg=(), fotos=(), marken=(),
     ort = lambda p: (SX(p[0]), SY(p[1]))
     blatt = lambda p: ort(raumplan._gedreht(p, w))
     s.ausschnitt(kx, ky, kb, kh)
-    for nr, o in enumerate(orte):
-        sicht = sorted((math.atan2(p[0] - o[0], p[1] - o[1]), p) for p in alle if p[2] == nr)
-        s.flaeche([ort(p) for _, p in sicht], BODEN)
+    for feld in g["sicht"] if g else []:
+        s.flaeche([blatt(p) for p in feld], BODEN)
     raster = {(round(SX(p[0]) / 0.3), round(SY(p[1]) / 0.3)) for p in alle}
     if raster:
         s.punkte([(a * 0.3, b * 0.3) for a, b in raster], 0.32, HELL)
     for a, b in waende:
         s.zug([ort(a), ort(b)], 0.7, SCHWARZ)
     s.ausschnitt_zu()
-    if masse and g and g["ecken"]:
+    if masse and g:
         for a, b, text in raumplan.masslinien(g, 6 * massstab):
             (ax, ay), (bx, by) = blatt(a), blatt(b)
             s.linie(ax, ay, bx, by, 0.2, GRAU)
             for px, py in ((ax, ay), (bx, by)):
                 s.linie(px - 1, py - 1, px + 1, py + 1, 0.3, GRAU)
             if abs(bx - ax) > abs(by - ay):
-                s.text((ax + bx) / 2, max(ay, by) + 1.2, text, 3.2, FETT, True)
+                s.text((ax + bx) / 2, min(ay, by) - 4.0, text, 3.2, FETT, True)
             else:
                 s.text(min(ax, bx) - 1.2, (ay + by) / 2, text, 3.2, FETT, True, 90)
     if weg:
@@ -1217,9 +1220,11 @@ class Bericht:
         d = self.d
         self.kapitel("Ergebnisse", platz=185)
         self.karte_und_weg()
+        if self.g and d["gesamtkarte"]:
+            self.grundriss()
         if self.genau:
             self.fahrgenauigkeit()
-        if self.raeume:
+        if self.raeume and (d["karten"] or not d["gesamtkarte"]):       # sonst stehen die Masse schon beim Grundriss
             self.raummasse()
         if d["karten"]:
             self.lidarkarten()
@@ -1250,6 +1255,28 @@ class Bericht:
         self.legende(s, self.y, bool(weg), bool(fotos), bool(marken))
         self.y -= 7
         self.abbildung("Karte in der Draufsicht mit gefahrenem Weg")
+
+    def grundriss(self):
+        """Die gleiche Karte ohne Weg, dafür mit allen Massen. Auch darin misst die App."""
+        plan = raumplan.Plan(self.punkte, self.standorte, self.g)
+        zeilen = einsatzkarte.zeilen(plan, ())
+        self.abschnitt("Grundriss mit Massen", 170)
+        self.absatz(f"Abbildung {self.abb + 1} zeigt die Wände im Massstab. Die blauen Linien sind lichte Masse von Wand zu Wand durch die Standorte des Fahrzeugs, "
+                    f"grau steht die Länge der Wände. Tabelle {self.tab + 1} fasst die Masse zusammen. In der App lassen sich im Grundriss weitere Strecken messen.")
+        s, luft = self.s, 14
+        h = min(190, self.y - UNTEN - 24)
+        m, quer = plan.massstab(INNEN - 2 * luft, h - 2 * luft, einsatzkarte.STUFEN)
+        h = min(h, ((plan.x1 - plan.x0) if quer else (plan.y1 - plan.y0)) / m + 2 * luft)
+        self.y -= h - 2
+        s.ausschnitt(RAND, self.y, INNEN, h)
+        plan.lage((RAND + luft, self.y + luft, INNEN - 2 * luft, h - 2 * luft), m, quer)
+        plan.zeichnen(s)
+        s.ausschnitt_zu()
+        self.y -= 6
+        massstab_zeichnen(s, RAND, self.y, m)
+        self.y -= 6
+        self.abbildung("Grundriss mit Massen, Rot: Start und Standorte")
+        self.tabelle("Masse aus dem Grundriss", [("Mass", 88, "l"), ("Wert", 40, "r")], [[a, b] for a, b in zeilen])
 
     @staticmethod
     def legende(s, y, weg, fotos, marken):

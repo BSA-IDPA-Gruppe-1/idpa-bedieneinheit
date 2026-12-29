@@ -559,10 +559,15 @@
     <p class="klein" id="edinfo"></p>
     <p id="ednotiz" hidden></p>
     <div class="pillen">
-      <a class="pille weiss" id="edbericht" target="_blank" rel="noopener">Bericht</a>
-      <a class="pille" id="edzip">Als ZIP</a>
+      <a class="pille weiss" id="edbericht" target="_blank" rel="noopener">Einsatzbericht öffnen</a>
+      <a class="pille" id="edzip">Alles als ZIP</a>
       <a class="pille" id="edlatex">Als LaTeX exportieren</a>
       <button class="pille" id="edloeschen">Löschen</button>
+    </div>
+    <div id="edkartenteil" hidden>
+      <h3>Karten</h3>
+      <p class="klein">Masse stehen schon im Plan. «Messen» misst dazu jede andere Strecke und legt sie auf Wunsch im Einsatzbericht ab.</p>
+      <div id="edkarten"></div>
     </div>
     <h3 id="edmarkt">Markierungen</h3>
     <div id="edmark"></div>
@@ -578,7 +583,8 @@
     <div class="wahl" id="planwahl" role="group" aria-label="Karte" hidden></div>
     <div id="planfeld"><canvas id="plankarte" role="img" aria-label="Karte aus der PDF. Zwei Punkte antippen zeigt den Abstand."></canvas><p id="planleer" hidden></p></div>
     <div id="planstand" aria-live="polite"><b class="big" id="planwert">–</b><span class="klein" id="planhilfe"></span></div>
-    <div class="pillen"><button class="pille" id="planneu" disabled>Neu messen</button><button class="pille" id="planganz">Ganze Karte</button><a class="pille" id="planpdf" target="_blank" rel="noopener">Ganze PDF</a></div>
+    <div id="planmasse" role="group" aria-label="Gespeicherte Masse" hidden></div>
+    <div class="pillen"><button class="pille weiss" id="planmerken" hidden disabled>In den Bericht</button><button class="pille" id="planneu" disabled>Neu messen</button><button class="pille" id="planganz">Ganze Karte</button><a class="pille" id="planpdf" target="_blank" rel="noopener">Ganze PDF</a></div>
   </div>
 </div>
 <div id="geraetleiste" role="status" hidden>

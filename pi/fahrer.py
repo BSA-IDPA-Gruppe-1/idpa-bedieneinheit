@@ -78,6 +78,7 @@ class Ablauffahrer(Wegfahrer):
 
     def gerade(self, ziel, richtung, sinn, halt_mm=None):
         """Auf der Linie bis ziel (mittlere Achse). richtung: dorthin schaut es dabei. sinn -1: rückwärts."""
+        self.befehl_ab = ek.achse(self.lage())
         self._neu(("gerade", ziel, richtung, sinn), halt_mm)
 
     def drehen(self, ziel):
@@ -138,6 +139,15 @@ class Ablauffahrer(Wegfahrer):
 
     def _vorausplanen(self, c, lage, jetzt):         # fährt genau die verlangte Linie, nie aussen herum
         return False
+
+    def _p_richten(self, dt, jetzt):
+        """Der LiDAR war verdreht: Dann zeigte auch das Ziel in die falsche Richtung, es dreht mit."""
+        super()._p_richten(dt, jetzt)
+        if self["phase"] != "richten" and self.befehl[0] == "gerade":
+            (x, y), abw = self.befehl_ab, self.richtung["abw"]
+            dx, dy = self.befehl[1][0] - x, self.befehl[1][1] - y
+            ziel = (x + dx * math.cos(abw) + dy * math.sin(abw), y - dx * math.sin(abw) + dy * math.cos(abw))
+            self.befehl = ("gerade", ziel, self.befehl[2] + abw, self.befehl[3])
 
     def _angekommen(self, jetzt):
         self._stopp()

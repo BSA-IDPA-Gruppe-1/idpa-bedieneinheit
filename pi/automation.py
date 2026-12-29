@@ -860,8 +860,11 @@ class Automation(Folgen):
         if halt_mm is not None:
             self.lauf["soll"] = None
         elif fahrer.fertig:
-            c, (x, y, _) = erkundung.achse(fahrer.lage()), z["befehl"]
-            self._notiz(f"{abs(mm) / 10:.0f} cm {'vorwärts' if mm > 0 else 'rückwärts'}, {math.hypot(c[0] - x, c[1] - y) / 10:.0f} cm neben dem Ziel")
+            c, (x, y) = erkundung.achse(fahrer.lage()), fahrer.befehl[1]            # bei verdrehtem LiDAR unterwegs korrigiert
+            self.lauf["soll"] = (x, y, fahrer.befehl[2])
+            dx, dy, kurs = x - c[0], y - c[1], fahrer.befehl[2]
+            rest, quer = (dx * math.sin(kurs) + dy * math.cos(kurs)) * (1 if mm > 0 else -1), dx * math.cos(kurs) - dy * math.sin(kurs)
+            self._notiz(f"Strecke gemessen, Rest {rest / 10:+.0f} cm" + (f", {abs(quer) / 10:.0f} cm seitlich" if abs(quer) >= 15 else ""))
         return True
 
     # ---------- Fahren und Drehen, mit Nachmessen ----------
@@ -1020,7 +1023,7 @@ class Automation(Folgen):
             if not self._fahrer_takt(z, jetzt):
                 return False
             if fahrer.fertig:
-                self._notiz(f"{abs(s['grad'])} Grad gedreht, {abs(math.degrees(fahrer.lage()[2] - z['befehl'][2])):.0f} Grad neben dem Ziel")
+                self._notiz(f"Drehung gemessen, Rest {math.degrees(z['befehl'][2] - fahrer.lage()[2]):+.0f} Grad")
             return True
         if "rest" not in z:
             kurs = self._kurs()

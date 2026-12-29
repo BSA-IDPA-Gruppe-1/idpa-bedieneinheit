@@ -59,5 +59,5 @@ for n,p in ps.items():
     except ValueError: pruef(n,False,z[-300:]); continue
     da=b["abstand_start_cm"]<12 and not b["kontakte"]; info=f"{b['abstand_start_cm']} cm vom Start, {len(b['kontakte'])} Kontakte, {b['deckung']} % erfasst, {b['schluss']}"
     if HEIM[n][0]=="allein": pruef(n,da and "ganzer Raum erfasst" in b["schluss"] and "Freigabe aufgehoben" in b["schluss"] and not b["frei"] and b["deckung"]>=88,info)
-    else: pruef(n,da and any("Rückkehr gestartet" in x for x in b["texte"]) and any("Startpunkt erreicht" in x for x in b["texte"]),info)
+    else: pruef(n,da and "Rückkehr" in b["texte"] and any("Startpunkt erreicht" in x for x in b["texte"]),info)
 print("FEHLER:",fehler or "keine",flush=True); os._exit(1 if fehler else 0)

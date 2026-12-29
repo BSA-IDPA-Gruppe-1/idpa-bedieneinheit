@@ -1721,7 +1721,7 @@ class Erkunder(dict):
         self._merken(punkte)
         self._zur_gesamtkarte([(float(a), float(b)) for a, b in punkte] + self._fahrpunkte(),
                               {"x": float(lage[0]), "y": float(lage[1]), "winkel": -math.degrees(rund(lage[2])),
-                               "ueberlappung": treff * 100, "rest_mm": rest})
+                               "ueberlappung": treff * 100, "rest_mm": rest, "dicht": True})     # dicht: siehe raumplan.py
         if len(karte.standorte) == 1:
             return True, "Startplatz gemessen"
         return True, f"Standort {len(self.standorte) + 1} eingefügt, Überlappung {treff * 100:.0f} %, Restfehler {rest:.0f} mm"
@@ -1732,7 +1732,7 @@ class Erkunder(dict):
         if not self.standorte or min(math.hypot(c[0] - a, c[1] - b) for a, b in self.standorte) < STANDORT_MM:
             return
         self._zur_gesamtkarte(self._fahrpunkte(), {"x": float(lage[0]), "y": float(lage[1]), "winkel": -math.degrees(rund(lage[2])),
-                                       "ueberlappung": self.guete[0] * 100, "rest_mm": self.guete[1]})
+                                       "ueberlappung": self.guete[0] * 100, "rest_mm": self.guete[1], "dicht": True})
         self.standorte.append(c)
         self["eingefuegt"] = len(self.st.gesamtkarte.standorte)
 
@@ -1779,10 +1779,10 @@ class Erkunder(dict):
         return self.raster.w[a:b, c:d] <= -1, a - MITTE, c - MITTE
 
     def _speichern(self, name, punkte, standorte, bahn, frei, ordner):
-        """Tabelle, CAD, Vektorgrafik und zuletzt das Bild, so steht es in der Dateiliste zuoberst. Jede Datei einzeln, damit
-        ein Fehler die anderen nicht verhindert."""
+        """Tabelle, CAD, Vektorgrafik, Grundriss mit Massen und zuletzt das Bild, so steht es in der Dateiliste zuoberst. Jede Datei
+        einzeln, damit ein Fehler die anderen nicht verhindert."""
         fehler = []
-        for art in ("csv", "dxf", "svg", "png"):
+        for art in ("csv", "dxf", "svg", "pdf", "png"):
             schreiber = self.g["KARTE_FORMATE"][art][1]
             try:
                 inhalt = raumbild(punkte, standorte, bahn, frei, self.g["_schrift"]) if art == "png" else schreiber(punkte, standorte)
@@ -2242,7 +2242,7 @@ class Erkunder(dict):
             self._anfahren(jetzt)
             self.richtung = {"ab": None, "s": 0.0, "c": 0.0, "weg": 0.0} if self.richtung is None else dict(self.richtung, ab=None)
             return
-        if u["steif"] >= 10:
+        if u["steif"] >= 2:                          # zweimal bis zu zwei Drittel Gas ohne jede Drehung
             self._ausweichen(jetzt, "dreht sich nicht")
             return
         if not self.drehung_frei(fehler):
@@ -2825,7 +2825,7 @@ class Erkunder(dict):
         if abs(abw) < math.radians(11):
             r["alarm"] = None
             return False
-        if r.get("alarm") is None or abs(rund(r["alarm"] - abw)) > math.radians(8):
+        if r.get("alarm") is None or r["alarm"] * abw < 0:
             r.update(alarm=abw, ab=None, s=0.0, c=0.0, weg=0.0)      # erst glauben, wenn es sich gleich nochmals zeigt
             return False
         r["abw"], r["alarm"] = abw, None

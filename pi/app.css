@@ -379,6 +379,10 @@ body.tasten #joy { display:none; }
 .fuell { height:8px; background:var(--f3); border-radius:999px; overflow:hidden; margin:12px 0 4px; }
 .fuell i { display:block; height:100%; width:0; background:#fff; border-radius:999px; }
 .fuell i.knapp { background:var(--gelb); }
+.datei.gruppe { grid-template-columns:minmax(0, 1fr); }
+.datei.gruppe.mitbild { grid-template-columns:72px minmax(0, 1fr); }
+.datei.gruppe .dateilinks { grid-column:1 / -1; justify-content:flex-start; }
+.datei.gruppe .dateiname { white-space:normal; font-weight:600; }
 .fotoraster { display:grid; gap:8px; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); }
 .fotoraster a { display:block; aspect-ratio:4/3; border-radius:14px; overflow:hidden; background:#000; }
 .fotoraster img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -543,8 +547,12 @@ body:not(.frei) #austartlos { display:none; }
 .dialog #planleer { position:absolute; inset:0; margin:0; padding:24px; display:grid; place-items:center; text-align:center; background:var(--f1); color:var(--mittel); font-size:15px; }
 #planstand { flex:none; display:flex; align-items:baseline; gap:4px 16px; min-height:44px; }
 #planwert { flex:none; min-width:112px; }
+#planmasse { flex:none; display:flex; gap:8px; overflow-x:auto; }
+#planmasse .pille { flex:none; min-height:44px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#planmasse[hidden] { display:none; }
 .dialog.plan > .pillen { flex:none; margin-top:0; }
 .dialog.plan > .pillen .pille { flex:1 1 0; padding:0 8px; white-space:nowrap; }
+@media (max-width:720px) { #planmerken:not([hidden]), #planmerken:not([hidden]) ~ .pille { flex:1 1 40%; } }
 .dialog.plan::after { display:none !important; }
 .dialog h3 { font-size:15px; font-weight:650; margin:16px 0 4px; color:#fff; }
 .dialog p { font-size:14px; color:var(--mittel); margin:8px 0; }
@@ -991,7 +999,8 @@ body:not(.frei) #austartlos { display:none; }
   .dialog { border-radius:20px; }
   .dialog > .kopf { padding-top:10px; }
   /* Karte aus einer PDF: links die Karte über die ganze Höhe, rechts Abstand und Knöpfe */
-  .dialog.plan { display:grid; gap:0 14px; padding:10px 14px; grid-template:"feld kopf" auto "feld wahl" auto "feld stand" minmax(0, 1fr) "feld knopf" auto / minmax(0, 1fr) 208px; }
+  .dialog.plan { display:grid; gap:0 14px; padding:10px 14px; grid-template:"feld kopf" auto "feld wahl" auto "feld stand" minmax(0, 1fr) "feld masse" auto "feld knopf" auto / minmax(0, 1fr) 208px; }
+  #planmasse { grid-area:masse; margin-bottom:6px; }
   .dialog.plan > .kopf { grid-area:kopf; margin:0; padding:0; min-height:44px; background:none; position:static; }
   .dialog.plan > .kopf h2 { font-size:14px; }
   .dialog.plan > .kopf .rund { width:44px; height:44px; margin:0 -8px 0 0; }
