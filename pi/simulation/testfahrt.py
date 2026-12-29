@@ -140,12 +140,13 @@ def main():
         welten = ("zimmer", "testraum", "schulzimmer", "wohnung", "gang", "eng", "langgang")
         liste = []
         for i in range(int(rest[0]) if rest else 12):
+            echt = z.choice([1, 1, 0])               # gemessene Motoren, halb bis doppelt so stark (700 = gemessen), oder erfundene
             liste.append((f"Nr. {i + 1}", [
-                welten[i % 7], f"vmax={z.choice([260, 400, 700, 1100, 1800, 2600])}", f"zufall={z.randrange(10000)}",
+                welten[i % 7], f"vmax={z.choice([350, 500, 700, 700, 1000, 1400] if echt else [260, 400, 700, 1100, 1800, 2600])}", f"zufall={z.randrange(10000)}",
                 f"dreh={z.uniform(.45, 1.1):.2f}", f"schwelle={z.uniform(.08, .33):.2f}", f"seite={z.uniform(.86, 1.06):.2f}",
                 f"ungueltig={z.choice([.1, .2, .35, .5])}", f"rauschen={z.randint(5, 14)}",
                 f"lidar_winkel={z.choice([0, -21, -44, 13, 90, 180, -7])}", f"verzug={z.uniform(.04, .16):.2f}",
-                f"echt={z.choice([1, 1, 0])}", f"zug={z.uniform(-.16, .16):.2f}", f"zug_rueck={z.uniform(-.12, .12):.2f}"]))
+                f"echt={echt}", f"zug={z.uniform(-.16, .16):.2f}", f"zug_rueck={z.uniform(-.12, .12):.2f}"]))
     else:
         b = fahrt(datei, art, bild="testfahrt.png", **optionen(rest))
         print(zeile(b), "\n      Bild: testfahrt.png")
