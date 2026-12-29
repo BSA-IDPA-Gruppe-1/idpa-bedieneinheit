@@ -1008,37 +1008,39 @@ body:not(.frei) #austartlos { display:none; }
   font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
   background:#000}
 #buehne{position:fixed;z-index:9998;border:0;background:#000;top:0;bottom:0;left:env(safe-area-inset-left);right:env(safe-area-inset-right);width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));height:100%}
-#fern.ueber{background:rgba(0,0,0,.8)} #fern.wartet{display:none}
+#fern.ueber{background:rgba(0,0,0,.62);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)} #fern.wartet{display:none}
 #fern *{box-sizing:border-box}
+@font-face{font-family:Archivo;src:url(start/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+#fern,#fern button{font-family:Archivo,Arial,sans-serif}
 .demolaedt::after{content:"Demo wird geladen";position:fixed;inset:0;display:grid;place-items:center;color:#a9b4c2;font:16px system-ui,-apple-system,"Segoe UI",sans-serif}
 #demo{position:fixed;inset:0;z-index:9997;display:flex;flex-direction:column;background:#000;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #demo iframe{flex:1;min-height:0;width:100%;border:0;background:#000}
-#demoband{display:flex;align-items:center;justify-content:space-between;gap:12px;height:40px;padding:0 6px 0 16px;background:#ff5a1c;color:#160a02;font:600 14px/1 system-ui,-apple-system,"Segoe UI",sans-serif}
+#demoband{display:flex;align-items:center;justify-content:space-between;gap:12px;height:40px;padding:0 6px 0 16px;background:#e8132b;color:#fff;font:600 14px/1 system-ui,-apple-system,"Segoe UI",sans-serif}
 #demoband button{height:40px;padding:0 12px;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-#demoband button:focus-visible{outline:2px solid #160a02;outline-offset:-4px}
+#demoband button:focus-visible{outline:2px solid #fff;outline-offset:-4px}
 @media(max-height:480px){#demoband,#demoband button{height:32px}}
-#fern .karte{width:min(440px,100%);background:#0b0c0e;border:1px solid #30343a;border-radius:14px;padding:26px}
-#fern h1{font-size:28px;line-height:1.1;margin:14px 0 6px}
+#fern .karte{width:min(460px,100%);background:radial-gradient(120% 220px at 50% 0,rgba(255,25,45,.16),transparent) #000;border:1px solid #30343a;border-radius:6px;padding:28px}
+#fern h1{font-size:34px;line-height:1.05;font-weight:800;font-stretch:118%;letter-spacing:-.01em;margin:22px 0 8px}
 #fern .klein{font-size:13px;color:#8b8d93}
 #fern label{display:block;font-size:13px;font-weight:400;color:#8b8d93;margin:16px 0 6px;padding:0;border:0;background:none;min-height:0}
 #fern input{font:inherit;font-size:16px;color:#f4f4f5;background:#000;border:1px solid #474c54;border-radius:6px;padding:12px 14px;width:100%}
 #fern .code{font:600 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase} @media(max-width:480px){#fern .code{font-size:16px;letter-spacing:0;padding-inline:10px}}
 #fern .merken{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:16px 0 0;color:#8b8d93;font-size:14px;padding:0;border:0;background:none;min-height:0}
-#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#ff5a1c}
+#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#e8132b}
 #fern details{margin-top:14px;color:#8b8d93;font-size:14px}
 #fern summary{cursor:pointer;min-height:32px;display:flex;align-items:center;border:0;background:none;padding:0;border-radius:8px;outline-offset:4px;list-style:none}
 #fern summary::-webkit-details-marker{display:none}
 #fern summary::before{content:"›";margin-right:8px;transition:transform .15s}
 #fern details[open]>summary::before{transform:rotate(90deg)}
-#fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:6px;border:0;background:#ff5a1c;color:#160a02;cursor:pointer}
+#fern button{width:100%;margin-top:22px;min-height:52px;font-size:16px;font-weight:700;line-height:1;border-radius:6px;border:0;background:#e8132b;color:#fff;cursor:pointer}
 #fern button#fernzurueck{margin-top:10px;background:none;color:#eef2f7;border:1px solid #526173}
 #fern button:disabled{opacity:.4}
 #fern .marke{display:flex;align-items:center;gap:10px;font-weight:600}
-#fern .logo{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:#1a1b1e;border:1px solid #26272b}
+#fern .logo{display:grid;place-items:center}
 #fern .logo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8}
 #fern .schritte{display:flex;gap:6px;margin-top:18px}
 #fern .schritte i{flex:1;height:4px;border-radius:2px;background:#26272b}
-#fern .schritte i.an{background:#ff5a1c} #fern .schritte i.fehl{background:#e5261c}
+#fern .schritte i.an{background:#fff} #fern .schritte i.fehl{background:#e5261c}
 #fernstand{margin:14px 0 0;min-height:20px;font-size:14px} #fernstand.fehl{color:#ff7a70}
 #fern #appinst{margin-top:18px;border-top:1px solid #26272b;padding-top:12px}
 #fern #appinst>summary{color:#f4f4f5;min-height:44px}
@@ -2195,7 +2197,7 @@ function startseite() {
   $("fern").classList.add("wartet", "ueber"); stand(""); schritt(0);
   if (buehne) { buehne.inert = false; melden({pause: false}); buehne.focus(); }
   else {
-    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=9" + (/[?&]fps/.test(location.search) ? "&fps" : "");
+    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=10" + (/[?&]fps/.test(location.search) ? "&fps" : "");
     document.body.append(buehne);
     setTimeout(() => { if (buehne && !buehneDa) { buehne.remove(); buehne = null; $("fern").classList.remove("wartet", "ueber"); $("fernzurueck").hidden = true; } }, 8000);
   }
