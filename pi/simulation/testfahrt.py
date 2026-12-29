@@ -10,7 +10,7 @@
 
 Lädt die echte fahrzeug.py mit künstlicher Uhr. sim_welt.py bewegt das Fahrzeug nach den Reglersignalen und liefert
 die LiDAR-Punkte, mit Rauschen, Aussetzern und Mischpunkten an Kanten. Wände halten das Fahrzeug auf, jeder Kontakt
-wird gezählt. Räume: siehe WELTEN in sim_welt.py. Die Motoren verhalten sich wie in der Aufzeichnung vom 23.12.2026
+wird gezählt. Räume: siehe WELTEN in sim_welt.py. Die Motoren verhalten sich wie in der Aufzeichnung vom 29.12.2026
 (echt=1). Mit echt=0 lassen sich andere Motoren vorgeben: vmax, dreh, schwelle, seite. Braucht numpy und pillow, läuft
 nicht auf dem Fahrzeug selbst.
 """
