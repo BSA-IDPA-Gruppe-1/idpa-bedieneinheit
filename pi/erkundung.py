@@ -2844,7 +2844,7 @@ class Erkunder(dict):
         dreh = neu[1][2] - r["ab"][1][2]
         w = math.atan2(b[0] - a[0], b[1] - a[1]) - r["ab"][1][2] - dreh / 2 + (0.0 if self.sinn > 0 else math.pi)
         r["ab"] = neu
-        if abs(dreh) < 0.2:
+        if abs(dreh) < 0.45:                         # auch im Bogen zeigt die Sehne in die mittlere Blickrichtung
             r["s"], r["c"], r["weg"] = r["s"] + d * math.sin(w), r["c"] + d * math.cos(w), r["weg"] + d
         if r["weg"] < 240:
             return False
