@@ -23,7 +23,7 @@ def seite(br,w=390,h=844,check=True):
     if check:
         pg.locator("#startcheck").wait_for(state="visible"); pg.locator("label[for='checkregler']").click(); pg.locator("#checkfertig").click()
     pg.wait_for_function("document.getElementById('verbindung').textContent==='verbunden'"); return ctx,pg
-def frei(pg): pg.evaluate("tabWechseln('fahren')"); schieben(pg,"#v-fahren .schieber:visible" if pg.locator("#v-fahren .schieber:visible").count() else ".schieber:visible"); pruef("  freigegeben",bis(lambda:st()["freigegeben"],3))
+def frei(pg): pg.evaluate("tabWechseln('fahren')"); schieben(pg,"#v-fahren .schieber:visible" if pg.locator("#v-fahren .schieber:visible").count() else ".schieber:visible"); pruef("  freigegeben",bis(lambda:st()["freigegeben"]and pg.evaluate("status.freigegeben&&!status.anderes_geraet"),3))
 def erkunden(pg):
     pg.evaluate("void $('ferkunden').onclick()"); pg.locator("#bestja").wait_for(state="visible"); t=pg.locator("#besttext").inner_text(); pg.locator("#bestja").click(); return t
 class Programm:
@@ -41,8 +41,8 @@ def post(p,d): return json.load(urllib.request.urlopen(urllib.request.Request(B+
 VERLUST="#verlust"
 with sync_playwright() as pw:
     br=pw.chromium.launch(channel="chrome")
-    print("Raum erfassen, zweimal ohne Verbindung"); 
-    with Programm() as P:
+    print("Raum erfassen, zweimal ohne Verbindung")
+    with Programm("schulzimmer") as P:
         ctx,pg=seite(br); frei(pg); t=erkunden(pg); pruef("Vor dem Losfahren steht, was ohne Verbindung gilt","fährt es allein fertig" in t and "Hauptschalter" in t,t); pruef("Es fährt los",bis(lambda:lage()["weg_m"]>.6,25),lage())
         ctx.set_offline(True); a=lage()["weg_m"]; pg.locator(VERLUST).wait_for(state="visible",timeout=4000); pg.wait_for_timeout(400); t=pg.locator(VERLUST).inner_text(); pg.screenshot(path="/tmp/ohne_1.png")
         pruef("App: Fahrzeug fährt weiter, Not-Stopp wirkt nicht","fährt selbst weiter" in t and "Not-Stopp in der App wirkt erst wieder" in t and "Hauptschalter" in t and "steht" not in t.split("\n")[0],t)
@@ -50,7 +50,7 @@ with sync_playwright() as pw:
         if s["erkundung"]:
             ctx.set_offline(False); pg.locator(VERLUST).wait_for(state="hidden",timeout=6000); pg.wait_for_function("document.getElementById('zustandtext').textContent==='Erkundung'",timeout=5000); pg.screenshot(path="/tmp/ohne_2.png")
             pruef("Verbindung wieder da: Fahrt läuft weiter, Knopf zum Stoppen ist da",st()["erkundung"] and pg.locator("#laufstopp").is_visible() and not pg.locator("#fmeldung").is_visible())
-        ctx.set_offline(True); ok=bis(lambda:not st()["erkundung"] and st()["zustand"]=="Stillstand",90); l=lage(); pruef("Misst ohne Verbindung fertig und kommt heim",ok and l["start_cm"]<6 and not l["kontakte"],l)
+        ctx.set_offline(True); ok=bis(lambda:not st()["erkundung"] and st()["zustand"]=="Stillstand",150); l=lage(); pruef("Misst ohne Verbindung fertig und kommt heim",ok and l["start_cm"]<6 and not l["kontakte"],l)
         pruef("Danach ist die Freigabe weg",bis(lambda:not st()["freigegeben"],14)); o=Path(P.heim)/"erkundung"/"daten"; pruef("Karte ist gespeichert",bis(lambda:len(list(o.glob("raumkarte_*.pdf")))==1,12) and list(o.glob("raumkarte_*.csv")),[x.name for x in o.glob("*")])
         ctx.set_offline(False); pg.locator(VERLUST).wait_for(state="hidden",timeout=6000); pg.wait_for_timeout(600); t=pg.locator("#hinweis").inner_text(); pruef("App meldet das Ergebnis",("Erkundung" in t or "Startpunkt" in t),t); pruef("  bereit für die nächste Fahrt",pg.locator("#zustandtext").inner_text()=="bereit"); pg.screenshot(path="/tmp/ohne_3.png")
         pruef("Bericht nach der Fahrt",bis(lambda:(st()["automation_neben"]["bericht"] or {}).get("stand")=="fertig",40)); pruef("Keine Skriptfehler",not pg.k,pg.k); ctx.close()
@@ -64,9 +64,11 @@ with sync_playwright() as pw:
     with Programm(rueckkehr_signalverlust=False,weiter_ohne_app=False) as P:
         ctx,pg=seite(br); pruef("App liest die Einstellung",bis(lambda:pg.evaluate("status.weiter_ohne_app")is False,3)); frei(pg); t=erkunden(pg); pruef("Ausgeschaltet: kein Hinweis auf die Weiterfahrt","allein fertig" not in t,t); bis(lambda:lage()["weg_m"]>.5,25)
         ctx.set_offline(True); pg.locator(VERLUST).wait_for(state="visible",timeout=4000); t=pg.locator(VERLUST).inner_text(); pruef("  App: Fahrzeug steht","Fahrzeug steht" in t and "fährt selbst" not in t,t); w=lage()["weg_m"]; time.sleep(2); pruef("  es steht wirklich",lage()["weg_m"]-w<.05); ok=bis(lambda:not st()["erkundung"],14); pruef("  nach 10 s bricht es ab",ok)
-        ctx.set_offline(False); pg.locator(VERLUST).wait_for(state="hidden",timeout=6000); bis(lambda:not st()["freigegeben"],5); pg.wait_for_timeout(300); post("/api/konfig",{"werte":{"rueckkehr_signalverlust":True,"weiter_ohne_app":True}}); frei(pg)
-        pg.keyboard.down("w"); time.sleep(1.1); ctx.set_offline(True); t0=time.time(); w=lage()["weg_m"]; steht=bis(lambda:abs(st()["links_prozent"])<1 and abs(st()["rechts_prozent"])<1,2); dauer=time.time()-t0; pruef("Von Hand: ohne Verbindung innert 1 s neutral",steht and dauer<1.0,round(dauer,2))
-        pg.locator(VERLUST).wait_for(state="visible",timeout=4000); pg.wait_for_timeout(300); t=pg.locator(VERLUST).inner_text(); pruef("  App nennt die Rückkehr nach 3 s","nach 3 s selbst zum Startpunkt zurück" in t and "steht" in t,t); pg.screenshot(path="/tmp/ohne_5.png"); pruef("F02: fährt von selbst zurück",bis(lambda:st()["zustand"]=="Rückkehr",6)); pruef("  bis zum Startpunkt",bis(lambda:st()["zustand"]!="Rückkehr",30) and lage()["start_cm"]<12,lage())
+        ctx.close()
+    with Programm(rueckkehr_signalverlust=True) as P:
+        ctx,pg=seite(br); pruef("App liest die Einstellung F02",bis(lambda:pg.evaluate("status.rueckkehr_aktiv")is True,3)); frei(pg)
+        pg.keyboard.down("w"); bis(lambda:lage()["weg_m"]>.6,8); pruef("Von Hand gefahren",bis(lambda:st()["rueckweg_m"]>.3,2),(lage()["weg_m"],st()["rueckweg_m"])); ctx.set_offline(True); t0=time.time(); w=lage()["weg_m"]; steht=bis(lambda:abs(st()["links_prozent"])<1 and abs(st()["rechts_prozent"])<1,2); dauer=time.time()-t0; pruef("Von Hand: ohne Verbindung innert 1 s neutral",steht and dauer<1.0,round(dauer,2))
+        pg.locator(VERLUST).wait_for(state="visible",timeout=4000); pg.wait_for_timeout(300); t=pg.locator(VERLUST).inner_text(); pruef("  App nennt die Rückkehr nach 3 s","nach 3 s selbst zum Startpunkt zurück" in t and "steht" in t,t); pg.screenshot(path="/tmp/ohne_5.png"); pruef("F02: fährt von selbst zurück",bis(lambda:st()["zustand"]=="Rückkehr",6)); weit=lage()["start_cm"]; pruef("  bis zum Startpunkt",bis(lambda:st()["zustand"]!="Rückkehr",30) and lage()["start_cm"]<12<weit,(weit,lage()))
         pg.keyboard.up("w"); ctx.set_offline(False); pg.locator(VERLUST).wait_for(state="hidden",timeout=6000); pruef("  ohne Skriptfehler",not pg.k,pg.k); ctx.close()
     print("Not-Stopp ohne Verbindung")
     with Programm() as P:

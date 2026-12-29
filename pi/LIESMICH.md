@@ -368,38 +368,42 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 ## Tests
 
-Version 2.1 ist bisher nur in der Simulation und auf dem Pi ohne Motoren geprüft. Die Simulation verwendet die Motorwerte aus
-der Aufzeichnung vom 23.12.
+Version 3 ist bisher nur in der Simulation geprüft. Diese verwendet die Motorwerte aus der Aufzeichnung vom
+29.12. im Keller: Tempo 3300 mm/s x (Gas - 0,078), Drehen am Ort 500 Grad/s x (Gas - 0,13).
 
     python3 pi/simulation/testfahrt.py ~/fahrzeug.py langgang        # eine Fahrt mit Kartenbild
     python3 pi/simulation/testfahrt.py ~/fahrzeug.py --faelle        # schwierige Fälle
-    python3 pi/simulation/testfahrt.py ~/fahrzeug.py --zufall 24     # Zufallsfahrten
+    python3 pi/simulation/testfahrt.py ~/fahrzeug.py --zufall 28     # Zufallsfahrten
+    python3 pi/simulation/echtzeit.py ~/fahrzeug.py keller           # in Echtzeit mit App im Browser
 
-Zufallsfahrten (8 Räume, verschiedene Motoren, Zug bis 16 % nach links oder rechts, LiDAR beliebig verdreht): 48 von 48 ohne
-Kontakt, vollständig und wieder am Start, davon 24 mit einem 15 mm grösseren Fahrzeug. Schwierige Fälle:
+Zufallsfahrten (7 Räume, Motoren halb bis doppelt so stark wie gemessen oder ganz andere, Zug bis 16 % nach links oder rechts, LiDAR beliebig
+verdreht): 56 von 56 ohne Kontakt, vollständig und wieder am Start. In einer Reihe mit Motoren bis 3,7-mal so stark wie gemessen waren es 52 von 56,
+sonst stiess es an oder verlor die Orientierung und brach ab. Schwierige Fälle:
 
 | Fall | Standorte | Wände erfasst | Kontakte | vom Start | Dauer |
 |---|---|---|---|---|---|
-| Langer Gang, 31 m, mit zwei Seitengängen | 6 | 100 % | 0 | 4 cm | 160 s |
-| Langer Gang, zieht stark nach links | 7 | 99 % | 0 | 4 cm | 159 s |
-| Langer Gang, LiDAR rutscht nach 40 s um 17 Grad | 6 | 100 % | 0 | 5 cm | 169 s |
-| Verbindung alle 6 s für 0,8 s weg | 3 | 98 % | 0 | 4 cm | 37 s |
-| Verbindung alle 25 s für 4 s weg | 3 | 91 % | 0 | 4 cm | 38 s |
-| Verbindung länger als 10 s weg | 1 | 83 % | 0 | 78 cm | 31 s |
-| LiDAR alle 9 s für 1,5 s weg | 2 | 98 % | 0 | 3 cm | 36 s |
+| Langer Gang, 31 m | 9 | 100 % | 0 | 1 cm | 143 s |
+| Langer Gang, zieht stark nach links | 12 | 100 % | 0 | 0 cm | 153 s |
+| Langer Gang, LiDAR rutscht nach 40 s um 17 Grad | 11 | 100 % | 0 | 1 cm | 147 s |
+| Verbindung alle 6 s für 0,8 s weg | 2 | 97 % | 0 | 2 cm | 30 s |
+| Verbindung alle 25 s für 4 s weg | 1 | 91 % | 0 | 3 cm | 30 s |
+| Verbindung länger als 10 s weg | 1 | 91 % | 0 | 3 cm | 30 s |
+| LiDAR alle 9 s für 1,5 s weg | 2 | 96 % | 0 | 2 cm | 34 s |
 | LiDAR fällt ganz aus | 0 | 0 % | 0 | 0 cm | 19 s |
-| LiDAR rutscht nach 15 s um 25 Grad | 3 | 97 % | 0 | 5 cm | 36 s |
-| Person läuft durch das Zimmer | 3 | 98 % | 0 | 4 cm | 32 s |
-| Schwarze Möbel, schlechter LiDAR | 5 | 98 % | 0 | 5 cm | 74 s |
-| Vollgestellt | 9 | 99 % | 0 | 5 cm | 95 s |
-| Start quer in einer 45-cm-Lücke | 11 | 99 % | 0 | 13 cm | 112 s |
-| Teppich, braucht viel Kraft | 3 | 98 % | 0 | 3 cm | 41 s |
-| Motoren sehr langsam | 3 | 91 % | 0 | 5 cm | 69 s |
-| Motoren sehr schnell | 3 | 98 % | 0 | 2 cm | 31 s |
-| Eine Seite 25 % schwächer | 3 | 98 % | 0 | 5 cm | 38 s |
-| Glastür | 4 | 99 % | 2 | 3 cm | 65 s |
-| Dinge unter der LiDAR-Ebene | 3 | 98 % | 2 | 5 cm | 57 s |
-| Rechenverzug 0,25 s | 3 | 97 % | 0 | 3 cm | 29 s |
+| LiDAR rutscht nach 15 s um 25 Grad | 3 | 98 % | 0 | 1 cm | 38 s |
+| Person läuft durch das Zimmer | 3 | 98 % | 0 | 1 cm | 34 s |
+| Schwarze Möbel, schlechter LiDAR | 5 | 95 % | 0 | 1 cm | 74 s |
+| Vollgestellt | 4 | 97 % | 0 | 2 cm | 87 s |
+| Start quer in einer 45-cm-Lücke | 5 | 99 % | 0 | 8 cm | 102 s |
+| Teppich, braucht viel Kraft | 2 | 97 % | 0 | 2 cm | 43 s |
+| Motoren sehr langsam | 1 | 88 % | 0 | 4 cm | 80 s |
+| Motoren sehr schnell | 3 | 97 % | 0 | 4 cm | 35 s |
+| Eine Seite 25 % schwächer | 2 | 96 % | 0 | 0 cm | 35 s |
+| Glastür | 2 | 98 % | 3 | 1 cm | 65 s |
+| Dinge unter der LiDAR-Ebene | 2 | 100 % | 2 | 1 cm | 61 s |
+| Rechenverzug 0,25 s | 2 | 97 % | 0 | 0 cm | 34 s |
 
-Bei «Verbindung länger als 10 s weg» und «LiDAR fällt ganz aus» soll es abbrechen, das tut es. Die Kontakte bei Glas
-und tiefen Dingen sind die beschriebenen Grenzen.
+Bei «LiDAR fällt ganz aus» soll es abbrechen, das tut es. Die Kontakte bei Glas und tiefen Dingen sind die beschriebenen Grenzen.
+
+Rückkehr nach Fahrten von Hand (12 Fahrten bis 20 m, mit neuem Hindernis, Person und Unterbruch): 0 bis 2 cm neben dem Start, 9,5 m in 28 s,
+19,5 m in 44 s. In einem Rohr, in dem es nicht wenden kann, fährt es rückwärts.
