@@ -25,6 +25,18 @@ def heim_lauf(art,ab,winkel):
     b=sim.lauf(400,haken=haken)
     for _ in range(700): sim.tick()
     b=dict(sim.bericht(sim.st.meldung),texte=[x for _,x in sim.texte],frei=sim.st.freigegeben,weg=weg,karten=sorted(x.suffix for x in sim.m.ablage_ordner().glob("raumkarte_*"))); print(json.dumps(b),flush=True); os._exit(0)
+def zwei_fahrten(art):
+    """Zwei Fahrten nacheinander im gleichen Programm. luft: zuerst mit den Rädern in der Luft. boden: zuerst auf Teppich, dann auf glattem Boden."""
+    import erkundung,fahrspur,sim_welt,navigation
+    erkundung.SYNCHRON=fahrspur.SYNCHRON=navigation.SYNCHRON=True
+    sim=sim_welt.Simulation(str(PROJ/"fahrzeug.py"),sim_welt.WELTEN["zimmer"](),tempfile.mkdtemp(),vorher=lambda x:erkundung.anschliessen(vars(x.m)),zufall=3); aus=[]
+    for nr in (0,1):
+        if art=="boden": sim.boden=((1.6,0.8,2.2,0.7),(0.8,1.2,0.8,1.3))[nr]
+        elif nr==0: sim.echter_motor=lambda l,r:(0.0,0.0)
+        else: del sim.echter_motor
+        tempo=[0.0]; b=sim.lauf(300,haken=lambda x:tempo.__setitem__(0,max(tempo[0],abs(x.vl+x.vr)/2))); aus.append(dict(b,tempo=round(tempo[0])))
+    print(json.dumps(aus),flush=True); os._exit(0)
+if "--zwei" in sys.argv: zwei_fahrten(sys.argv[2])
 if "--heim" in sys.argv: heim_lauf(sys.argv[2],float(sys.argv[3]),float(sys.argv[4]))
 
 fehler=[]
@@ -62,4 +74,10 @@ for n,p in ps.items():
     if HEIM[n][0]=="stopp": pruef(n,b["karten"]==[".csv",".dxf",".pdf",".png",".svg"] and "Gesamtkarte gespeichert" in " ".join(b["texte"]+[b["schluss"]]),(b["weg"],b["karten"],b["schluss"])); continue
     if HEIM[n][0]=="allein": pruef(n,da and "ganzer Raum erfasst" in b["schluss"] and "Freigabe aufgehoben" in b["schluss"] and not b["frei"] and b["deckung"]>=88,info)
     else: pruef(n,da and "Rückkehr" in b["texte"] and any("Startpunkt erreicht" in x for x in b["texte"]),info)
+for art,n in (("luft","Zuerst mit den Rädern in der Luft: bricht mit Hinweis ab, danach fährt es normal"),("boden","Vom Teppich auf glatten Boden: fährt nicht zu schnell los")):
+    z=(subprocess.run([sys.executable,__file__,"--zwei",art],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True).stdout.strip().splitlines() or [""])[-1]
+    try: a,b=json.loads(z)
+    except ValueError: pruef(n,False,z[-300:]); continue
+    erst="bewegt sich nicht" in a["schluss"] if art=="luft" else "erfasst" in a["schluss"]
+    pruef(n,erst and "ganzer Raum erfasst" in b["schluss"] and b["tempo"]<700 and not b["kontakte"] and b["deckung"]>=88 and b["abstand_start_cm"]<12,f"{a['schluss'][:70]} | {b['tempo']} mm/s, {b['deckung']} %, {b['abstand_start_cm']} cm vom Start")
 print("FEHLER:",fehler or "keine",flush=True); os._exit(1 if fehler else 0)

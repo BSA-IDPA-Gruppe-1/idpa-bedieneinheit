@@ -327,7 +327,7 @@ Der Gang war rund 31 m lang. Das Fahrzeug brauchte 6 min 45 s für ein kurzes St
 
 ## So läuft es ab
 
-1. Einmessen: Fahrtrichtung, nötiges Gas und Zug zur Seite. Dann Startplatz messen.
+1. Einmessen: Fahrtrichtung, nötiges Gas und Zug zur Seite. Dann Startplatz messen. Mit den Rädern in der Luft bricht es hier ab.
 2. Ein Raster merkt sich, was frei, belegt oder unbekannt ist. Aus allen offenen Stellen entsteht der kürzeste
    Rundweg zurück zum Start.
 3. Fährt bis 45 cm/s (Einstellung «Tempo der Erkundung» 25 %) und hält 11 cm vor einem Hindernis. Es misst während der Fahrt und plant den

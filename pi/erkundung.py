@@ -788,7 +788,11 @@ class Motor:
     def __init__(self, steil, tot, rauschen):
         self.normal, self.rauschen = steil, rauschen
         self.steil, self.reib, self.n = steil, steil * tot, 0
-        self.p = [(0.35 * steil) ** 2, 0.0, (0.07 * steil) ** 2]       # Unsicherheit: steil, gemeinsam, reib
+        self.unsicher()
+
+    def unsicher(self):
+        """Neue Fahrt, vielleicht auf anderem Boden: Die Werte gelten als Anfang, aber neue Messungen zählen wieder voll."""
+        self.p = [(0.35 * self.normal) ** 2, 0.0, (0.07 * self.normal) ** 2]       # Unsicherheit: steil, gemeinsam, reib
 
     def tempo(self, gas):
         return max(0.0, self.steil * gas - self.reib)
@@ -911,8 +915,7 @@ class Erkunder(dict):
         self.hinweis = ""
         self.einmessen = None
         self.eigen = GEMESSEN.get("eigen")
-        for name, wert in GELERNT.items():           # auf dem gleichen Boden fährt es gleich wie vorhin
-            setattr(self, name, copy.deepcopy(wert))
+        self._gelerntes_nehmen()
         self.dreh = None
         self.sinn = 1                                # fährt den Weg vorwärts (1) oder rückwärts (-1)
         self.wende_ab = None                         # rückwärts: hier zuletzt geprüft, ob es wenden kann
@@ -929,6 +932,18 @@ class Erkunder(dict):
         self.diag_naechste = 0.0
         self._diag_oeffnen()
         self._faeden()
+
+    def _gelerntes_nehmen(self):
+        """Auf dem gleichen Boden fährt es gleich wie vorhin. Brauchte es dort aber mehr Gas als üblich (Teppich), steht es jetzt
+        vielleicht auf glattem Boden und ginge viel zu schnell los: Dann beginnt es mit den üblichen Werten und lernt neu."""
+        for namen, tempo in ((("motor", "gas_ab"), 450.0), (("dreher", "dreh_ab", "dreh_geht"), 1.2)):
+            if namen[0] in GELERNT and GELERNT[namen[0]].gas(tempo) <= 1.05 * getattr(self, namen[0]).gas(tempo):
+                for n in namen:
+                    setattr(self, n, copy.deepcopy(GELERNT[n]))
+                getattr(self, namen[0]).unsicher()
+        self.gas_ab, self.dreh_ab = min(0.20, self.gas_ab), min(0.30, self.dreh_ab)          # drehten die Räder nur in der Luft, sind sie zu hoch
+        for n in ("gier", "auslauf_s"):
+            setattr(self, n, copy.deepcopy(GELERNT.get(n, getattr(self, n))))
 
     def _faeden(self):
         if not SYNCHRON:
