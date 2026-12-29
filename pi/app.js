@@ -2743,6 +2743,11 @@ function planKarte({kasten, formen, mass, name, zurueck}) {
   }));
   const alle = k.waende.flat().concat(k.messpunkte, k.zeichen.map(q => [q.x, q.y]), k.linien.filter(g => !g.wand).flatMap(g => g.wege.flat())).filter(p => drin(...p));
   k.rahmen = [0, 1].map(i => alle.reduce((a, p) => Math.min(a, p[i]), 1e9)).concat([0, 1].map(i => alle.reduce((a, p) => Math.max(a, p[i]), -1e9)));
+  // Raummasse stehen an ihrer Masslinie: Daran dürfen sie ausweichen, wo es eng ist
+  for (const t of k.texte) if (t.fett) for (const g of k.linien) if (!g.wand && g.farbe === t.farbe) for (const w of g.wege) {
+    const x = w[w.length - 1][0] - w[0][0], y = w[w.length - 1][1] - w[0][1], l = Math.hypot(x, y);
+    if (w.length === 2 && Math.abs(x * Math.sin(t.winkel) - y * Math.cos(t.winkel)) < 0.05 * l && planLot([t.x, t.y], w).weit < 5 * PT) t.lang = Math.max(t.lang || 0, l);
+  }
   const eigen = t => /^M\d/.test(t.text);     // wo es eng wird, gewinnt das Wichtigere: eigene Masse, Raummasse, von Wand zu Wand, Wandlängen
   k.texte.sort((a, b) => (eigen(b) - eigen(a)) || (b.fett - a.fett) || (b.gross - a.gross));
   return k;
@@ -2799,8 +2804,13 @@ function planInhalt(rc, k, s, ox, oy) {
     if (!t.fett && t.gross * s < 5 * (plan.ganz > 1.2 ? 1.4 : 1)) return;
     const eigen = /^M\d/.test(t.text), g = Math.max(11, Math.min(20, t.gross * dick)), c = Math.abs(Math.cos(t.winkel)), q = Math.abs(Math.sin(t.winkel));
     rc.font = (t.fett ? "600 " : "") + g + "px system-ui, sans-serif";
-    const b = rc.measureText(t.text).width / 2 + 2, u = b * c + 0.6 * g * q, v = b * q + 0.6 * g * c, r = [x - u, y - v, x + u, y + v];
-    if ((eigen ? belegt : belegt.concat(zeichen)).some(e => r[0] < e[2] && r[2] > e[0] && r[1] < e[3] && r[3] > e[1])) return;
+    const b = rc.measureText(t.text).width / 2 + 2, u = b * c + 0.6 * g * q, v = b * q + 0.6 * g * c, zu = eigen ? belegt : belegt.concat(zeichen);
+    let r = null;
+    for (let n = 0; !r && n * 6 <= Math.max(0, eigen ? 0 : (t.lang || 0) * s / 2 - b); n++) {          // 0, 12, -12, 24 ... Pixel der Masslinie entlang
+      const a = (n % 2 ? 12 : -12) * Math.ceil(n / 2), px = x + a * Math.cos(t.winkel), py = y - a * Math.sin(t.winkel), e = [px - u, py - v, px + u, py + v];
+      if (!zu.some(w => e[0] < w[2] && e[2] > w[0] && e[1] < w[3] && e[3] > w[1])) { r = e; x = px; y = py; }
+    }
+    if (!r) return;
     belegt.push(r);
     rc.save(); rc.translate(x, y); rc.rotate(-t.winkel); rc.textAlign = "center"; rc.textBaseline = "middle";
     rc.strokeStyle = "rgba(255,255,255,.9)"; rc.lineWidth = 4; rc.strokeText(t.text, 0, 0); rc.fillStyle = t.farbe; rc.fillText(t.text, 0, 0); rc.restore();
