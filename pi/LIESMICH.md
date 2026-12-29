@@ -377,7 +377,7 @@ Version 3 ist bisher nur in der Simulation geprüft. Diese verwendet die Motorwe
     python3 pi/simulation/echtzeit.py ~/fahrzeug.py keller           # in Echtzeit mit App im Browser
 
 Zufallsfahrten (7 Räume, Motoren halb bis doppelt so stark wie gemessen oder ganz andere, Zug bis 16 % nach links oder rechts, LiDAR beliebig
-verdreht): 112 von 112 ohne Kontakt, vollständig und wieder am Start. In einer Reihe mit Motoren bis 3,7-mal so stark wie gemessen waren es 52 von 56,
+verdreht): 140 von 140 ohne Kontakt, vollständig und wieder am Start. In einer Reihe mit Motoren bis 3,7-mal so stark wie gemessen waren es 52 von 56,
 sonst stiess es an oder verlor die Orientierung und brach ab. Schwierige Fälle:
 
 | Fall | Standorte | Wände erfasst | Kontakte | vom Start | Dauer |
@@ -405,5 +405,5 @@ sonst stiess es an oder verlor die Orientierung und brach ab. Schwierige Fälle:
 
 Bei «LiDAR fällt ganz aus» soll es abbrechen, das tut es. Die Kontakte bei Glas und tiefen Dingen sind die beschriebenen Grenzen.
 
-Rückkehr nach Fahrten von Hand (12 Fahrten bis 20 m, mit neuem Hindernis, Person und Unterbruch): 0 bis 2 cm neben dem Start, 9,5 m in 28 s,
-19,5 m in 44 s. In einem Rohr, in dem es nicht wenden kann, fährt es rückwärts.
+Rückkehr nach Fahrten von Hand (12 Fahrten bis 20 m, mit neuem Hindernis, Person und Unterbruch): 0 bis 4 cm neben dem Start, 9,5 m in 28 s,
+19,5 m in 44 s. In einem Rohr, in dem es nicht wenden kann, fährt es rückwärts und streifte dabei je einmal leicht die Wand.

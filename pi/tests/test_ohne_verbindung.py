@@ -24,6 +24,9 @@ def seite(br,w=390,h=844,check=True):
         pg.locator("#startcheck").wait_for(state="visible"); pg.locator("label[for='checkregler']").click(); pg.locator("#checkfertig").click()
     pg.wait_for_function("document.getElementById('verbindung').textContent==='verbunden'"); return ctx,pg
 def frei(pg): pg.evaluate("tabWechseln('fahren')"); schieben(pg,"#v-fahren .schieber:visible" if pg.locator("#v-fahren .schieber:visible").count() else ".schieber:visible"); pruef("  freigegeben",bis(lambda:st()["freigegeben"]and pg.evaluate("status.freigegeben&&!status.anderes_geraet"),3))
+def steht_nach_stopp():
+    """Nach dem Stopp rollt es aus voller Fahrt noch rund 11 cm (im Keller gemessen), danach steht es."""
+    a=lage()["weg_m"]; time.sleep(1.4); b=lage()["weg_m"]; time.sleep(.6); return "  es steht",b-a<.2 and lage()["weg_m"]-b<.01,(round(b-a,2),round(lage()["weg_m"]-b,3))
 def erkunden(pg):
     pg.evaluate("void $('ferkunden').onclick()"); pg.locator("#bestja").wait_for(state="visible"); t=pg.locator("#besttext").inner_text(); pg.locator("#bestja").click(); return t
 class Programm:
@@ -58,8 +61,8 @@ with sync_playwright() as pw:
     with Programm() as P:
         ctx,pg=seite(br); frei(pg); erkunden(pg); bis(lambda:lage()["weg_m"]>.5,25); ctx.close(); time.sleep(11); ctx,pg=seite(br,1440,900,check=False); pg.wait_for_timeout(500)
         pruef("Zweites Gerät sieht die Fahrt",pg.locator("#zustandtext").inner_text()=="Erkundung" and st()["erkundung"],pg.locator("#zustandtext").inner_text()); pg.evaluate("tabWechseln('fahren')"); pg.wait_for_timeout(300); pg.screenshot(path="/tmp/ohne_4.png")
-        t=pg.locator("#fmeldung").inner_text(); pruef("  und liest, dass es übernehmen kann","übernimmt" in t,t); pg.locator("#laufstopp").click(); pruef("  «Stopp» hält an",bis(lambda:not st()["erkundung"],2),st()["meldung"]); w=lage()["weg_m"]; time.sleep(1.2); pruef("  es steht",lage()["weg_m"]-w<.12)
-        pruef("  danach steuert dieses Gerät",pg.evaluate("status.freigegeben&&!status.anderes_geraet&&!status.signalverlust")); pg.keyboard.down("w"); time.sleep(.8); pg.keyboard.up("w"); pruef("  auch von Hand",lage()["weg_m"]-w>.05,lage()); pruef("  ohne Skriptfehler",not pg.k,pg.k); ctx.close()
+        t=pg.locator("#fmeldung").inner_text(); pruef("  und liest, dass es übernehmen kann","übernimmt" in t,t); pg.locator("#laufstopp").click(); pruef("  «Stopp» hält an",bis(lambda:not st()["erkundung"],2),st()["meldung"]); pruef(*steht_nach_stopp())
+        pruef("  danach steuert dieses Gerät",pg.evaluate("status.freigegeben&&!status.anderes_geraet&&!status.signalverlust")); w=lage()["weg_m"]; pg.keyboard.down("w"); time.sleep(.8); pg.keyboard.up("w"); pruef("  auch von Hand",lage()["weg_m"]-w>.05,lage()); pruef("  ohne Skriptfehler",not pg.k,pg.k); ctx.close()
     print("Von Hand, F02 und ausgeschaltete Einstellung")
     with Programm(rueckkehr_signalverlust=False,weiter_ohne_app=False) as P:
         ctx,pg=seite(br); pruef("App liest die Einstellung",bis(lambda:pg.evaluate("status.weiter_ohne_app")is False,3)); frei(pg); t=erkunden(pg); pruef("Ausgeschaltet: kein Hinweis auf die Weiterfahrt","allein fertig" not in t,t); bis(lambda:lage()["weg_m"]>.5,25)
@@ -73,6 +76,6 @@ with sync_playwright() as pw:
     print("Not-Stopp ohne Verbindung")
     with Programm() as P:
         ctx,pg=seite(br); frei(pg); erkunden(pg); bis(lambda:lage()["weg_m"]>.5,25); ctx.set_offline(True); pg.locator(VERLUST).wait_for(state="visible",timeout=4000); pg.locator("#notstopp").click(); time.sleep(1.5); pruef("Erreicht das Fahrzeug nicht, wie angeschrieben",bool(st()["erkundung"]))
-        ctx.set_offline(False); pruef("  wirkt, sobald die Verbindung da ist",bis(lambda:not st()["freigegeben"],3),st()["meldung"]); w=lage()["weg_m"]; time.sleep(1); pruef("  es steht",lage()["weg_m"]-w<.12); ctx.close()
+        ctx.set_offline(False); pruef("  wirkt, sobald die Verbindung da ist",bis(lambda:not st()["freigegeben"],3),st()["meldung"]); pruef(*steht_nach_stopp()); ctx.close()
     br.close()
 print("FEHLER:",fehler or "keine",flush=True); os._exit(1 if fehler else 0)
