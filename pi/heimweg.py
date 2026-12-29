@@ -2,15 +2,17 @@
 """Rückkehr zum Startpunkt mit dem LiDAR (F02), IDPA Gruppe 1, mit KI-Unterstützung.
 
 Während der Fahrt nimmt das Programm den Weg und eine Karte der Umgebung auf. Für die Rückkehr vergleicht es
-jeden Scan mit dieser Karte und weiss so, wo es steht, auch wenn die Räder rutschen. Es fährt denselben Weg
-zurück, ohne die Umwege, und wendet dafür nicht: Liegt der Weg hinter dem Fahrzeug, fährt es rückwärts.
-Erkennt der LiDAR die Umgebung nicht wieder, fährt es nach der geschätzten Fahrspur weiter und sucht dabei weiter.
+jeden Scan mit dieser Karte und weiss so, wo es steht, auch wenn die Räder rutschen. Es wendet und fährt denselben
+Weg vorwärts zurück, ohne die Umwege und ohne Halt (Heimfahrer, gleiche Fahrweise wie «Raum selbst erfassen»). Rückwärts
+fährt es nur, wenn zum Wenden der Platz fehlt oder der Weg kurz ist. Am Startpunkt dreht es sich in die Richtung vom Anfang.
+Erkennt der LiDAR die Umgebung nicht wieder, fährt es nach der geschätzten Fahrspur und sucht dabei weiter.
 Kommt es so nicht durch, übernimmt die einfache Rückkehr in fahrzeug.py mit ihrem Ausweichen.
 """
 import math
 import threading
 import time
 
+import erkundung
 import navigation as nav
 from automation import KOERPER_MM, Folgen
 
@@ -23,19 +25,72 @@ STECKT_S = 45.0              # so lange ohne Fortschritt auf dem Weg: Abbruch
 FORTSCHRITT_MM = 100
 DANEBEN_MM = 300              # so weit neben dem Startpunkt gilt er nicht als erreicht
 BLIND_AB = 3                 # so viele misslungene Vergleiche nacheinander: Meldung an den Bediener
+RAND_KARTE_MM = 47000        # so weit reicht die Karte des Heimfahrers um den Startpunkt
+BESTAETIGEN_S = 4.0          # so lange sucht er im Stillstand seine Lage in der Karte
+
+
+class Heimfahrer(erkundung.Erkunder):
+    """Fährt wie «Raum selbst erfassen», aber nur noch auf dem bekannten Weg zum Startpunkt. Der Startpunkt ist der Ursprung."""
+
+    NAME = "Rückkehr"
+
+    def __init__(self, heim, karte, weg, lage):
+        """karte: Punktkarte der Fahrt. weg: Punkte von hier bis zum Startpunkt. lage: Hier steht das Fahrzeug."""
+        self.heim, self.bereit = heim, False
+        super().__init__(heim.st, heim.m, "")
+        k = heim.m["konfig"]
+        self["modus"], self["text"] = "heimweg", "fährt zurück"
+        self.v_max = erkundung.V_VOLL_MM_S * float(k["rueckkehr_tempo"])
+        self.ohne_app = True
+        self.roh = tuple(float(q) for q in lage)
+        self.ziel, self.bekannt, self.karte = {"heim": True}, nav.np.asarray(weg, float), karte
+        self.raster.vorgeben(self.bekannt, karte.p)
+        self.letztes_bild = self.roh
+        self.sicher = False                          # zuerst im Stillstand bestätigen
+        self.heim_start = self.seit = self.zeit()
+        self.heim_max_s = 120 + 6 * nav.laenge(self.bekannt) / 1000
+        self.bereit = True
+        self._faeden()
+
+    def _faeden(self):
+        if self.bereit:                              # erst, wenn Karte und Lage stimmen
+            super()._faeden()
+
+    def _p_start(self, dt, jetzt):
+        self._stopp()
+        if self.sicher and self.fehl == 0 and len(self.mess) >= 3 and self._steht():
+            self._phase("planen", jetzt)
+        elif jetzt - self.seit > BESTAETIGEN_S:
+            self.beenden("Der LiDAR erkennt den Ort nicht sicher.")
+
+    def _p_ziel(self, dt, jetzt):
+        self.heim.angekommen(self)
+
+    def beenden(self, text, client=""):
+        self.heim.nicht_angekommen(self, text)
+
+    def rest_mm(self):
+        return sum(self._laengen(erkundung.achse(self.lage()), self.ecken)) if self["phase"] == "fahren" else None
+
+    def _standort_unterwegs(self, lage):             # die Gesamtkarte bleibt, wie sie ist
+        pass
+
+    def _sammeln(self, lage, p, mal=1):
+        pass
 
 
 class Heimweg(Folgen):
     """Der aufgenommene Weg, rückwärts. takt() und nebenbei() laufen im Regeltakt mit gesperrtem st.lock."""
 
     NAME = "Rückkehr"
-    beide_richtungen = True
+    beide_richtungen = True         # nur noch, wenn der Heimfahrer nicht fahren kann
     ort_noetig = False
 
     def __init__(self, st, m):
         self.st, self.m = st, m
         self.lauf = None                # laufende Rückkehr mit dem LiDAR
-        self.lotse = None               # führt zurück
+        self.fahrer = None              # Heimfahrer, sobald er weiss, wo er steht
+        self.lotse = None               # sucht die Lage im Stillstand, ohne Heimfahrer führt er auch zurück
         self.rekorder = None            # nimmt den Weg auf, None: noch nicht losgefahren
         self.anfang = None              # letzter Scan am Startpunkt
         self.abweichung_mm = None       # Abstand zum Startpunkt nach der letzten Rückkehr, laut LiDAR
@@ -109,6 +164,13 @@ class Heimweg(Folgen):
         """Beginnt die Rückkehr mit dem LiDAR. False: Der Weg ist nicht bekannt, es gilt die Fahrspur."""
         r, st, konfig = self.rekorder, self.st, self.m["konfig"]
         self.abweichung_mm = None
+        spur = st.fahrspur
+        if konfig["rueckkehr_lidar"] and nav.np is not None and spur.kennt_weg() and tuple(st.spur[0]) == (0.0, 0.0):
+            # Der LiDAR hat die ganze Fahrt verfolgt: mit seiner Karte zurück
+            lauf = self.lauf = {"a": {"tempo": 100 * konfig["rueckkehr_tempo"], "hindernis": "warten"}, "text": "", "z": {}, "rest": math.inf}
+            self._rekorder_zu()
+            threading.Thread(target=self._fahrer_bauen, args=(lauf, spur.karte, list(st.spur), tuple(st.spur_pose)), daemon=True).start()
+            return True
         if not konfig["rueckkehr_lidar"] or r is None or r.fehler:
             return False
         r._ablegen(r.ursprung)                       # das Stück seit dem letzten Vergleich
@@ -130,6 +192,9 @@ class Heimweg(Folgen):
 
     def takt(self, jetzt):
         lauf = self.lauf
+        if self.fahrer:
+            self._fahrer_takt(lauf, jetzt)
+            return
         if self.lotse is None:                       # wird vorbereitet
             return
         fertig = self._folgen(lauf["z"], jetzt, "fährt zurück", "")
@@ -154,6 +219,71 @@ class Heimweg(Folgen):
                                    "Joystick, Stopp oder Not-Stopp brechen ab.")
             elif jetzt - lauf["rest_seit"] > STECKT_S:
                 self.st._rueckkehr_beenden("Rückkehr abgebrochen: Das Fahrzeug kommt nicht vorwärts.")
+
+    # ---------- mit dem Heimfahrer ----------
+
+    def _fahrer_bauen(self, lauf, karte, spur, lage):
+        """Weg und Karte vorbereiten, bei langen Wegen dauert das."""
+        st = self.st
+        try:
+            weg = nav.ohne_schleifen([lage[:2]] + [tuple(p) for p in spur[::-1]])
+            fahrer = Heimfahrer(self, karte, weg, lage) if abs(weg).max() < RAND_KARTE_MM else None
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            st.protokoll.schreiben(f"Rückkehr ohne Karte ({type(e).__name__})", st)
+            fahrer = None
+        with st.lock:
+            if self.lauf is not lauf:                # inzwischen abgebrochen
+                if fahrer:
+                    fahrer.an = False
+            elif fahrer:
+                self.fahrer, lauf["t"] = fahrer, st.fahrspur.zeit()
+            else:
+                self.lauf = None                     # dann gilt die Fahrspur
+                st.rk["fortschritt"] = st.fahrspur.zeit()
+
+    def _fahrer_takt(self, lauf, jetzt):
+        dt, lauf["t"] = min(0.1, max(0.001, jetzt - lauf["t"])), jetzt
+        fahrer = self.fahrer
+        fahrer.takt(dt, jetzt)
+        if self.fahrer is fahrer and (rest := fahrer.rest_mm()) is not None and abs(rest - lauf["rest"]) > FORTSCHRITT_MM:
+            lauf["rest"] = rest
+            self.st.meldung = f"Rückkehr mit LiDAR, noch {f'{rest / 1000:.1f}'.replace('.', ',')} m. Joystick, Stopp oder Not-Stopp brechen ab."
+
+    def angekommen(self, fahrer):
+        """Der Heimfahrer steht am Startpunkt."""
+        st, lage = self.st, fahrer.lage()
+        karte = fahrer.karte.p
+        self.abweichung_mm = math.hypot(lage[0], lage[1])
+        self.lauf = self.fahrer = None
+        fahrer._aus()
+        st._rueckkehr_beenden(f"Startpunkt erreicht, laut LiDAR {self.abweichung_mm / 10:.0f} cm daneben.")
+        # Der Startpunkt bleibt, wo er war. Sonst käme bei jeder Rückkehr ein kleiner Fehler dazu
+        st.spur, st.spur_pose = [[0.0, 0.0]], list(lage)
+        st.spur_version += 1
+        st.fahrtenbuch.clear()
+        self._aufnehmen(karte, punkte=[(0.0, 0.0), lage[:2]])
+
+    def nicht_angekommen(self, fahrer, text):
+        """Der Heimfahrer kommt nicht weiter. Der einfachen Rückkehr gelingt es vielleicht, sie weicht anders aus."""
+        st, text = self.st, " ".join(text.split())
+        if fahrer is not self.fahrer:
+            return
+        ziele = self._restweg(fahrer)
+        self.abbrechen()
+        if not st.freigegeben or not st.lidar.daten_frisch:
+            st._rueckkehr_beenden("Rückkehr abgebrochen: " + ("LiDAR fehlt." if st.freigegeben else "Freigabe aufgehoben."))
+            return
+        st._alles_neutral()
+        st.protokoll.schreiben(f"Rückkehr: {text} Versucht es mit Ausweichen.", st)
+        st.rueckkehr_nach_spur(ziele)
+
+    @staticmethod
+    def _restweg(fahrer):
+        """Punkte vom Ort des Fahrzeugs bis zum Startpunkt auf dem bekannten Weg."""
+        weg, lage = fahrer.bekannt, fahrer.lage()
+        return weg[int(nav.np.hypot(weg[:, 0] - lage[0], weg[:, 1] - lage[1]).argmin()):].tolist()
 
     def _aufgebockt(self, lauf):
         """Haben sich vor der Rückkehr nur die Räder gedreht? Einmal nach dem ersten Vergleich im Stillstand."""
@@ -182,6 +312,15 @@ class Heimweg(Folgen):
     def abbrechen(self):
         """Die Rückkehr ist unterbrochen. Aufgenommen ist jetzt der Weg vom Startpunkt bis hierher."""
         lotse, self.lauf = self.lotse, None
+        if self.fahrer:
+            fahrer, self.fahrer = self.fahrer, None
+            fahrer._aus(False)                       # von Hand übernommen: das Gas gehört schon dem Joystick
+            weg = [list(p) for p in self._restweg(fahrer)[::-1]] + [list(fahrer.lage()[:2])]
+            self.st.spur = [[round(x, 1), round(y, 1)] for x, y in weg]
+            self.st.spur[0] = [0.0, 0.0]
+            self.st.spur_version += 1
+            self._aufnehmen(fahrer.karte.p, punkte=[tuple(p) for p in weg])
+            return
         if lotse:
             self._lotse_zu()
             self._aufnehmen(lotse.karte, lotse.ursprung, [tuple(p) for p in lotse.strecke[lotse.fort:][::-1].tolist()])

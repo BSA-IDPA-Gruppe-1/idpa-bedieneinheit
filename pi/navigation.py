@@ -17,6 +17,8 @@ try:
 except ImportError:             # Meldung erst beim Start einer Funktion
     np = None
 
+SYNCHRON = False                # nur für die Simulation: ohne eigenen Faden rechnen
+
 ZELLE_MM = 50                   # Raster der Wegsuche
 HART_MM = 200                   # so nah am Hindernis führt kein Weg durch (halbe Breite plus Rand)
 WEICH_MM = 350                  # näher ist erlaubt, aber teurer
@@ -277,7 +279,8 @@ class Lotse:
         self.rahmen = 0                     # zählt, wie oft die Karte gedreht wurde
         self.fehler = None
         self.an = True
-        threading.Thread(target=self._lauf, daemon=True).start()
+        if not SYNCHRON:
+            threading.Thread(target=self._lauf, daemon=True).start()
 
     def stopp(self):
         self.an = False

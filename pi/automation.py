@@ -5,7 +5,8 @@ Ein Ablauf ist eine Liste von Schritten (fahren, drehen, Foto, Karte messen, Wac
 gestartet wird er in der App im Bereich «Automation», gespeichert in ~/erkundung/automationen.json.
 
 Sicherheit: läuft nur mit Freigabe, nur vom Steuergerät aus und nur mit laufendem LiDAR. Joystick,
-Stopp-Taste, Not-Stopp, Sperren und Signalverlust (0,5 s) brechen sofort ab.
+Stopp-Taste, Not-Stopp und Sperren brechen sofort ab. Reisst die Verbindung zur App ab, läuft der Ablauf zu Ende,
+ausser die Einstellung «Selbständiges Fahren ohne Verbindung fortsetzen» ist aus.
 Genauigkeit: Es gibt keine Radsensoren. Strecke und Winkel werden zuerst aus den Reglersignalen
 geschätzt. Nach jeder Fahrt und Drehung vergleicht das Programm den LiDAR-Scan mit dem vorher,
 bessert einmal nach und lernt daraus, wie weit das Fahrzeug wirklich fährt und dreht.
@@ -431,7 +432,7 @@ class Automation(Folgen):
             except (ValueError, KeyError, TypeError):
                 self.fehler = "Eine gespeicherte Automation ist ungültig und wurde weggelassen."
         for n in ("faktor_weg", "faktor_dreh"):          # gelten für das Modell in fahrspur.py
-            w = roh.get(n + "_2")
+            w = roh.get(n + "_3")
             if isinstance(w, (int, float)) and 0.3 <= w <= 3.0:
                 setattr(self, n, float(w))
 
@@ -439,8 +440,8 @@ class Automation(Folgen):
         self.datei.parent.mkdir(parents=True, exist_ok=True)
         neu = self.datei.with_suffix(".neu")
         with open(neu, "w", encoding="utf-8") as f:
-            json.dump({"automationen": liste, "faktor_weg_2": round(self.faktor_weg, 3),
-                       "faktor_dreh_2": round(self.faktor_dreh, 3)}, f, indent=1, ensure_ascii=False)
+            json.dump({"automationen": liste, "faktor_weg_3": round(self.faktor_weg, 3),
+                       "faktor_dreh_3": round(self.faktor_dreh, 3)}, f, indent=1, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
         os.replace(neu, self.datei)
@@ -1142,7 +1143,7 @@ class Automation(Folgen):
         self._heim_geprueft = jetzt
         x, y, _ = st.spur_pose
         unterwegs = st.ek and st.ek["modus"] == "heimweg"
-        moeglich = (st.freigegeben and not st.signalverlust and not st.rueckkehr and not unterwegs and not st.testfahrt_bis
+        moeglich = (st.freigegeben and (not st.signalverlust or st._faehrt_ohne_app()) and not st.rueckkehr and not unterwegs and not st.testfahrt_bis
                     and st.lidar.daten_frisch and len(st.spur) > 1 and math.hypot(x, y) > HEIM_AB_MM)
         grund = self._heim_grund(jetzt) if moeglich else None
         if not grund:

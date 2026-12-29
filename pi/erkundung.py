@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Raum selbst erfassen, Version 2.1 (23.12.2026, IDPA Gruppe 1, mit KI-Unterstützung).
+"""Raum selbst erfassen, Version 3 (29.12.2026, IDPA Gruppe 1, mit KI-Unterstützung).
 
-Liegt neben fahrzeug.py und wird beim Start mit anschliessen(globals()) eingehängt. Ersetzt die erste
-Erkundung vom 21.12.2026.
+Liegt neben fahrzeug.py und wird beim Start mit anschliessen(globals()) eingehängt.
 
 Ablauf:
 1. Einmessen: 20 cm vor und zurück fahren. Daraus folgt, wohin das Fahrzeug wirklich fährt (Ausrichtung des
-   LiDAR), wie viel Gas es zum Fahren braucht und wie stark es zur Seite zieht (Geradeaus-Korrektur).
-2. Messen: 12 Umdrehungen im Stillstand, Standort in die Gesamtkarte einfügen.
+   LiDAR) und wie stark es zur Seite zieht (Geradeaus-Korrektur). War das vor weniger als zwei Stunden, entfällt es.
+2. Startplatz im Stillstand messen.
 3. Planen: Ein Raster merkt sich, was frei, belegt oder noch unbekannt ist. Aus allen offenen Stellen macht es
    den kürzesten Rundweg zurück zum Start und fährt die erste an. Schmale Stellen mit grossem Umweg lässt es weg.
-4. Fahren: Jede LiDAR-Umdrehung (10 pro Sekunde) wird mit der Karte verglichen. Daraus kommen Lage, Tempo und
-   Richtung, danach regelt es das Gas links und rechts. Abstände zählen ab der Kameraspitze. Wände, die es
-   unterwegs sieht, kommen auch in die Gesamtkarte.
+4. Fahren und messen: Jede LiDAR-Umdrehung (10 pro Sekunde) wird mit der Karte verglichen. Daraus kommen Lage,
+   Tempo und Richtung, danach regelt es das Gas links und rechts. Die Karte wächst während der Fahrt. Noch bevor es
+   ankommt, plant es das nächste Stück. Es hält nur an, wenn es wenden oder um eine enge Ecke muss.
 5. Fertig, wenn keine lohnende offene Stelle mehr da ist. Danach zurück zum Startpunkt.
 6. Eine Gesamtkarte pro Fahrt speichern: raumkarte_<Datum_Uhrzeit>.png, .svg, .dxf und .csv.
+
+Reisst die Verbindung zur App ab, macht es weiter, kehrt am Schluss selbst zurück und bleibt dort stehen. Nach einem
+Abbruch geht es auf Wunsch dort weiter, wo es aufgehört hat, solange niemand das Fahrzeug weggetragen hat.
 
 Lagen sind (x mm, y mm, Winkel rad im Uhrzeigersinn ab +y) der LiDAR-Mitte, Punkte (x rechts, y vorne).
 """
@@ -44,37 +46,71 @@ EIGEN_MM = 90                   # nähere Punkte gehören zum Fahrzeug selbst
 # ---------- Fahren ----------
 V_VOLL_MM_S = 1800              # «Tempo der Erkundung» 25 % heisst 450 mm/s, egal wie stark die Motoren sind
 GAS_MAX = 0.7                   # mehr bekommen die Regler beim selbständigen Fahren nie
+# So antwortet das Fahrzeug auf das Gas (0 bis 1), berechnet aus den vier Fahrten im Keller vom 29.12.2026. Wie stark es auf dem
+# jeweiligen Boden wirklich fährt und dreht, lernt es unterwegs (fw, fd, gier)
+GAS_TOT = 0.078                 # darunter steht es
+STEIL_MM_S = 3300.0             # Tempo je Gas darüber
+TRAEGE_S = 0.27                 # so träge folgt das Tempo dem Gas
+WIRK_S = 0.06                   # so spät wirkt ein Fahrbefehl
+DREH_TOT = 0.13                 # auf der Stelle: darunter dreht es nicht
+DREH_STEIL = math.radians(500)  # Drehrate je Gas darüber
+LENK = math.radians(87)         # Drehrate beim Rollen je Unterschied links minus rechts
+MELDE_S = 0.24                  # so alt ist das Tempo aus dem LiDAR: halbe Umdrehung, Mittelwert, Rechnen
+AN_MM_S2 = 450.0                # so sanft fährt es an und bremst
+AB_MM_S2 = 700.0
+DREH_SCHNELL = math.radians(75) # so schnell dreht es auf der Stelle, gegen Schluss langsamer
+DREH_LANGSAM = math.radians(38)
+LENK_K = 1.5                    # Richtungsfehler (rad) -> Drehrate (rad/s)
 HALT_MM = 110                   # so viel Platz bleibt vor der Kameraspitze (Schuhe stehen weiter vor als Beine)
 TOLERANZ_MM = 60                # Zwischenpunkt erreicht
 DREH_TOLERANZ = math.radians(9)
+DREH_ROLLEND = math.radians(20) # so ungefähr genügt eine Drehung, wenn Platz ist: Den Rest lenkt es beim Losfahren aus
 DREH_NEU = math.radians(28)     # weicht die Richtung beim Fahren stärker ab: anhalten und drehen
-DREH_FLUESSIG = math.radians(18)  # kleinere Knicke im Weg fährt es ohne Halt
+DREH_NEU_FREI = math.radians(50)  # ausser rundum ist Platz, dann lenkt es im Fahren ein
+DREH_FLUESSIG = math.radians(24)  # kleinere Knicke im Weg fährt es ohne Halt
+DREH_BOGEN = math.radians(62)   # bei viel Platz fährt es bis hier einen Bogen
+BOGEN_FREI_MM = 330             # so viel Platz muss dafür rund um die Ecke sein
+RUECK_AB = math.radians(100)    # liegt der Weg weiter hinten, könnte es rückwärts fahren statt zu wenden
+RUECK_WINKEL = math.radians(40) # und zwar, wenn das Heck ungefähr dorthin zeigt
+RUECK_MM = 1200                 # so kurze Rückwege fährt es rückwärts, längere nur, wenn zum Wenden der Platz fehlt
+RUECK_MM_S = 300.0
+WEG_FREI_MM = 160               # so nah neben dem geplanten Weg darf der LiDAR nichts sehen, sonst plant es neu (enge Wege: näher)
 DREH_PAUSE_S = 0.24             # nach dem Drehen stillstehen, bis eine saubere Umdrehung da ist
 KONTAKT_S = 1.0                 # so lange ohne Bewegung trotz mehr Gas als sonst: Das Fahrzeug steht an
 
 # ---------- Karte ----------
 ZELLE = 50                      # mm
-N = 1400                        # Raster 70 x 70 m
+N = 2000                        # Raster 100 x 100 m
 MITTE = N // 2
-SICHT_MM = 6000                 # so weit gilt ein Strahl als «frei gesehen»
+SICHT_MM = 5000                 # so weit gilt ein Strahl als «frei gesehen»: Bis hier misst der LiDAR die Wände genau
 BELEGT = 5                      # ab diesem Wert gilt eine Zelle als belegt (zwei Treffer mehr als Durchsicht)
 LUECKE_MM = 350                 # schmalere unbekannte Stellen zählen nicht, da kommt das Fahrzeug nicht hindurch
 OFFEN_MM = 1200                 # breitere Stellen (Gang, Tür, Zimmer) werden immer erkundet, schmalere nur ohne grossen Umweg
 UMWEG = 12                      # so viele mm Umweg ist 1 mm Breite einer schmalen Stelle wert
 UMWEG_FREI_MM = 6000            # so viel Umweg ist jede Stelle wert, das sind etwa 13 s
-HALT_KOSTET_MM = 1500           # ein Halt zum Messen dauert etwa so lange wie diese Strecke
-MESSEN_N = 12                   # Umdrehungen je Standort (1,2 s)
-NAH_MM = 5000                   # nähere Messungen sind genau, fernere gelten in der Gesamtkarte nur, bis es näher war
+HALT_KOSTET_MM = 1500           # Anhalten und Wenden dauert etwa so lange wie diese Strecke
+MESSEN_N = 10                   # Umdrehungen am Startplatz (1 s)
+FLUG_ALLE_S = 1.2               # so oft plant es während der Fahrt neu
+FLUG_REST_MM = 2600             # aber erst, wenn der geplante Weg nur noch so lang ist oder die Stelle schon gesehen ist
+FLUG_DREH = math.radians(35)    # bis zu diesem Knick geht es ohne Halt auf den neuen Weg
+FLUG_RECHNEN_S = 0.4            # Simulation: so lange rechnet der Pi daran
+STANDORT_MM = 2500              # so oft kommt während der Fahrt ein Standort in die Gesamtkarte
+NAH_MM = 3000                   # nähere Wände kommen schon während der Fahrt in die Gesamtkarte, fernere erst am Schluss
+FERN_MM = 7500                  # weiter weg misst der LiDAR zu ungenau für die Karte
+QUER_MM = 4000                  # flach und von weit weg getroffene Wände taugen nicht zum Weiterbauen der Karte
 HART = (225, 165, 140)            # Abstand Achsmitte bis Hindernis: zuerst bequem, dann eng, zuletzt nur knapp breiter als das Fahrzeug
 WEICH_MM = 340                  # näher am Hindernis ist erlaubt, aber teurer
-MAX_S = 900                     # nach 15 min ist Schluss
+MAX_S = 1200                    # nach 20 min ist Schluss
 HEIM_MAX_S = 300
 PAUSE_MAX_S = 10.0              # so lange wartet es auf den LiDAR
-LAGE_GILT_S = 12 * 3600         # so lange gilt ein Einmessen
+LAGE_GILT_S = 12 * 3600         # so lange gilt ein Einmessen, wenn es zu eng dafür ist
+EINMESSEN_S = 2 * 3600          # so lange entfällt es ganz
+WEITER_S = 30 * 60              # so lange nach einem Abbruch kann es weitermachen
 
 GEMESSEN = {}                   # letztes Einmessen: {"t": Zeit, "eigen": eigene Punkte}
 VERSATZ = {}                    # Geradeaus-Korrektur während einer Erkundung, {1: vorwärts, -1: rückwärts}. Leer: Einstellung gilt
 LETZTE = {}                     # letzte fertige Gesamtkarte: {"version", "zusatz": (Weg, Boden, Name)}
+OFFEN = {}                      # abgebrochene Erkundung, die weitergehen kann: {"ek", "t"}
 
 
 def rund(w):
@@ -129,22 +165,37 @@ def achse(lage):
 # =====================================================================
 
 def normalen(p):
-    """Richtung senkrecht zur Wand in jedem Punkt, (0, 0) bei Einzelpunkten. p nach Winkel sortiert."""
-    if len(p) < 3:
-        return np.zeros_like(p)
-    vor, nach = np.roll(p, 1, axis=0), np.roll(p, -1, axis=0)
-    r = np.hypot(p[:, 0], p[:, 1])
-    grenze = 90 + 0.05 * r
-    ok = (np.hypot(*(p - vor).T) < grenze) & (np.hypot(*(p - nach).T) < grenze)
-    t = nach - vor
-    l = np.hypot(t[:, 0], t[:, 1])
-    ok &= l > 5
-    l = np.where(ok, l, 1.0)
-    return np.where(ok[:, None], np.column_stack((t[:, 1] / l, -t[:, 0] / l)), 0.0)
+    """Richtung senkrecht zur Wand in jedem Punkt, (0, 0) bei Einzelpunkten. p nach Winkel sortiert. Gerechnet wird mit einer Geraden
+    durch die Nachbarn, bis das Stück Wand 13 cm lang ist: Aus zwei Punkten, die nur Millimeter auseinanderliegen, käme beim
+    Rauschen des LiDAR eine zufällige Richtung heraus, und im Gang verrutscht dann die Lage der Länge nach."""
+    n = len(p)
+    aus = np.zeros((n, 2))
+    if n < 3:
+        return aus
+    q = np.asarray(p, float)
+    sprung = np.hypot(*(q - np.roll(q, 1, axis=0)).T) > 90 + 0.05 * np.hypot(q[:, 0], q[:, 1])
+    x, y = np.tile(q[:, 0], 3), np.tile(q[:, 1], 3)
+    summe = lambda k: np.concatenate(([0.0], np.cumsum(k)))
+    X, Y, XX, YY, XY, S = (summe(k) for k in (x, y, x * x, y * y, x * y, np.tile(sprung, 3)))
+    i, offen = np.arange(n) + n, np.ones(n, bool)
+    for k in (1, 2, 3, 5, 8, 12, 18, 27):
+        if 2 * k + 1 > n or not offen.any():
+            break
+        ab, bis, m = i - k, i + k + 1, 2.0 * k + 1
+        mx, my = (X[bis] - X[ab]) / m, (Y[bis] - Y[ab]) / m
+        xx, yy, xy = (XX[bis] - XX[ab]) / m - mx * mx, (YY[bis] - YY[ab]) / m - my * my, (XY[bis] - XY[ab]) / m - mx * my
+        w = np.hypot((xx - yy) / 2, xy)
+        lang, quer = (xx + yy) / 2 + w, (xx + yy) / 2 - w                    # Streuung längs und quer im Quadrat
+        offen &= (S[bis] - S[ab + 1] == 0) & (quer < 14.0 ** 2)              # kein Sprung dazwischen, keine Ecke
+        neu = offen & (lang > 14.0 ** 2)
+        a = 0.5 * np.arctan2(2 * xy, xx - yy)
+        aus[neu] = np.column_stack((-np.sin(a), np.cos(a)))[neu]
+        offen &= lang < 38.0 ** 2
+    return aus
 
 
 FEIN = 25                       # mm, Zellen der Nachschlagetabelle
-M = 2800                        # 70 x 70 m
+M = 4000                        # 100 x 100 m
 FANG_MM = 300                   # so weit wird ein Kartenpunkt gefunden
 
 
@@ -166,6 +217,7 @@ class Punktkarte:
     def __init__(self):
         self.p = np.zeros((0, 2), np.float32)
         self.n = np.zeros((0, 2), np.float32)
+        self.r = np.zeros(0, np.float32)             # aus dieser Distanz gemessen
         self.index = np.zeros(M * M, np.int32)       # Nummer des nächsten Punkts plus 1, 0: keiner bis 30 cm
         self.naehe = np.zeros(M * M, np.uint16)      # 1000 minus Abstand zu diesem Punkt
         self.feld = np.zeros(M * M, np.uint8)        # 100 auf einem Kartenpunkt, 0 ab 30 cm daneben
@@ -183,23 +235,38 @@ class Punktkarte:
         d2 = np.where(k >= 0, (x - self.p[k, 0]) ** 2 + (y - self.p[k, 1]) ** 2, 1e9)
         return k, d2
 
-    def dazu(self, lage, p, n):
+    def dazu(self, lage, p, n, alles=False):
+        r = np.maximum(np.hypot(p[:, 0], p[:, 1]), 1.0) if len(p) else np.zeros(0)
+        if not alles and len(p):
+            # Ein kleiner Winkelfehler verschiebt eine ferne Wand, die der Strahl flach trifft, um Zentimeter: warten, bis es näher ist
+            einzeln = (n[:, 0] == 0) & (n[:, 1] == 0)
+            quer = np.where(einzeln, 2 * r, np.abs(n[:, 0] * p[:, 1] - n[:, 1] * p[:, 0]))
+            p, n, r = p[quer < QUER_MM], n[quer < QUER_MM], r[quer < QUER_MM]
         if not len(p):
             return
         w = in_karte(lage, p).astype(np.float32)
         c, s = math.cos(lage[2]), math.sin(lage[2])
         m = np.column_stack((n[:, 0] * c + n[:, 1] * s, -n[:, 0] * s + n[:, 1] * c)).astype(np.float32)
+        if len(self.p):                              # aus der Nähe misst der LiDAR besser: alte Punkte verbessern
+            k, d2 = self.naechste(w[:, 0], w[:, 1])
+            mit = (m != 0).any(axis=1)
+            ohne = ~(self.n != 0).any(axis=1)
+            besser = (k >= 0) & (d2 <= 45 * 45) & mit & (ohne[k] | (self.r[k] > 1.5 * r))
+            i = k[besser]
+            self.n[i], self.r[i] = m[besser], r[besser]
+            nah = besser & (d2 < 30 * 30)
+            self.p[k[nah]] = w[nah]
         _, i = np.unique(np.round(w / 45).astype(np.int32), axis=0, return_index=True)
-        w, m = w[i], m[i]
+        w, m, r = w[i], m[i], r[i]
         z = self._zellen(w[:, 0], w[:, 1])
         neu = z >= 0
         if len(self.p):
             neu &= self.naechste(w[:, 0], w[:, 1])[1] > 45 * 45
-        w, m, z = w[neu], m[neu], z[neu]
+        w, m, z, r = w[neu], m[neu], z[neu], r[neu]
         if not len(w):
             return
         nummer = np.arange(len(self.p), len(self.p) + len(w), dtype=np.int32)
-        self.p, self.n = np.vstack((self.p, w)), np.vstack((self.n, m))
+        self.p, self.n, self.r = np.vstack((self.p, w)), np.vstack((self.n, m)), np.append(self.r, r).astype(np.float32)
         dx, dy, d = _umkreis()
         i, j = (z // M)[None, :] + dx[:, None], (z % M)[None, :] + dy[:, None]
         ok = ((i >= 0) & (j >= 0) & (i < M) & (j < M)).ravel()
@@ -264,6 +331,14 @@ class Punktkarte:
             rx, ry = wx[m] - x, wy[m] - y
             J = np.column_stack((nx, ny, (nx * ry - ny * rx) / 1000.0)).astype(float)
             g = 1.0 / (1.0 + (r / 25.0) ** 2)
+            # Im Gang treffen fast alle Punkte die langen Wände, sie sagen nichts über die Lage der Länge nach. Die wenigen Punkte
+            # auf Stirnwand, Pfeilern und Nischen zählen darum mehr
+            f = np.minimum((np.arctan2(ny, nx) % math.pi) * (12 / math.pi), 11.99).astype(int)
+            f[einzel] = 12
+            n = np.bincount(f, minlength=13)
+            schwer = np.sqrt(n[:12].max() / np.maximum(n, 1.0)) if n[:12].any() else np.ones(13)
+            schwer[12] = 1.0
+            g = g * np.clip(schwer, 1.0, 5.0)[f]
             # Schwache Bindung an die Schätzung: In glatten Gängen verrutscht die Lage sonst der Länge nach
             H = (J * g[:, None]).T @ J + np.diag((1.5, 1.5, 0.5))
             b = (J * g[:, None]).T @ r + np.array((1.5 * (x - start[0]), 1.5 * (y - start[1]), 0.5 * (a - start[2]) * 1000))
@@ -358,9 +433,9 @@ class Raster:
         m = (self.w[a, b] < BELEGT) & (self.w[a, b] > -4)
         self.w[a[m], b[m]] = -4
 
-    def kontakt(self, lage, front):
-        """Vor der Kameraspitze steht etwas, das der LiDAR nicht sieht."""
-        x, y = np.meshgrid(np.arange(-HALB_MM, HALB_MM + 1, 25), np.arange(front - 10, front + 90, 25))
+    def kontakt(self, lage, front, sinn=1):
+        """Vor der Kameraspitze (sinn -1: hinter dem Heck) steht etwas, das der LiDAR nicht sieht. front: bis dorthin in mm."""
+        x, y = np.meshgrid(np.arange(-HALB_MM, HALB_MM + 1, 25), sinn * np.arange(front - 10, front + 90, 25))
         q = in_karte(lage, np.column_stack((x.ravel(), y.ravel())).astype(float))
         c = np.floor(q / ZELLE).astype(int) + MITTE
         c = c[((c >= 0) & (c < N)).all(axis=1)]
@@ -404,6 +479,24 @@ class Raster:
         c, s = math.cos(lage[2]), math.sin(lage[2])
         return np.column_stack((x[nah] * c - y[nah] * s, x[nah] * s + y[nah] * c))
 
+    def vorgeben(self, weg, karte):
+        """Rückweg: Dort, wo das Fahrzeug schon gefahren ist, ist es frei. karte: Wände, die es dabei sah."""
+        a = np.floor(np.asarray(weg, float) / ZELLE).astype(int) + MITTE
+        a = np.unique(a[((a > 8) & (a < N - 8)).all(axis=1)], axis=0)
+        spur = np.zeros_like(self.sperr)
+        spur[a[:, 0], a[:, 1]] = True
+        i0, j0 = np.maximum(a.min(axis=0) - 8, 0)
+        i1, j1 = np.minimum(a.max(axis=0) + 9, N)
+        self.box = (int(i0), int(i1), int(j0), int(j1))
+        teil = (slice(i0, i1), slice(j0, j1))
+        self.w[teil][ausweiten(spur[teil], 300)] = -4
+        c = np.floor(np.asarray(karte, float) / ZELLE).astype(int) + MITTE
+        c = c[(c[:, 0] >= i0) & (c[:, 0] < i1) & (c[:, 1] >= j0) & (c[:, 1] < j1)]
+        wand = np.zeros_like(spur[teil])
+        wand[c[:, 0] - i0, c[:, 1] - j0] = True
+        wand &= ~ausweiten(spur[teil], 170)          # so nah am Weg stand höchstens jemand, der inzwischen weg ist
+        self.w[teil][wand] = BELEGT + 1
+
     def flaeche_m2(self):
         a, b, c, d = self.box
         return float((self.w[a:b, c:d] <= -1).sum()) * (ZELLE / 1000.0) ** 2
@@ -417,7 +510,9 @@ def breite(g):
 class Wege:
     """Alle Wege ab dem Standort durch freie Zellen, um die Hindernisse herum."""
 
-    def __init__(self, raster, start, sicht, hart):
+    def __init__(self, raster, start, sicht, hart, blick, bekannt=None):
+        """start, blick: Hier steht das Fahrzeug, dorthin schaut es (rad). bekannt: Punkte eines Wegs, den es schon gefahren ist.
+        Daneben kostet es das Vierfache."""
         i0, i1, j0, j1 = raster.box
         i0, i1, j0, j1 = max(0, i0 - 12), min(N, i1 + 12), max(0, j0 - 12), min(N, j1 + 12)
         self.oi, self.oj = i0 - MITTE, j0 - MITTE    # Ausschnitt: Zelle 0, 0 liegt hier
@@ -450,25 +545,53 @@ class Wege:
         k = np.where(self.frei[a0:a1, b0:b1], 1.0, np.inf)
         k[ausweiten(ausschnitt, WEICH_MM)[innen] & np.isfinite(k)] = 2.0
         k[ausweiten(ausschnitt, (WEICH_MM + hart) / 2)[innen] & np.isfinite(k)] = 4.0
+        if bekannt is not None and len(bekannt):
+            spur = np.zeros((self.n, self.m), bool)
+            a, b = self.zellen(bekannt[:, 0], bekannt[:, 1])
+            a, b = a - a0, b - b0
+            ok = (a >= 0) & (b >= 0) & (a < self.n) & (b < self.m)
+            spur[a[ok], b[ok]] = True
+            k[~ausweiten(spur, 250)] *= 4.0
         k[ausweiten(ausschnitt, hart)[innen]] = np.inf
         self.k = k
         s = self._zelle(start)
         self.start, self.anfang = start, None
         if s is None or not np.isfinite(k[s]):       # steht schon nah an etwas: nächste gute Zelle
-            gi, gj = np.nonzero(np.isfinite(k))
-            if len(gi):
-                x, y = self.orte(gi + a0, gj + b0)
-                d = np.hypot(x - start[0], y - start[1])
-                q = int(d.argmin())
-                s = (int(gi[q]), int(gj[q])) if d[q] <= 350 else None
-            else:
-                s = None
-            self.anfang = s
+            quellen = self._hinaus(start, blick)
+            s = self.anfang = quellen[0][0] if quellen else None
+        else:
+            quellen = [(s, 0.0)]
         self.s = s
         if s is None:
             self.wert = None
             return
-        self._ausbreiten(s)
+        self._ausbreiten(quellen)
+
+    def _hinaus(self, start, blick):
+        """Das Fahrzeug steht nah an etwas. Nächste gute Zellen vor und hinter ihm, denn seitwärts kommt es nur beim Fahren weg:
+        [(Zelle, Kosten)]"""
+        i, j = np.nonzero(np.isfinite(self.k))
+        x, y = self.orte(i + self.a0, j + self.b0)
+        dx, dy = x - start[0], y - start[1]
+        vor = dx * math.sin(blick) + dy * math.cos(blick) > 0
+        d, quer = np.hypot(dx, dy), np.abs(dx * math.cos(blick) - dy * math.sin(blick))
+        # bequem, zur Not, sonst irgendwohin
+        stufe = np.where((quer < 0.12 * d) & (d <= 700), 0, np.where((quer < 0.25 * d) & (d <= 700), 1000, np.where(d <= 350, 2000, 9999)))
+        aus = []
+        for seite in (vor, ~vor):
+            gut = np.flatnonzero((stufe < 9999) & seite)
+            for q in gut[np.argsort(d[gut] + stufe[gut])][:40]:
+                t = np.linspace(0, 1, int(d[q] / 30) + 2)
+                a, b = self.zellen(start[0] + dx[q] * t, start[1] + dy[q] * t)
+                if not self.belegt[np.clip(a, 0, self.ni - 1), np.clip(b, 0, self.nj - 1)].any():
+                    aus.append(((int(i[q]), int(j[q])), float(d[q] + stufe[q]) / ZELLE))
+                    break
+        return sorted(aus, key=lambda k: k[1])
+
+    def preis(self, x, y):
+        """1: viel Platz rundum, 2 und 4: nah an einem Hindernis."""
+        i, j = self.zellen(x, y)
+        return self.k[i - self.a0, j - self.b0]
 
     def zellen(self, x, y):
         """Karte (mm) -> Zellen des Ausschnitts."""
@@ -481,14 +604,16 @@ class Wege:
         i, j = int(math.floor(p[0] / ZELLE)) - self.oi - self.a0, int(math.floor(p[1] / ZELLE)) - self.oj - self.b0
         return (i, j) if 0 <= i < self.n and 0 <= j < self.m else None
 
-    def _ausbreiten(self, s):
+    def _ausbreiten(self, quellen):
         n, m = self.n, self.m
         k = self.k.ravel().tolist()
         wert = [math.inf] * (n * m)
         her = [-1] * (n * m)
-        start = s[0] * m + s[1]
-        wert[start] = 0.0
-        offen = [(0.0, start)]
+        offen = []
+        for (i, j), g in quellen:
+            wert[i * m + j] = g
+            offen.append((g, i * m + j))
+        heapq.heapify(offen)
         w2 = math.sqrt(2)
         while offen:
             g, p = heapq.heappop(offen)
@@ -651,7 +776,10 @@ class Wege:
 # =====================================================================
 
 class Erkunder(dict):
-    """Eine laufende Erkundung. Steht in Steuerung.ek, die Schlüssel braucht der Rest des Programms."""
+    """Eine laufende Erkundung. Steht in Steuerung.ek, die Schlüssel braucht der Rest des Programms. Die Rückkehr (heimweg.py)
+    fährt mit der gleichen Klasse."""
+
+    NAME = "Erkundung"
 
     def __init__(self, st, g, client):
         k = g["konfig"]
@@ -660,21 +788,23 @@ class Erkunder(dict):
         self.st, self.g, self.zeit = st, g, g["time"].monotonic
         jetzt = self.zeit()
         self["start"] = jetzt
-        self.vmax, self.breite = float(g["SPUR_VMAX_MM_S"]), float(g["SPURBREITE_MM"])
         self.front, self.heck = masse(g)
         self.an = True
         self.seit = jetzt
         self.pausiert = False
+        self.ohne_app = bool(k.werte.get("weiter_ohne_app", True)) if hasattr(k, "werte") else True
+        self.weg_seit, self.weg_gemeldet = None, False
         self.lidar_weg = 0.0
         # Lage
         self.K = (0.0, 0.0, 0.0)
         self.roh = (0.0, 0.0, 0.0)
         self.verlauf = deque(maxlen=120)             # (Zeit, Fahrspur, Weg nominell, Drehung nominell)
-        self.v_n = self.om_n = 0.0
+        self.signale = deque(maxlen=30)              # (Zeit, Gas links, Gas rechts), wirkt erst WIRK_S später
+        self.v_n = self.om_n = self.roll_n = 0.0     # Tempo, Drehrate auf der Stelle und beim Rollen nach dem Modell
         self.nom_weg = self.nom_dreh = 0.0
         self.fw, self.fd = 1.0, 1.0                  # wirklich / geschätzt, Fahren und Drehen
         self.fw_sicher = self.fd_sicher = False
-        self.mess = deque(maxlen=60)                 # (Zeit, Lage aus dem LiDAR, Weg nominell, Drehung nominell)
+        self.mess = deque(maxlen=90)                 # (Zeit, Lage aus dem LiDAR, Weg nominell, Drehung nominell)
         self.v_ist = self.om_ist = 0.0
         self.fehl = 0
         self.guete = (0.0, 0.0)
@@ -689,7 +819,7 @@ class Erkunder(dict):
         self.pts_alle = None
         self.pts_zeit = 0.0
         self.frei_vor = self.frei_hinten = 0.0
-        self.eng_vorn = False
+        self.eng_vorn = self.eng_hinten = self.eng_seitlich = self.weit_frei = False
         self.karte, self.raster = Punktkarte(), Raster()
         self.letztes_bild = None
         self.auftrag = self.antwort = None
@@ -699,20 +829,23 @@ class Erkunder(dict):
         self.ziel = None                             # {"ort", "luecke"} oder {"heim": True}
         self.v_max = V_VOLL_MM_S * float(k["erkunden_tempo"])
         self.schief = {1: float(k["geradeaus"]), -1: float(k["geradeaus_rueck"])}      # links minus rechts, damit es gerade fährt
-        self.gier = [1.0, 1.0]                       # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und nach rechts
-        self.tot, self.steil = 0.06, 1500.0          # Gas, unter dem es steht, und mm/s je Gas darüber
+        self.gier = [LENK, LENK]                     # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und nach rechts
+        self.gier_n = [[0.0, 0.0], [0.0, 0.0]]       # dafür gesammelt: Summe Befehl mal Drehrate und Befehl im Quadrat
         self.gas = self.gas_i = self.gas_gut = 0.0   # Gas jetzt, Anteil des Tempo-Reglers, bewährter Anteil
-        self.gas_ab = 0.12                           # so viel Gas braucht es, damit es losfährt
+        self.gas_ab = 0.13                           # so viel Gas braucht es, damit es losfährt
         self.rollt = False                           # auf dieser Strecke schon in Bewegung
         self.gestoppt = False                        # rollte und blieb plötzlich stehen
         self.schnell = 0.0                           # höchstes Tempo auf dieser Strecke
         self.kontakt_gas = None                      # so viel Gas half beim letzten Kontakt nicht
-        self.soll_v = self.soll_spaet = 0.0          # Soll-Tempo, dasselbe um die Meldezeit des LiDAR verzögert
+        self.soll_v = 0.0                            # Soll-Tempo jetzt
+        self.soll_verlauf = deque(maxlen=60)         # (Zeit, Soll-Tempo), zum Vergleich mit dem gemessenen von vorhin
         self.befehle = deque(maxlen=60)              # (Zeit, Lenkbefehl) für das Lernen von gier
-        self.dreh_cmd = max(0.30, k["dreh_tempo_min"])
-        self.dreh_gut = 0.0                          # Reglerwert, mit dem es sich zuletzt gedreht hat
+        self.dreh_i = 0.0                            # so viel mehr Gas als nach dem Modell braucht das Drehen
+        self.dreh_ab = 0.17                          # so viel Gas braucht es, damit es sich zu drehen beginnt
+        self.dreh_geht = False                       # hat sich in dieser Erkundung schon gedreht
+        self.gas_dreh = 0.0
         self.dreh_block = 0
-        self.anlauf = 0                              # so viele Drehimpulse hintereinander ohne Wirkung
+        self.auslauf_s = 0.22                        # so lange dreht es nach dem Stopp mit der letzten Drehrate weiter
         self.gespiegelt = 0
         self.kontakte = self.blockaden = self.fehlplaene = 0
         self.kontaktorte = []
@@ -727,23 +860,37 @@ class Erkunder(dict):
         self._nah_neu()
         self.sammlung = []                           # Umdrehungen der laufenden Messung
         self.standorte = []                          # (x, y) der Achse
+        self.flug = None                             # Planung während der Fahrt: {"seit", "antwort", "gilt_ab"}
+        self.flug_zuletzt = -9.0
+        self.flug_da = threading.Event()
         self.bahn = []                               # gefahrener Weg für das Bild
         self.offen = 0
         self.hinweis = ""
         self.einmessen = None
         self.eigen = GEMESSEN.get("eigen")
+        for name, wert in GEMESSEN.get("gelernt", {}).items():   # auf dem gleichen Boden fährt es gleich wie vorhin
+            setattr(self, name, list(wert) if isinstance(wert, list) else wert)
         self.dreh = None
+        self.sinn = 1                                # fährt den Weg vorwärts (1) oder rückwärts (-1)
+        self.wende_ab = None                         # rückwärts: hier zuletzt geprüft, ob es wenden kann
+        self.weg_hart = HART[0]                      # mit so viel Abstand ist der Weg geplant
+        self.weg_zu = None                           # so weit voraus versperrt etwas den geplanten Weg (mm)
+        self.bekannt = None                          # Rückweg: Punkte des Wegs, auf dem es gekommen ist
         self.rang = None                             # Rangieren in einer engen Stelle: {"n", "rand"}
         self.richtung = None                         # Kontrolle, ob es dorthin fährt, wohin es schaut
-        self.heim_start = 0.0
+        self.heim_start, self.heim_max_s = 0.0, HEIM_MAX_S
         self.schluss = ""
         self.diag = None
         self.diag_naechste = 0.0
         self._diag_oeffnen()
+        self._faeden()
+
+    def _faeden(self):
         if not SYNCHRON:
             threading.Thread(target=self._lauf, daemon=True).start()
+            threading.Thread(target=self._flug_lauf, daemon=True).start()
 
-    # ---------- eigener Faden: rechnen, damit der Regeltakt nie wartet ----------
+    # ---------- eigene Fäden: rechnen, damit der Regeltakt nie wartet ----------
 
     def _lauf(self):
         import time
@@ -770,6 +917,8 @@ class Erkunder(dict):
                 if self.auftrag is auftrag:          # inzwischen nicht verworfen
                     self.antwort, self.auftrag = ergebnis, None
             self.rechenfehler = 0
+            if SYNCHRON and self.flug and "arbeit" in self.flug:
+                self._flug_rechnen(self.flug)
         except Exception as e:
             self.rechenfehler += 1
             self.schluss = f"{type(e).__name__}: {e}"
@@ -777,6 +926,26 @@ class Erkunder(dict):
                 import traceback
                 traceback.print_exc()
         return True
+
+    def _flug_lauf(self):
+        """Plant während der Fahrt voraus, neben den Umdrehungen."""
+        while self.an:
+            if self.flug_da.wait(0.5):
+                self.flug_da.clear()
+                flug = self.flug
+                if self.an and flug and "arbeit" in flug:
+                    self._flug_rechnen(flug)
+
+    def _flug_rechnen(self, flug):
+        flug.pop("arbeit")
+        try:
+            flug["antwort"] = (self._a_flug(),)
+        except Exception as e:                       # dann hält es am Ende dieses Stücks an und plant dort
+            flug["antwort"] = (None,)
+            if not getattr(self, "flug_fehler", None):
+                self.flug_fehler = f"{type(e).__name__}: {e}"
+                import traceback
+                traceback.print_exc()
 
     def _punkte(self, w, d):
         r = np.radians(w)
@@ -812,7 +981,7 @@ class Erkunder(dict):
         if self["phase"] == "messen":
             self.sammlung.append((w, d))
         if not len(self.karte.p):                    # erster Scan einer neuen Karte
-            self.karte.dazu(plus(self.K, roh), p, normalen(p))
+            self.karte.dazu(plus(self.K, roh), p, normalen(p), True)
             self.letztes_bild = plus(self.K, roh)
         schaetzung = plus(self.K, roh)
         # Dreht es sich gerade? Dann ist die Umdrehung verzerrt, die Lage danach muss bestätigt werden
@@ -853,6 +1022,7 @@ class Erkunder(dict):
             self.verfolgt = False
         self._uebernehmen(erg, roh, weg, dreh, t_mitte)
         lage = erg[0]
+        self._weg_pruefen(lage, self.pts)
         if not self.bahn or math.hypot(lage[0] - self.bahn[-1][0], lage[1] - self.bahn[-1][1]) > 60:
             self.bahn.append(lage[:2])
         if abs(self.om_ist) > 0.6 or not ruhig or self["phase"] == "drehen":
@@ -860,7 +1030,10 @@ class Erkunder(dict):
         if self.sicher and abs(self.om_ist) < 0.35:
             self.raster.eintragen(lage, p)
             self.raster.standplatz(*achse(lage))
-            self._unterwegs(lage, p)
+            if erg[3] > 0.4:
+                self._sammeln(lage, p)
+                if self["phase"] == "fahren":
+                    self._standort_unterwegs(lage)
             b = self.letztes_bild
             if (erg[3] > 0.5 and (math.hypot(lage[0] - b[0], lage[1] - b[1]) > 300 or abs(rund(lage[2] - b[2])) > 0.5)):
                 self.karte.dazu(lage, p, normalen(p))
@@ -908,37 +1081,60 @@ class Erkunder(dict):
                 self.v_ist = ((lage[0] - l0[0]) * math.sin(h) + (lage[1] - l0[1]) * math.cos(h)) / dt
                 self.om_ist = rund(lage[2] - l0[2]) / dt
                 if self["phase"] == "fahren" and self.v_ist > 60:
-                    if weg - w0 > 8:                 # wirklicher zu geschätztem Weg
-                        self.fw += 0.15 * (min(20.0, max(0.1, self.v_ist * dt / (weg - w0))) - self.fw)
+                    if weg - w0 > 12:                # wirklicher zu geschätztem Weg
+                        self.fw += 0.12 * (min(6.0, max(0.06, self.v_ist * dt / (weg - w0))) - self.fw)
                         self.fw_sicher = True
-                    x = [b for u, b in list(self.befehle) if t0 - 0.05 < u < t - 0.05]
-                    x = sum(x) / len(x) if x else 0.0
-                    if abs(x) > 0.05 and self.om_ist * x > 0:        # wie stark wirkt das Lenken?
-                        i = 1 if x > 0 else 0
-                        self.gier[i] += 0.12 * (min(6.0, max(0.25, self.om_ist / x)) - self.gier[i])
+                    if self.v_ist > 150:
+                        self._lenken_lernen(t0, t)
                 break
+
+    def _lenken_lernen(self, t0, t):
+        """Wie stark wirkt das Lenken beim Rollen? Mittel über viele Umdrehungen, denn das Fahrzeug schlingert auch von selbst."""
+        x = [b for u, b in list(self.befehle) if t0 - WIRK_S - 0.1 < u < t - WIRK_S - 0.1]
+        x = sum(x) / len(x) if x else 0.0
+        if abs(x) < 0.02:
+            return
+        i = 1 if x > 0 else 0
+        s = self.gier_n[i]
+        s[0], s[1] = 0.985 * s[0] + self.om_ist * x, 0.985 * s[1] + x * x
+        self.gier[i] = min(3.2, max(0.6, (s[0] + 0.06 * LENK) / (s[1] + 0.06)))
 
     def _abstaende(self, p):
         """Freier Platz vor der Kameraspitze und hinter dem Heck, ein einzelner Punkt zählt nicht."""
-        streifen = p[np.abs(p[:, 0]) < HALB_MM + RAND_MM]
-        vor = np.sort(streifen[streifen[:, 1] > 0, 1])
-        hint = np.sort(-streifen[streifen[:, 1] < 0, 1])
-        self.frei_vor = (vor[min(1, len(vor) - 1)] if len(vor) else 12000) - self.front
-        self.frei_hinten = (hint[min(1, len(hint) - 1)] if len(hint) else 12000) - self.heck
+        x = np.abs(p[:, 0])
+        neben = np.sort(x[(p[:, 1] > -self.heck) & (p[:, 1] < self.front) & (x > HALB_MM - 20)])
+        self.eng_seitlich = len(neben) > 1 and neben[1] < HALB_MM + 50
+        if self.eng_seitlich:                        # Rohr, schmaler Gang: Es zählt nur, woran es wirklich hängen bliebe
+            self.frei_vor, self.frei_hinten = self._frei_strecke(1, -5), self._frei_strecke(-1, -5)
+        else:
+            streifen = p[x < HALB_MM + RAND_MM]
+            vor = np.sort(streifen[streifen[:, 1] > 0, 1])
+            hint = np.sort(-streifen[streifen[:, 1] < 0, 1])
+            self.frei_vor = (vor[min(1, len(vor) - 1)] if len(vor) else 12000) - self.front
+            self.frei_hinten = (hint[min(1, len(hint) - 1)] if len(hint) else 12000) - self.heck
         self.eng_vorn = int(((np.abs(p[:, 0]) < 190) & (p[:, 1] > -100) & (p[:, 1] < self.front + 450)).sum()) > 1
+        self.eng_hinten = int(((np.abs(p[:, 0]) < 190) & (p[:, 1] < 100) & (p[:, 1] > -self.heck - 450)).sum()) > 1
+        self.weit_frei = int(((np.abs(p[:, 0]) < 420) & (p[:, 1] > -150) & (p[:, 1] < self.front + 700)).sum()) < 2
 
     def _frei_strecke(self, sinn, rand):
-        """Freier Weg vor (sinn 1) oder hinter dem Fahrzeug mit dem wirklichen Umriss, für enge Züge."""
-        x, y = np.abs(self.pts[:, 0]), sinn * (self.pts[:, 1] - ACHSE_MM)
+        """Freier Weg vor (sinn 1) oder hinter dem Fahrzeug mit dem wirklichen Umriss, für enge Züge. Streift es schon jetzt an einer
+        Wand, hindert die gleiche Wand es nicht am Weiterfahren: Es zählt nur, was weiter hereinragt."""
+        seite, y = self.pts[:, 0], sinn * (self.pts[:, 1] - ACHSE_MM)
+        x, breit = np.abs(seite), np.full(len(y), HALB_MM + rand)
+        for q in (seite > 70, seite < -70):
+            neben = x[q & (np.abs(y) < RAD_MM)]
+            if len(neben) > 2:
+                breit[q] = max(70.0, min(HALB_MM + rand, float(np.median(neben)) - 25))
         ende = self.front - ACHSE_MM if sinn > 0 else self.heck + ACHSE_MM
-        rad = y[(x < HALB_MM + rand) & (y > RAD_MM - 25)] - RAD_MM
+        rad = y[(x < breit) & (y > RAD_MM - 25)] - RAD_MM
         mitte = y[(x < KAMERA_HALB_MM + rand) & (y > 0)] - ende
         alle = np.sort(np.concatenate((rad, mitte)))
         return float(alle[min(1, len(alle) - 1)]) if len(alle) else 9000.0
 
-    def drehung_frei(self, winkel):
+    def drehung_frei(self, winkel, rand=None):
         """Stösst das Fahrzeug an, wenn es sich um winkel (rad, plus = rechts) dreht? Prüft den Umriss alle 5 Grad."""
-        rand = self.rang["rand"] if self.rang else RAND_MM
+        if rand is None:
+            rand = self.rang["rand"] if self.rang else RAND_MM
         p = self.pts
         p = p[(np.hypot(p[:, 0], p[:, 1] - ACHSE_MM) < 330)] - (0.0, ACHSE_MM)
         if len(p) < 2:
@@ -973,21 +1169,26 @@ class Erkunder(dict):
 
     def _odometrie(self, dt, jetzt):
         """Schätzt die Bewegung seit der letzten Umdrehung aus den Reglersignalen, mit gelernten Faktoren."""
-        st = self.st
-        m, d = (st.links.ist + st.rechts.ist) / 2, st.links.ist - st.rechts.ist
-        v = math.copysign(max(0.0, abs(m) - self.tot), m) * self.vmax
-        gegen = max(0.0, abs(d) - abs(st.links.ist + st.rechts.ist))      # Anteil, bei dem die Seiten gegeneinander laufen
-        om = math.copysign(gegen + 0.25 * (abs(d) - gegen), d) * self.vmax / self.breite
-        tau = lambda ziel, ist: 0.05 if abs(ziel) < abs(ist) or ziel * ist < 0 else 0.10
-        self.v_n += (v - self.v_n) * min(1.0, dt / tau(v, self.v_n))
-        self.om_n += (om - self.om_n) * min(1.0, dt / tau(om, self.om_n))
+        st, q = self.st, self.signale
+        q.append((jetzt, st.links.ist, st.rechts.ist))
+        while len(q) > 1 and q[1][0] <= jetzt - WIRK_S + 0.001:
+            q.popleft()
+        _, links, rechts = q[0]
+        m, d = (links + rechts) / 2, links - rechts
+        v = math.copysign(max(0.0, abs(m) - GAS_TOT), m) * STEIL_MM_S
+        om = math.copysign(max(0.0, abs(d) / 2 - abs(m) - DREH_TOT), d) * DREH_STEIL      # die Seiten laufen gegeneinander
+        nach = lambda ist, ziel, an, ab: ist + (ziel - ist) * min(1.0, dt / (ab if abs(ziel) < abs(ist) or ziel * ist < 0 else an))
+        self.v_n = nach(self.v_n, v, TRAEGE_S, 0.25)
+        self.om_n = nach(self.om_n, om, 0.10, 0.16)
+        rollen = min(1.0, abs(self.v_n) * self.fw / 150)                  # im Stand lenkt ein kleiner Unterschied nicht
+        self.roll_n = nach(self.roll_n, d * self.gier[1 if d > 0 else 0] * rollen if not om else 0.0, 0.12, 0.12)
         self.nom_weg += self.v_n * dt
         self.nom_dreh += self.om_n * dt
-        ds, da = self.v_n * self.fw * dt, self.om_n * self.fd * dt
+        ds, da = self.v_n * self.fw * dt, (self.om_n * self.fd + self.roll_n) * dt
         x, y, a = self.roh
         cx, cy = x + ACHSE_MM * math.sin(a), y + ACHSE_MM * math.cos(a)
+        cx, cy = cx + ds * math.sin(a + da / 2), cy + ds * math.cos(a + da / 2)
         a += da
-        cx, cy = cx + ds * math.sin(a), cy + ds * math.cos(a)
         self.roh = (cx - ACHSE_MM * math.sin(a), cy - ACHSE_MM * math.cos(a), a)
         self.verlauf.append((jetzt, self.roh, self.nom_weg, self.nom_dreh))
         st.spur_pose = list(self.lage())
@@ -1014,7 +1215,8 @@ class Erkunder(dict):
                          "Erkundung beendet: Verbindung zur App länger als 10 s weg.")
             return
         misst = self["phase"] in ("messen", "abgleich")       # im Stillstand, das läuft auch bei einem Unterbruch weiter
-        if st.signalverlust and st.lidar.daten_frisch:
+        self._verbindung(jetzt)
+        if st.signalverlust and st.lidar.daten_frisch and not self.ohne_app:
             if misst:
                 self._stopp()
                 getattr(self, "_p_" + self["phase"])(dt, jetzt)
@@ -1040,14 +1242,11 @@ class Erkunder(dict):
             st.meldung = "Verbindung wieder da, die Erkundung geht weiter."
             st.protokoll.schreiben("Erkundung geht weiter", st)
             if self["phase"] in ("drehen", "drehpause", "fahren", "blockiert", "zurueck", "rangieren"):
-                # Das Ziel wurde nicht erreicht, also zählt es auch nicht als versucht
-                if self.versuche and "luecke" in (self.ziel or {}):
-                    self.versuche.pop()
                 self.ziel = None if self["modus"] == "erkunden" else self.ziel
                 self._phase("planen", jetzt)
         if self["modus"] == "erkunden" and jetzt - self["start"] > MAX_S and self["phase"] in ("planen", "drehpause", "ruhe"):
             self._heim(f"Zeit abgelaufen, {MAX_S // 60} min", jetzt)
-        if self["modus"] == "heimweg" and jetzt - self.heim_start > HEIM_MAX_S:
+        if self["modus"] == "heimweg" and jetzt - self.heim_start > self.heim_max_s:
             self.beenden(self.schluss + " Der Rückweg dauert zu lange, das Fahrzeug steht.")
             return
         if self.fehl >= 7 and self["phase"] not in ("start", "orten", "einmessen"):
@@ -1055,9 +1254,23 @@ class Erkunder(dict):
             self._protokoll("Lage verloren, sucht neu")
             self._phase("orten", jetzt)
         getattr(self, "_p_" + self["phase"])(dt, jetzt)
-        if st.ek is self:
+        if self.an:
             self._waechter(jetzt)
             self._diagnose(jetzt)
+
+    def _verbindung(self, jetzt):
+        """Ist die App weg, macht es weiter: Der LiDAR hält es von Hindernissen fern, und am Schluss kehrt es zurück."""
+        weg = self.st.signalverlust
+        if weg and self.weg_seit is None:
+            self.weg_seit = jetzt
+        elif not weg and self.weg_seit is not None:
+            if self.weg_gemeldet:
+                self._protokoll(f"Verbindung wieder da, war {jetzt - self.weg_seit:.0f} s weg")
+                self.st.meldung = "Verbindung wieder da, die Erkundung läuft noch."
+            self.weg_seit, self.weg_gemeldet = None, False
+        elif weg and not self.weg_gemeldet and jetzt - self.weg_seit > 2 and self.ohne_app:
+            self.weg_gemeldet = True                 # kurze Unterbrüche gehören zum Alltag, die stehen nicht einzeln im Protokoll
+            self._protokoll("Verbindung zur App weg, macht selbst weiter und kehrt am Schluss zurück")
 
     def _waechter(self, jetzt):
         """Letzte Sicherung: Fahrbefehl, aber 2,5 s lang keine Bewegung, egal in welchem Schritt. Dann weg vom Gas."""
@@ -1089,6 +1302,8 @@ class Erkunder(dict):
             self["text"] = text
         if name in ("planen", "orten", "ruhe", "rangieren"):
             self.auftrag = self.antwort = None
+        if name != "fahren":
+            self.flug = self.weg_zu = None
         if name in ("planen", "ruhe", "orten", "blockiert"):
             self.rang = None
 
@@ -1101,7 +1316,7 @@ class Erkunder(dict):
             self._protokoll("Pause, " + text)
 
     def _protokoll(self, text):
-        self.st.protokoll.schreiben("Erkundung: " + text, self.st)
+        self.st.protokoll.schreiben(f"{self.NAME}: {text}", self.st)
 
     def _fahren(self, links, rechts):
         self.st.links.soll = max(-GAS_MAX, min(GAS_MAX, links))
@@ -1111,16 +1326,21 @@ class Erkunder(dict):
         self.st.links.soll = self.st.rechts.soll = 0.0
 
     def _regeln(self, soll, fehler, dt, jetzt):
-        """Tempo (mm/s, negativ: rückwärts) und Richtung (rad) halten. Was die Motoren wirklich tun, sagt der LiDAR:
-        Fährt es zu langsam, gibt es mehr Gas. Zieht es zur Seite, verschiebt sich die Geradeaus-Korrektur."""
+        """Tempo (mm/s, negativ: rückwärts) und Richtung (rad) halten. Aus dem Modell folgt, wie viel Gas das Soll-Tempo braucht. Was
+        die Motoren wirklich tun, meldet der LiDAR 0,2 s später: Darum vergleicht es mit dem Soll-Tempo von damals und korrigiert
+        langsam. Zieht das Fahrzeug zur Seite, verschiebt sich die Geradeaus-Korrektur."""
         sinn, soll = (1 if soll > 0 else -1), abs(soll)
         v = max(0.0, self.v_ist * sinn)
-        self.soll_v = min(soll, max(self.soll_v, 60.0) + 600.0 * dt)        # weich anfahren, sofort langsamer
-        self.soll_spaet += (self.soll_v - self.soll_spaet) * min(1.0, dt / 0.3)
-        grund = self.tot + self.soll_v / self.steil
+        vorher = self.soll_v
+        self.soll_v = min(soll, max(vorher, 60.0) + AN_MM_S2 * dt) if soll > vorher else max(soll, vorher - AB_MM_S2 * dt)
+        self.soll_verlauf.append((jetzt, self.soll_v))
+        damals = next((q for t, q in reversed(self.soll_verlauf) if t <= jetzt - WIRK_S - MELDE_S), 0.0)
+        steil = STEIL_MM_S * self.fw
+        zunahme = max(-AB_MM_S2, min(AN_MM_S2, (self.soll_v - vorher) / dt)) if dt > 0 else 0.0
+        grund = GAS_TOT + max(0.0, self.soll_v + 0.7 * TRAEGE_S * zunahme) / steil
         if not self.rollt:                           # Losfahren braucht mehr Gas als Rollen, der LiDAR meldet es 0,3 s später
             dauer = jetzt - self.fahrt_seit
-            self.gas = max(self.gas_ab, min(grund + self.gas_gut, 1.5 * self.gas_ab)) + 0.22 * max(0.0, dauer - 0.55)
+            self.gas = max(self.gas_ab, min(grund + self.gas_gut, 1.5 * self.gas_ab)) + 0.20 * max(0.0, dauer - 0.55)
             b = self._bewegt(self.fahrt_seit)
             if (b and b[0] * sinn > 12) or v > 45:
                 self.rollt = True
@@ -1131,21 +1351,22 @@ class Erkunder(dict):
                         self.kontaktorte.pop()
                 self.kontakt_gas, self.gestoppt = None, False
                 self.gas_ab += 0.3 * (min(0.6, self.gas if dauer > 0.8 else 0.97 * self.gas_ab) - self.gas_ab)
-                self.gas_i = self.gas - grund
+                self.gas_i = max(self.gas_gut, 0.5 * (self.gas - grund))
         elif v < 15 and self.soll_v > 40 and self._bewegt(jetzt - 0.35) and abs(self._bewegt(jetzt - 0.35)[0]) < 8:
             self.rollt, self.fahrt_seit, self.gas = False, jetzt - 0.2, min(self.gas, self.gas_ab)       # stehen geblieben
             self.gestoppt = self.schnell > 90
         self.schnell = max(self.schnell, v)
         if self.rollt:
-            self.gas_i = min(0.5, max(-0.08, self.gas_i + (self.soll_spaet - v) / (self.steil * 0.9) * dt))
-            self.gas = grund + self.gas_i
+            zu_langsam = damals - v if damals > 0 else 0.0
+            self.gas_i = min(0.5, max(0.5 * GAS_TOT - grund, self.gas_i + zu_langsam / (steil * 1.1) * dt))
+            self.gas = grund + self.gas_i + 0.25 * zu_langsam / steil
             if v > 0.7 * self.soll_v and v > 50:
-                self.gas_gut += 0.05 * (self.gas_i - self.gas_gut)
+                self.gas_gut += 0.02 * (max(-0.05, self.gas_i) - self.gas_gut)
         self.gas = min(GAS_MAX, max(0.04, self.gas))
         gier = self.gier[1 if fehler > 0 else 0]
-        if v > 45 and abs(fehler) < 0.45:
-            self._schief_setzen(sinn, self.schief[sinn] + 0.45 * fehler / max(0.5, gier) * dt)
-        d = max(-0.45, min(0.45, 1.5 * fehler / gier))
+        if v > 100 and abs(fehler) < 0.3:
+            self._schief_setzen(sinn, self.schief[sinn] + 0.4 * fehler / gier * dt)
+        d = max(-0.35, min(0.35, LENK_K * fehler / gier))
         l, r = sinn * self.gas + d / 2, sinn * self.gas - d / 2
         zuviel = min(0.0, l * sinn, r * sinn)        # keine Seite bremst oder läuft gegen die Fahrt
         self.befehle.append((jetzt, d))
@@ -1169,7 +1390,10 @@ class Erkunder(dict):
 
     def _anfahren(self, jetzt):
         """Neue Strecke: mit dem bewährten Gas beginnen."""
-        self.fahrt_seit, self.soll_v, self.soll_spaet, self.gas_i, self.rollt = jetzt, 0.0, 0.0, self.gas_gut, False
+        rollt = abs(self.v_ist) > 60                 # aus der Bewegung heraus weiter
+        self.fahrt_seit, self.gas_i, self.rollt = jetzt, self.gas_gut, rollt
+        self.soll_v = abs(self.v_ist) if rollt else 0.0
+        self.soll_verlauf.clear()
         self.gestoppt, self.schnell = False, 0.0
 
     def _haengt(self, jetzt, sinn):
@@ -1205,6 +1429,10 @@ class Erkunder(dict):
         vorn_mm = (np.sort(vorne)[1] if len(vorne) > 1 else 9000) - self.front
         hint_mm = (np.sort(hinten)[1] if len(hinten) > 1 else 9000) - self.heck
         rund_mm = np.sort(d)[1] if len(d) > 1 else 9000
+        if GEMESSEN and 0 <= jetzt - GEMESSEN["t"] < EINMESSEN_S and GEMESSEN.get("offset") == self.g["konfig"]["lidar_offset"]:
+            self._karte_neu(1)                       # erst gerade eingemessen, das gilt noch
+            self._phase("ruhe", jetzt, "misst den Startplatz")
+            return
         # Die Richtung ist noch unbekannt: Rundum müssen die ersten Zentimeter frei sein
         if rund_mm < self.front + 60 or max(vorn_mm, hint_mm) < 190:
             if GEMESSEN and 0 <= jetzt - GEMESSEN["t"] < LAGE_GILT_S:
@@ -1237,14 +1465,22 @@ class Erkunder(dict):
             if jetzt - e["seit"] < 0.6 or not self._steht():
                 return
             sinn = e["sinn"] if e["schritt"] == "pause1" else -e["sinn"]
-            richtung = rund(math.atan2(dx, dy) - (a0 + lage[2]) / 2 + (0 if sinn > 0 else math.pi))
-            e["teile"].append((weit, richtung, abs(self.nom_weg - e["nom"])))
+            # Dreht es beim Losfahren zur Seite, sagt die Linie vom Anfang zum Ende nichts über die Fahrtrichtung: Teilstück für
+            # Teilstück gegen die Blickrichtung von dort vergleichen
+            quer = vor = 0.0
+            lagen = [m[1] for m in self.mess if m[0] >= e["ab"][0]]
+            for a, b in zip(lagen, lagen[1:]):
+                h = (a[2] + b[2]) / 2
+                quer += (b[0] - a[0]) * math.cos(h) - (b[1] - a[1]) * math.sin(h)
+                vor += (b[0] - a[0]) * math.sin(h) + (b[1] - a[1]) * math.cos(h)
+            richtung = rund(math.atan2(quer, vor) + (0 if sinn > 0 else math.pi))
+            e["teile"].append((weit, richtung, abs(self.nom_weg - e["nom"]) if e.get("fuhr") else 0.0))
             if e.get("fuhr") and weit > 60:          # Drehrate beim Geradeausfahren: So stark zieht es zur Seite
                 e.setdefault("zieht", {})[sinn] = rund(lage[2] - a0) / max(0.4, e["halt"] - e["fuhr"])
             e["fuhr"] = None
             e["bilder"].append(self._naehe())
             if e["schritt"] == "pause1":
-                e.update(schritt="her", ab=self.mess[-1], seit=jetzt, hoch=jetzt, soll=weit)
+                e.update(schritt="her", ab=self.mess[-1], seit=jetzt, hoch=jetzt, soll=weit, cmd=max(0.12, e["cmd"] - 0.02))
             else:
                 self._einmessen_fertig(jetzt)
             return
@@ -1262,20 +1498,22 @@ class Erkunder(dict):
             platz = (v[1] if len(v) > 1 else 9000) - (self.front if sinn > 0 else self.heck)
         lange = jetzt - e["seit"]
         if weit > 12 and not e.get("fuhr"):
-            e["fuhr"] = jetzt
+            e["fuhr"] = e["hoch"] = jetzt
             e.setdefault("ab_gas", e["cmd"])         # ab so viel Gas bewegt es sich
-        if weit >= soll or platz < 60 or lange > 6:
-            if abs(self.v_ist) > 40:
-                e["tempo"] = (e["cmd"], abs(self.v_ist))
+            e["nom"] = self.nom_weg - 12 * sinn      # im Stand zählt das Modell schon Weg, den es nicht gibt
+        nachlauf = abs(self.v_ist) * 0.25
+        if weit + nachlauf >= soll or platz - nachlauf < 60 or lange > 7:
             self._stopp()
             e.update(schritt="pause1" if e["schritt"] == "hin" else "pause2", seit=jetzt, halt=jetzt)
             return
-        # Tempo langsam steigern, bis es sich bewegt
-        if jetzt - e["hoch"] > 0.45 and abs(self.v_ist) < 70 and e["cmd"] < 0.45:
-            e["cmd"] += 0.03
-            e["hoch"] = jetzt
-        elif abs(self.v_ist) > 200:
-            e["cmd"] = max(0.08, e["cmd"] - 0.01)
+        # Gas langsam steigern, bis es rollt, danach ruhig lassen
+        if jetzt - e["hoch"] > (0.7 if e.get("fuhr") else 0.3):
+            if not e.get("fuhr") or abs(self.v_ist) < 60:
+                e["cmd"] = min(0.55, e["cmd"] + 0.02)
+                e["hoch"] = jetzt
+            elif abs(self.v_ist) > 330:
+                e["cmd"] = max(GAS_TOT + 0.02, e["cmd"] - 0.03)
+                e["hoch"] = jetzt
         self._fahren(sinn * e["cmd"], sinn * e["cmd"])
 
     def _einmessen_fertig(self, jetzt):
@@ -1295,17 +1533,13 @@ class Erkunder(dict):
         x = sum(w * math.sin(r) for w, r, _ in gut)
         y = sum(w * math.cos(r) for w, r, _ in gut)
         verdreht = math.degrees(math.atan2(x, y))
-        # Geschwindigkeit: wirklicher Weg zu geschätztem Weg
-        self.tot = 0.5 * e.get("ab_gas", 0.12)
+        # Tempo: wirklicher Weg zu geschätztem Weg. So kurz und langsam ist das ungenau, darum zählt es nur halb
         nom = sum(n for _, _, n in gut)
         if nom > 30:
-            self.fw, self.fw_sicher = min(8.0, max(0.15, sum(w for w, _, _ in gut) / nom)), True
-        ab = e.get("ab_gas", 0.12)
-        self.gas_ab = max(0.10, ab)
-        if "tempo" in e:
-            self.steil = min(15000.0, max(100.0, e["tempo"][1] / max(0.03, e["tempo"][0] - self.tot)))
+            self.fw, self.fw_sicher = min(4.0, max(0.25, 0.5 + 0.5 * sum(w for w, _, _ in gut) / nom)), True
+        self.gas_ab = max(0.10, e.get("ab_gas", 0.13))
         for sinn, zieht in e.get("zieht", {}).items():
-            self._schief_setzen(sinn, self.schief[sinn] - zieht / 1.1)
+            self._schief_setzen(sinn, self.schief[sinn] - 0.7 * zieht / LENK)
             self._protokoll(f"zieht {'vorwärts' if sinn > 0 else 'rückwärts'} {math.degrees(zieht):+.1f} Grad/s zur Seite, "
                             f"Geradeaus-Korrektur {self.schief[sinn] * 100:+.0f} %")
         # Punkte, die beim Fahren am gleichen Ort im Bild bleiben, gehören zum Fahrzeug
@@ -1318,16 +1552,15 @@ class Erkunder(dict):
         else:
             self._protokoll(f"eingemessen, LiDAR zeigt nach vorne ({verdreht:+.0f} Grad)")
         GEMESSEN.clear()
-        GEMESSEN.update(t=jetzt, eigen=self.eigen)
-        self._protokoll(f"Tempo bei 100 % etwa {self.fw * self.vmax / 1000:.1f} m/s, eigene Punkte {int((eigen > 0).sum())}")
+        GEMESSEN.update(t=jetzt, eigen=self.eigen, offset=self.g["konfig"]["lidar_offset"])
+        self._protokoll(f"fährt {self.fw * 100:.0f} % so schnell wie im Modell, eigene Punkte {int((eigen > 0).sum())}")
         self._karte_neu(3)
         self._phase("ruhe", jetzt, "misst den Startplatz")
 
     def _nah_neu(self):
         self.schon_drin = np.zeros((N, N), bool)     # Zellen, die in der Gesamtkarte sind
         self.nah_mm = np.full((N, N), 65535, np.uint16)          # je Zelle: Distanz der nächsten Messung
-        self.nah_ort = np.zeros((N, N, 2), np.uint8)             # und wo in der Zelle, 0 bis 250
-        self.fern = set()                            # Punkte der Gesamtkarte, die nur aus der Ferne gemessen sind
+        self.summe = np.zeros((N, N, 3), np.float32)             # je Zelle: Gewicht, Gewicht mal Ort in der Zelle (x und y, mm)
 
     def _karte_neu(self, ueberspringen):
         """Karte und Lage beginnen hier bei null."""
@@ -1378,7 +1611,7 @@ class Erkunder(dict):
         ok, text = self.antwort
         self.antwort = None
         self["nr"] += 1
-        self["eingefuegt"] += bool(ok)
+        self["eingefuegt"] = len(self.st.gesamtkarte.standorte)
         self._protokoll(text)
         self.standorte.append(achse(self.lage()))
         if self["nr"] >= self["max"]:
@@ -1419,17 +1652,27 @@ class Erkunder(dict):
             lage, treff, rest, _ = erg
             with self.st.lock:
                 self.K = ursprung(lage, roh)
-        self.karte.dazu(lage, p, normalen(p))
+        self.karte.dazu(lage, p, normalen(p), True)
         self.raster.eintragen(lage, p, 3)
-        punkte, nah = in_karte(lage, p), np.hypot(p[:, 0], p[:, 1]) < NAH_MM
-        self._merken(punkte[nah])
-        self.fern.update((float(a), float(b)) for a, b in punkte[~nah])
+        self._sammeln(lage, p, len(self.sammlung))
+        punkte = in_karte(lage, p)
+        self._merken(punkte)
         self._zur_gesamtkarte([(float(a), float(b)) for a, b in punkte] + self._fahrpunkte(),
                               {"x": float(lage[0]), "y": float(lage[1]), "winkel": -math.degrees(rund(lage[2])),
                                "ueberlappung": treff * 100, "rest_mm": rest})
         if len(karte.standorte) == 1:
             return True, "Startplatz gemessen"
         return True, f"Standort {len(self.standorte) + 1} eingefügt, Überlappung {treff * 100:.0f} %, Restfehler {rest:.0f} mm"
+
+    def _standort_unterwegs(self, lage):
+        """Alle paar Meter kommen die während der Fahrt gemessenen Wände als neuer Standort in die Gesamtkarte."""
+        c = achse(lage)
+        if not self.standorte or min(math.hypot(c[0] - a, c[1] - b) for a, b in self.standorte) < STANDORT_MM:
+            return
+        self._zur_gesamtkarte(self._fahrpunkte(), {"x": float(lage[0]), "y": float(lage[1]), "winkel": -math.degrees(rund(lage[2])),
+                                       "ueberlappung": self.guete[0] * 100, "rest_mm": self.guete[1]})
+        self.standorte.append(c)
+        self["eingefuegt"] = len(self.st.gesamtkarte.standorte)
 
     def _zur_gesamtkarte(self, punkte, standort=None):
         """Neuer Standort mit seinen Punkten, ohne standort nur weitere Punkte zum letzten."""
@@ -1450,15 +1693,12 @@ class Erkunder(dict):
         karte = self.st.gesamtkarte
         if not karte.standorte or not (fertig or len(karte.standorte) > 1):
             return ""
-        nummer = len(karte.standorte) - 1
-        alle = karte.punkte + [(x, y, nummer) for x, y in self._fahrpunkte()]
-        q = np.array([k[:2] for k in alle])
-        i, j = (np.clip(np.floor(q[:, k] / ZELLE).astype(int) + MITTE, 1, N - 2) for k in (0, 1))
-        bleibt = self._rasterwert(i, j) > -3          # rundum frei gesehen: Da ist nichts mehr, zum Beispiel eine Person
-        fern = np.array([k[:2] in self.fern for k in alle])      # aus der Ferne gemessen, inzwischen war es dort näher
-        bleibt &= ~(fern & np.max([self.schon_drin[np.clip(i + a, 0, N - 1), np.clip(j + b, 0, N - 1)]
-                                   for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0))
-        alle = [k for k, b in zip(alle, bleibt) if b]
+        q = np.array(self._endkarte()).reshape(-1, 2)
+        if len(q) < 20:
+            return ""
+        orte = np.array([(k["x"], k["y"]) for k in karte.standorte])
+        nummer = ((q[:, None, :] - orte[None]) ** 2).sum(axis=2).argmin(axis=1)          # jeder Punkt zum nächsten Standort
+        alle = [(float(x), float(y), int(k)) for (x, y), k in zip(q, nummer)]
         with karte.lock:
             karte.punkte = alle
             karte.version += 1
@@ -1510,9 +1750,10 @@ class Erkunder(dict):
             self.fehlplaene = 0
             self.ecken = daten
             if not heim:
-                self["text"] = f"fährt zu Standort {len(self.standorte) + 1}"
+                self["text"] = "fährt und misst"
             self._naechste_ecke(jetzt)
         elif art == "hier":                          # die Lücke ist von hier aus sichtbar, nochmals messen
+            self.versuche.append(self.ziel["luecke"])
             self._phase("ruhe", jetzt)
         elif art == "fertig":
             self._heim(daten, jetzt)
@@ -1532,24 +1773,27 @@ class Erkunder(dict):
         if jetzt - self.seit > 2.5:
             self._phase("planen", jetzt)
 
-    # Beim Fahren sieht der LiDAR Wände, an denen es nicht anhält. Je Zelle bleibt die Messung aus der kürzesten Distanz. Was
-    # in der Gesamtkarte noch fehlt, kommt so dazu, ohne dass es für eine schon gesehene Wand nochmals hinfahren muss.
+    # Der LiDAR misst jede Wand viele Male. In jeder Zelle von 5 cm wird daraus ein Mittelwert, nahe Messungen zählen mehr. So ist
+    # die Gesamtkarte genauer als eine einzelne Umdrehung, und es muss nicht bei jeder Wand anhalten.
 
-    def _unterwegs(self, lage, p):
+    def _sammeln(self, lage, p, mal=1):
         d = np.hypot(p[:, 0], p[:, 1])
-        p, d = p[d < NAH_MM], d[d < NAH_MM]
+        p, d = p[d < FERN_MM], d[d < FERN_MM]
         if not len(p):
             return
-        o = np.argsort(-d)                           # bei gleicher Zelle gilt die letzte, also die nächste Messung
-        q, d = in_karte(lage, p[o]) / ZELLE, d[o]
+        q = in_karte(lage, p) / ZELLE
         z = np.floor(q).astype(int)
         i, j = z[:, 0] + MITTE, z[:, 1] + MITTE
         ok = (i > 0) & (j > 0) & (i < N - 1) & (j < N - 1)
-        i, j, d, rest = i[ok], j[ok], d[ok], ((q - z)[ok] * 250).astype(np.uint8)
-        ok = d < self.nah_mm[i, j]
-        i, j = i[ok], j[ok]
-        self.nah_mm[i, j] = d[ok]
-        self.nah_ort[i, j] = rest[ok]
+        i, j, d, rest = i[ok], j[ok], d[ok], (q - z)[ok] * ZELLE
+        g = mal * 1000.0 / (81.0 + (0.006 * d) ** 2)
+        np.add.at(self.summe, (i, j), np.column_stack((g, g * rest[:, 0], g * rest[:, 1])).astype(np.float32))
+        np.minimum.at(self.nah_mm, (i, j), d.astype(np.uint16))
+
+    def _mittel(self, i, j):
+        """Mittlere Wandpunkte dieser Zellen in der Karte."""
+        k = self.summe[i, j].astype(float)
+        return np.column_stack(((i - MITTE) * ZELLE + k[:, 1] / k[:, 0], (j - MITTE) * ZELLE + k[:, 2] / k[:, 0]))
 
     def _fahrpunkte(self):
         """Wandpunkte aus der Fahrt, die in der Gesamtkarte noch fehlen, als [(x, y)] in Karte."""
@@ -1559,16 +1803,37 @@ class Erkunder(dict):
         i, j = i + a, j + c
         ok = self.raster.w[i, j] >= BELEGT           # Personen sind inzwischen weg, Streupunkte hinter Kanten nie fest
         i, j = i[ok], j[ok]
-        rest = self.nah_ort[i, j] / 250.0
-        q = np.column_stack(((i - MITTE + rest[:, 0]) * ZELLE, (j - MITTE + rest[:, 1]) * ZELLE))
         self.schon_drin[i, j] = True
-        return [(float(x), float(y)) for x, y in q]
+        return [(float(x), float(y)) for x, y in self._mittel(i, j)]
 
-    def _rasterwert(self, i, j):
-        """Höchster Wert der Zelle und ihrer Nachbarn: hoch heisst Wand, negativ heisst rundum frei gesehen."""
+    def _endkarte(self):
+        """Alle Wandpunkte der Fahrt, höchstens einer je Zelle: [(x, y)]. Was inzwischen weg ist und Streupunkte fehlen."""
+        a, b, c, d = self.raster.box
+        a, b, c, d = max(1, a - 60), min(N - 1, b + 60), max(1, c - 60), min(N - 1, d + 60)
+        g = self.summe[a:b, c:d, 0]
+        w = self.raster.w[a:b, c:d]
+        stark = np.max([np.roll(np.roll(g, x, 0), y, 1) for x in (-1, 0, 1) for y in (-1, 0, 1)], axis=0)
+        # Fest gesehen, oder wenigstens an einem Standort gemessen und seither nicht frei. Schwache Zellen neben starken sind ferne
+        # Messungen der gleichen Wand, die etwas danebenliegen
+        da = (g > 0) & (g > 0.12 * stark) & ((w >= BELEGT) | ((g > 25) & (w > -3)))
+        i, j = np.nonzero(da)
         if not len(i):
-            return np.zeros(0)
-        return np.max([self.raster.w[i + a, j + b] for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0)
+            return []
+        q, g = self._mittel(i + a, j + c), g[i, j].astype(float)
+        # Liegt eine Wand genau auf der Grenze zweier Zellen, gibt es zwei Punkte dicht nebeneinander: zusammenlegen
+        platz = {k: n for n, k in enumerate(zip(i.tolist(), j.tolist()))}
+        weg = np.zeros(len(q), bool)
+        for n in np.argsort(-g).tolist():
+            if weg[n]:
+                continue
+            x, y = int(i[n]), int(j[n])
+            for k in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                m = platz.get(k)
+                if m is not None and not weg[m] and m != n and math.hypot(q[m, 0] - q[n, 0], q[m, 1] - q[n, 1]) < 28:
+                    q[n] = (q[n] * g[n] + q[m] * g[m]) / (g[n] + g[m])
+                    g[n] += g[m]
+                    weg[m] = True
+        return [(float(x), float(y)) for x, y in q[~weg]]
 
     def _merken(self, punkte):
         """Diese Stellen sind in der Gesamtkarte, samt den Zellen rundum."""
@@ -1586,7 +1851,7 @@ class Erkunder(dict):
         offen_gesamt = None
         self.zu_weit = False
         for hart in HART:
-            w = Wege(self.raster, c, sicht, hart)
+            w = Wege(self.raster, c, sicht, hart, lage[2], self.bekannt)
             if w.leer or w.wert is None:
                 continue
             if heim:
@@ -1597,13 +1862,16 @@ class Erkunder(dict):
                 if ziel:
                     weg = w.weg(ziel)
                     if weg:
-                        self.ziel = {"heim": True}
+                        self.ziel, self.weg_hart = {"heim": True}, hart
                         return "weg", self._kurz(weg, c)
                 continue
             erg, offen = self._ziel_waehlen(w, c, lage[2])
             offen_gesamt = offen if offen_gesamt is None else min(offen, offen_gesamt)
             if erg:
-                return erg
+                self.ziel, self.offen, self.weg_hart = erg["ziel"], erg["offen"], hart
+                if erg["art"] == "weg":
+                    self._protokoll(erg["text"])
+                return erg["art"], erg.get("weg")
         if heim or offen_gesamt is None:
             return "nichts", None
         self.offen = offen_gesamt
@@ -1617,6 +1885,22 @@ class Erkunder(dict):
         if self.zu_weit:
             text += f", weiter als {self.reichweite / 1000:.0f} m vom Start fährt es nicht (Einstellung)"
         return "fertig", text + f", {flaeche:.0f} m² Boden"
+
+    def _a_flug(self):
+        """Planung während der Fahrt, mit bequemem Abstand. {"art": "fertig"}: Von hier aus gibt es nichts mehr zu holen."""
+        lage = self.lage()
+        c, p = achse(lage), self.pts
+        w = Wege(self.raster, c, in_karte(lage, p[np.hypot(p[:, 0], p[:, 1]) < 3000]), HART[0], lage[2], self.bekannt)
+        if w.leer or w.wert is None:
+            return None
+        if self["modus"] != "erkunden":
+            ziel = self._heimziel(w)
+            weg = ziel and w.weg(ziel)
+            return {"art": "weg", "ziel": {"heim": True}, "weg": self._kurz(weg, c)} if weg else None
+        erg, _ = self._ziel_waehlen(w, c, lage[2], True)
+        if erg is None:
+            return {"art": "fertig"}
+        return erg if erg["art"] == "weg" else None
 
     def _heimziel(self, w):
         """Achse am Startpunkt, sonst die nächste erreichbare Zelle bis 25 cm daneben."""
@@ -1636,16 +1920,16 @@ class Erkunder(dict):
         """Sehr kurze Teilstücke weglassen, ausser dem letzten."""
         aus, vorher = [], c
         for i, e in enumerate(ecken):
-            if i < len(ecken) - 1 and math.hypot(e[0] - vorher[0], e[1] - vorher[1]) < 90:
+            if i < len(ecken) - 1 and math.hypot(e[0] - vorher[0], e[1] - vorher[1]) < (90 if i else 60):
                 continue
             aus.append(e)
             vorher = e
         return aus
 
     @staticmethod
-    def _blickplatz(w, g, x, y, kosten):
-        """Nächster Platz, von dem aus man das meiste von der unbekannten Stelle hinter der Lücke g sieht.
-        Gibt (Ort, Fahrkosten) zurück oder None. Sonst rückt es nur wenig vor und schaut knapp um die Ecke."""
+    def _blickplatz(w, g, x, y, kosten, c, blick):
+        """Nächster Platz, von dem aus man das meiste von der unbekannten Stelle hinter der Lücke g sieht. Gibt (Ort, unbekannte
+        Stellen, wie viele davon man sieht) zurück oder None. Sonst rückt es nur wenig vor und schaut knapp um die Ecke."""
         maske = np.zeros((w.ni, w.nj), bool)
         z = np.column_stack(w.zellen(g[:, 0], g[:, 1]))
         maske[z[:, 0], z[:, 1]] = True
@@ -1668,16 +1952,47 @@ class Erkunder(dict):
         if zahl.max() < 3:
             return None
         gut = np.flatnonzero(zahl >= 0.7 * zahl.max())
-        k = gut[0]                                   # der nächste Platz
-        if breite(g) >= OFFEN_MM:                    # offener Gang oder Raum: gleich bis zur Grenze fahren statt in kleinen Schritten
-            nah = gut[weit[i[gut]] > 500]
-            k = nah[weit[i[nah]].argmin()] if len(nah) else k
-        k = int(i[k])
-        return (float(x[k]), float(y[k])), float(kosten[k])
+        nah = gut[weit[i[gut]] > 500] if breite(g) >= OFFEN_MM else gut[:0]
+        # Liegt es ungefähr geradeaus, nimmt es einen Platz, für den es kaum lenken muss und an dem rundum Luft ist
+        j = i[nah] if len(nah) else i[gut]
+        dx, dy = x[j] - c[0], y[j] - c[1]
+        vor, quer = dx * math.sin(blick) + dy * math.cos(blick), np.abs(dx * math.cos(blick) - dy * math.sin(blick))
+        ruhig = 0.8 * np.where(vor > 1.4 * quer, quer, 0.0) + 300 * (w.preis(x[j], y[j]) > 1)
+        if len(nah):                                 # offener Gang oder Raum: gleich bis zur Grenze fahren statt in kleinen Schritten
+            k = nah[(weit[j] + ruhig).argmin()]
+        else:                                        # sonst der nächste Platz
+            k = gut[(kosten[j] + ruhig).argmin()]
+        k, zahl = int(i[k]), int(zahl[k])
+        return (float(x[k]), float(y[k])), (ux, uy), zahl
 
-    def _ziel_waehlen(self, w, c, blick):
+    def _mitnehmen(self, w, c, folge):
+        """Liegen mehrere offene Stellen hintereinander, fährt es gleich bis zur letzten, wenn es an den anderen vorbeikommt und
+        dabei hineinsieht. So fährt es einen Gang in einem Zug ab, statt jede Nische einzeln anzusteuern."""
+        for n in range(min(len(folge), 6) - 1, 0, -1):
+            weg = w.weg(folge[n]["ort"])
+            if not weg:
+                continue
+            x, y = [], []
+            for a, b in zip([c] + weg, weg):
+                t = np.arange(0.0, 1.0, 250.0 / max(250.0, math.hypot(b[0] - a[0], b[1] - a[1])))
+                x.append(a[0] + (b[0] - a[0]) * t)
+                y.append(a[1] + (b[1] - a[1]) * t)
+            x, y = np.concatenate(x)[:60], np.concatenate(y)[:60]
+            alle = True
+            for k in folge[:n]:
+                sieht, d = w.sieht(x, y, *k["u"], 40.0)
+                if (sieht & (d < 2800)).any(axis=0).sum() < 0.85 * k["zahl"]:
+                    alle = False
+                    break
+            if alle:
+                return folge[n:]
+        return folge
+
+    def _ziel_waehlen(self, w, c, blick, flug=False):
         """Plant einen Rundweg über alle offenen Stellen bis zurück zum Start und fährt die erste an. Schmale Stellen, die einen
-        grossen Umweg brauchen, lässt es weg. Gibt (Antwort oder None, Anzahl weggelassener Stellen) zurück."""
+        grossen Umweg brauchen, lässt es weg. flug: während der Fahrt, dann merkt es sich nichts und wendet nur ungern.
+        Gibt (Antwort oder None, Anzahl weggelassener Stellen) zurück."""
+        erledigt = list(self.erledigt) if flug else self.erledigt
         x, y, kosten = w.erreichbar()
         if not len(x):
             return None, 0
@@ -1685,36 +2000,37 @@ class Erkunder(dict):
         for g in w.luecken():
             m = g.mean(axis=0)
             if math.hypot(*m) > self.reichweite:
-                self.zu_weit |= breite(g) >= OFFEN_MM
+                self.zu_weit |= breite(g) >= OFFEN_MM and not flug
                 continue
-            g = g[[all(math.hypot(q[0] - a, q[1] - b) > r for a, b, r in self.erledigt) for q in g]]
+            g = g[[all(math.hypot(q[0] - a, q[1] - b) > r for a, b, r in erledigt) for q in g]]
             if breite(g) < LUECKE_MM:                # schon aufgegeben, ist aber immer noch unbekannt
                 offen += 1
                 continue
             m = g.mean(axis=0)
             schon = sum(math.hypot(m[0] - a, m[1] - b) < 350 for a, b in self.versuche)
             if schon >= 2:                           # zweimal hingefahren und immer noch unbekannt: aufgeben
-                self.erledigt.append((float(m[0]), float(m[1]), 400.0))
+                erledigt.append((float(m[0]), float(m[1]), 400.0))
                 offen += 1
                 continue
-            platz = self._blickplatz(w, g, x, y, kosten)
+            platz = self._blickplatz(w, g, x, y, kosten, c, blick)
             kette = w.kette(platz[0]) if platz else None
             if not kette:
                 offen += 1
                 continue
-            kand.append({"ort": platz[0], "m": (float(m[0]), float(m[1])), "breit": breite(g), "kette": kette})
+            kand.append({"ort": platz[0], "m": (float(m[0]), float(m[1])), "breit": breite(g), "kette": kette, "rand": g,
+                         "u": platz[1], "zahl": platz[2]})
             if len(kand) >= 8:
                 break
         if not kand:
             return None, offen
         heim = w.kette((0.0, float(ACHSE_MM))) if self.g["konfig"]["erkunden_zurueck"] else None
         while True:
-            weg, folge = self._rundweg(kand, heim, c, blick)
+            weg, folge = self._rundweg(kand, heim, c, blick, flug)
             # Lohnt sich jede Stelle? Umweg gegen Breite
             schlecht, wahl = 0.0, None
             for k in kand:
                 if k["breit"] < OFFEN_MM:
-                    ohne = self._rundweg([q for q in kand if q is not k], heim, c, blick)[0]
+                    ohne = self._rundweg([q for q in kand if q is not k], heim, c, blick, flug)[0]
                     zuviel = weg - ohne - max(UMWEG_FREI_MM, UMWEG * k["breit"])
                     if zuviel > schlecht:
                         schlecht, wahl = zuviel, k
@@ -1724,28 +2040,25 @@ class Erkunder(dict):
             offen += 1
             if not kand:
                 return None, offen
-        self.offen = len(kand)
-        ziel = folge[0]
+        ziel = self._mitnehmen(w, c, folge)[0]
         ort, m = ziel["ort"], ziel["m"]
-        weit = math.hypot(ort[0] - c[0], ort[1] - c[1])
-        self.versuche.append(m)
-        self.ziel = {"ort": ort, "luecke": m}
-        if weit < 160:
+        antwort = {"ziel": {"ort": ort, "luecke": m, "rand": ziel["rand"]}, "offen": len(kand)}
+        if math.hypot(ort[0] - c[0], ort[1] - c[1]) < 160:
             letzter = self.standorte[-1] if self.standorte else (1e9, 1e9)
-            if math.hypot(c[0] - letzter[0], c[1] - letzter[1]) < 160:   # hier wurde gerade gemessen: nichts zu holen
-                self.erledigt.append((m[0], m[1], 450.0))
-                return self._ziel_waehlen(w, c, blick)
-            return ("hier", None), offen
+            if flug or math.hypot(c[0] - letzter[0], c[1] - letzter[1]) < 160:   # hier wurde gerade gemessen: nichts zu holen
+                erledigt.append((m[0], m[1], 450.0))
+                return (None, offen) if flug else self._ziel_waehlen(w, c, blick)
+            return dict(antwort, art="hier"), offen
         weg = w.weg(ort)
         if not weg:
-            self.erledigt.append((m[0], m[1], 300.0))
-            return self._ziel_waehlen(w, c, blick)
-        self._protokoll(f"nächste Lücke {m[0] / 1000:.1f} / {m[1] / 1000:.1f} m, {ziel['breit'] / 1000:.1f} m breit, "
-                        f"fährt {sum(self._laengen(c, weg)) / 1000:.1f} m, noch {len(kand)} offene Stellen")
-        return ("weg", self._kurz(weg, c)), offen
+            erledigt.append((m[0], m[1], 300.0))
+            return (None, offen) if flug else self._ziel_waehlen(w, c, blick)
+        return dict(antwort, art="weg", weg=self._kurz(weg, c),
+                    text=f"nächste Lücke {m[0] / 1000:.1f} / {m[1] / 1000:.1f} m, {ziel['breit'] / 1000:.1f} m breit, "
+                         f"fährt {sum(self._laengen(c, weg)) / 1000:.1f} m, noch {len(kand)} offene Stellen"), offen
 
     @staticmethod
-    def _rundweg(kand, heim, c, blick):
+    def _rundweg(kand, heim, c, blick, flug=False):
         """Kürzester Weg über alle Kandidaten und zurück zum Start: (Länge in mm mit Halten, Reihenfolge)."""
         n = len(kand)
         if not n:
@@ -1755,7 +2068,7 @@ class Erkunder(dict):
         for k in kand:
             x, y = k["ort"][0] - c[0], k["ort"][1] - c[1]
             dreh = abs(rund(math.atan2(x, y) - blick)) if math.hypot(x, y) > 100 else 0.0
-            ab.append(k["kette"][1][k["kette"][0][-1]] + 500 * dreh / math.pi)
+            ab.append(k["kette"][1][k["kette"][0][-1]] + 500 * dreh / math.pi + (HALT_KOSTET_MM if flug and dreh > FLUG_DREH else 0))
         zw = [[Wege.abstand(a, b) if a is not b else 0.0 for b in ketten] for a in ketten]
         ende = [Wege.abstand(a, heim) if heim else 0.0 for a in ketten]
         stand = {(1 << i, i): (ab[i] + HALT_KOSTET_MM, None) for i in range(n)}
@@ -1797,17 +2110,45 @@ class Erkunder(dict):
         z = self.ecken[0]
         self.ab = c
         self.dreh_versuche = 0
-        self._drehen_auf(math.atan2(z[0] - c[0], z[1] - c[1]), jetzt)
+        ziel = math.atan2(z[0] - c[0], z[1] - c[1])
+        self.sinn = self._fahrtrichtung(ziel, c)
+        self._drehen_auf(ziel if self.sinn > 0 else ziel + math.pi, jetzt)
+
+    def _fahrtrichtung(self, ziel, c):
+        """1: vorwärts, wenn nötig wendet es dafür. -1: rückwärts, wenn zum Wenden der Platz fehlt oder es sich nicht lohnt."""
+        fehler = rund(ziel - self.lage()[2])
+        if abs(fehler) < RUECK_AB or abs(rund(fehler + math.pi)) > RUECK_WINKEL or self.rang or self.frei_hinten < 150:
+            return 1
+        self.wende_ab = c
+        if self["modus"] != "erkunden" and sum(self._laengen(c, self.ecken)) < RUECK_MM:
+            return -1
+        return 1 if self.drehung_frei(fehler) or self.drehung_frei(fehler - math.copysign(2 * math.pi, fehler)) else -1
 
     def _drehen_auf(self, ziel, jetzt, danach="fahren"):
         self.dreh = {"ziel": ziel, "danach": danach, "n": 0, "steif": 0}
         self._phase("drehpause", jetzt)
         self.seit = jetzt - DREH_PAUSE_S             # steht schon still
 
+    def _platz_zum_rollen(self, fehler):
+        """Ist vorne (rückwärts: hinten) so viel Platz, dass es mit diesem Richtungsfehler losfahren und unterwegs einlenken kann?"""
+        p, r = self.pts, self.sinn
+        d, w = np.hypot(p[:, 0], p[:, 1] - ACHSE_MM), np.arctan2(r * p[:, 0], r * (p[:, 1] - ACHSE_MM))
+        nah = (d < 750) & (np.abs(w) < abs(fehler) + math.radians(50))
+        return (self.frei_vor if r > 0 else self.frei_hinten) > 700 and int(nah.sum()) < 2
+
     def _p_drehpause(self, dt, jetzt):
-        """Im Stillstand: Was hat die Drehung gebracht, braucht es noch eine?"""
+        """Nach einer Drehung: Was hat sie gebracht, braucht es noch eine? Beim Losfahren genügt es ungefähr, den Rest lenkt es aus."""
         self._stopp()
         u = self.dreh
+        if "ab" in u and u["danach"] == "fahren" and not self.rang and self.mess and jetzt - self.seit >= 0.10:
+            # Dreht noch aus: Schaut es danach ungefähr in die richtige Richtung, fährt es gleich los, ohne stehen zu bleiben
+            om = self.om_n * self.fd
+            fehler = rund(u["ziel"] - self.lage()[2] - om * 0.16)
+            if (abs(om) < 0.9 and abs(self.om_ist) < 1.2 and abs(fehler) < DREH_ROLLEND and self.guete[0] > 0.6 and self.fehl == 0
+                    and self._platz_zum_rollen(fehler)):
+                self._dreh_lernen(u, self.mess[-1][1], jetzt)
+                self._losfahren(jetzt)
+                return
         if jetzt - self.seit < DREH_PAUSE_S or not self._steht() or not self.mess or self.mess[-1][0] < self.seit + 0.12:
             if jetzt - self.seit > 4:
                 self._phase("planen", jetzt)
@@ -1815,55 +2156,23 @@ class Erkunder(dict):
         if not self.sicher and jetzt - self.seit < 2.0:
             return
         lage = self.mess[-1][1]
-        if "ab" in u:                                # Ergebnis des letzten Drehimpulses auswerten
-            wirklich, nominell = lage[2] - u["ab"], self.nom_dreh - u["nom"]
-            if abs(nominell) > 0.1:
-                f = wirklich / nominell
-                if f < -0.3 and abs(wirklich) > 0.15:
-                    self.gespiegelt += 1             # einmal kann auch ein Ruck am LiDAR sein
-                    if self.gespiegelt >= 2:
-                        self.beenden("Erkundung abgebrochen: Das LiDAR-Bild ist gespiegelt. Bitte in den Einstellungen unter LiDAR "
-                                     "die Drehrichtung umstellen.")
-                        return
-                elif abs(wirklich) < 0.02 and abs(nominell) * self.fd > 0.1:
-                    u["steif"] += 1
-                    self.anlauf += 1
-                    if not self.dreh_gut:            # noch nie gedreht: Kraft steigern, bis es geht
-                        self.dreh_cmd = min(0.85, self.dreh_cmd + 0.09)
-                    elif u["steif"] == 1:            # ging schon: einmal etwas mehr, dann steht es wohl an
-                        self.dreh_cmd = min(0.85, self.dreh_gut + 0.08)
-                    else:
-                        sinn = 1 if nominell > 0 else -1
-                        self.raster.dreh_kontakt(lage, self.front, sinn)
-                        self.dreh_cmd = self.dreh_gut
-                        self.dreh_block += 1
-                        if self.dreh_block >= 2:     # auch anderswo nicht: eher Teppich als Hindernis
-                            self.dreh_gut, self.dreh_block = 0.0, 0
-                        self._ausweichen(jetzt, "Drehen blockiert")
-                        return
-                else:
-                    self.gespiegelt = self.anlauf = 0
-                    erwartet = abs(nominell) * self.fd
-                    f = min(12.0, max(0.10, f))
-                    self.fd = f if not self.fd_sicher else 0.5 * self.fd + 0.5 * f
-                    self.fd_sicher = True
-                    dauer = max(0.1, u.get("dauer", 0.5) - 0.1)
-                    if abs(wirklich) < 0.12 and abs(wirklich) < 0.5 * erwartet:
-                        self.dreh_cmd = min(0.85, self.dreh_cmd + 0.05)      # dreht nur mühsam
-                    elif abs(wirklich) / dauer > 2.4:
-                        self.dreh_cmd = max(0.14, self.dreh_cmd * 0.8)       # dreht viel zu schnell
-                    if abs(wirklich) > 0.06:
-                        self.dreh_gut, self.dreh_block = self.dreh_cmd, 0
-                    if abs(wirklich) > 0.1:
-                        u["steif"] = 0
-            del u["ab"]
+        if "ab" in u and not self._dreh_lernen(u, lage, jetzt, True):
+            return
         fehler = rund(u["ziel"] - lage[2])
         u["n"] += 1
         # Nach mehreren Versuchen reicht es ungefähr, beim Fahren lenkt es den Rest aus
         genug = DREH_TOLERANZ * (1.0 if u["n"] <= 3 else 1.5 if u["n"] <= 6 else 2.3) * (0.6 if u["danach"] == "rangieren" else 1.0)
+        if u["danach"] == "fahren" and not self.rang:
+            if self._platz_zum_rollen(fehler):
+                genug = max(genug, DREH_ROLLEND)
+            elif abs(fehler) < DREH_ROLLEND and not self.drehung_frei(fehler):
+                genug = DREH_ROLLEND                 # im Rohr: beim Fahren sachte einlenken
         if abs(fehler) < genug or u["n"] > 14:
-            if u["danach"] == "fahren" and abs(fehler) > DREH_NEU:
-                self._ausweichen(jetzt, "Drehen gelingt nicht")
+            if u["danach"] == "fahren":
+                if abs(fehler) > DREH_NEU:
+                    self._ausweichen(jetzt, "Drehen gelingt nicht")
+                    return
+                self._losfahren(jetzt)
                 return
             self._phase(u["danach"], jetzt)
             self._anfahren(jetzt)
@@ -1886,32 +2195,108 @@ class Erkunder(dict):
             else:
                 self._ausweichen(jetzt, "zu eng zum Drehen")
                 return
-        u.update(ab=lage[2], nom=self.nom_dreh, rest=fehler, seit=jetzt)
+        u.update(ab=lage[2], nom=self.nom_dreh, rest=fehler, seit=jetzt, soll=0.0, bewegt=None)
         self._phase("drehen", jetzt)
 
+    def _losfahren(self, jetzt):
+        self._phase("fahren", jetzt)
+        self._anfahren(jetzt)
+        self.richtung = {"ab": None, "s": 0.0, "c": 0.0, "weg": 0.0} if self.richtung is None else dict(self.richtung, ab=None)
+
+    def _dreh_lernen(self, u, lage, jetzt, steht=False):
+        """Ergebnis des letzten Drehimpulses auswerten. False: Es geht anders weiter, die Phase ist schon gewechselt."""
+        wirklich, nominell = lage[2] - u.pop("ab"), self.nom_dreh - u["nom"]
+        if abs(nominell) <= 0.1:
+            return True
+        f = wirklich / nominell
+        if f < -0.3 and abs(wirklich) > 0.15:
+            self.gespiegelt += 1                     # einmal kann auch ein Ruck am LiDAR sein
+            if self.gespiegelt >= 2:
+                self.beenden("Erkundung abgebrochen: Das LiDAR-Bild ist gespiegelt. Bitte in den Einstellungen unter LiDAR "
+                             "die Drehrichtung umstellen.")
+                return False
+        elif abs(wirklich) < 0.02 and abs(nominell) * self.fd > 0.1:
+            u["steif"] += 1
+            if self.dreh_geht and u["steif"] >= 2:   # ging schon einmal: Hier steht es wohl an
+                self.raster.dreh_kontakt(lage, self.front, 1 if nominell > 0 else -1)
+                self.dreh_block += 1
+                if self.dreh_block >= 2:             # auch anderswo nicht: eher Teppich als Hindernis
+                    self.dreh_geht, self.dreh_block = False, 0
+                self._ausweichen(jetzt, "Drehen blockiert")
+                return False
+        else:
+            self.gespiegelt = 0
+            f = min(12.0, max(0.08, f))
+            self.fd = f if not self.fd_sicher else 0.6 * self.fd + 0.4 * f
+            self.fd_sicher = True
+            if abs(wirklich) > 0.06:
+                self.dreh_geht, self.dreh_block = True, 0
+            if abs(wirklich) > 0.1:
+                u["steif"] = 0
+            if steht and u.get("om_ende") and abs(wirklich) > 0.3:           # wie weit drehte es nach dem Stopp noch?
+                nach = (lage[2] - u["w_ende"]) / u["om_ende"]
+                self.auslauf_s += 0.3 * (min(0.6, max(0.05, nach)) - self.auslauf_s)
+        return True
+
     def _p_drehen(self, dt, jetzt):
-        """Ein Drehimpuls. Endet, wenn die Drehung laut Schätzung reicht, beim ersten Mal nach kurzer Zeit."""
+        """Dreht auf der Stelle mit geregelter Drehrate. Gegen Schluss langsamer, und so früh auf null, dass es am Ziel ausläuft."""
         u = self.dreh
-        gedreht = self.lage()[2] - u["ab"]
-        rest = u["rest"] - gedreht
+        w = self.lage()[2]
+        rest = u["rest"] - (w - u["ab"])
         dauer = jetzt - u["seit"]
-        laenge = 2.5 if self.fd_sicher else min(0.8, 0.20 + 0.07 * self.anlauf)
         sinn = 1 if u["rest"] > 0 else -1
-        nachlauf = abs(self.om_ist) * 0.03
-        u["dauer"] = dauer
-        if dauer > 0.6 and abs(self.om_ist) < 0.06 and self.mess and self.mess[-1][0] > u["seit"] + 0.45:
-            self._stopp()                            # dreht nicht: nicht weiter drücken
+        ist = max(abs(self.om_n * self.fd), abs(self.om_ist) if dauer > 0.5 else 0.0)
+        if u["bewegt"] is None and self.mess and self.mess[-1][0] > u["seit"] + 0.1 and (self.mess[-1][1][2] - u["ab"]) * sinn > 0.05:
+            u["bewegt"] = jetzt
+            if self.gas_dreh > self.dreh_ab:
+                self.dreh_ab = min(0.6, self.gas_dreh)
+        if u["bewegt"] is None and dauer > 2.2:
+            self._stopp()                            # dreht nicht, auch nicht mit viel Gas: nicht weiter drücken
+            self.dreh_ab = min(0.6, self.dreh_ab + 0.1)
             self._phase("drehpause", jetzt)
             return
-        if rest * sinn <= 0.03 + nachlauf or dauer > laenge or not self.drehung_frei(0.14 * sinn):
+        if rest * sinn <= 0.02 + ist * self.auslauf_s or dauer > 9 or not self.drehung_frei(0.14 * sinn):
+            u["om_ende"], u["w_ende"] = sinn * max(0.2, ist), w
             self._stopp()
             self._phase("drehpause", jetzt)
             return
-        self._fahren(sinn * self.dreh_cmd, -sinn * self.dreh_cmd)
+        ziel = min(DREH_SCHNELL if self.fd_sicher else DREH_LANGSAM, max(DREH_LANGSAM, 1.6 * (rest * sinn - 0.15)))
+        u["soll"] = min(ziel, max(u["soll"], 0.4) + 3.5 * dt) if ziel > u["soll"] else max(ziel, u["soll"] - 5.0 * dt)
+        if u["bewegt"] is None:                      # losdrehen braucht mehr Kraft als weiterdrehen
+            self.gas_dreh = min(0.65, max(self.dreh_ab, DREH_TOT + self.dreh_i) + 0.16 * max(0.0, dauer - 0.45))
+        else:
+            if jetzt - u["bewegt"] > 0.25:
+                self.dreh_i = min(0.45, max(-0.3, self.dreh_i + 0.10 * (u["soll"] - self.om_ist * sinn) * dt))
+            self.gas_dreh = min(0.65, max(0.08, DREH_TOT + u["soll"] / (DREH_STEIL * min(2.5, max(0.3, self.fd))) + self.dreh_i))
+        self._fahren(sinn * self.gas_dreh, -sinn * self.gas_dreh)
+
+    def _knick(self, i):
+        """Richtungswechsel (rad) an der Ecke i des geplanten Wegs."""
+        a, z, n = self.ecken[i - 1] if i else self.ab, self.ecken[i], self.ecken[i + 1]
+        return abs(rund(math.atan2(n[0] - z[0], n[1] - z[1]) - math.atan2(z[0] - a[0], z[1] - a[1])))
+
+    def _rollt_durch(self, i, lage):
+        """Fährt es an der Ecke i ohne Halt weiter? Kleine Knicke immer, grössere als Bogen, wenn rundum genug Platz ist."""
+        if self.rang or i + 1 >= len(self.ecken):
+            return False
+        knick = self._knick(i)
+        if knick < DREH_FLUESSIG:
+            return True
+        if knick > DREH_BOGEN or i or self.sinn < 0:
+            return False
+        z = self.ecken[0]
+        c, q = math.cos(lage[2]), math.sin(lage[2])
+        x, y = (z[0] - lage[0]) * c - (z[1] - lage[1]) * q, (z[0] - lage[0]) * q + (z[1] - lage[1]) * c
+        return int((np.hypot(self.pts[:, 0] - x, self.pts[:, 1] - y) < BOGEN_FREI_MM).sum()) < 2
 
     def _p_fahren(self, dt, jetzt):
+        """Dem Weg nach: Es peilt immer einen Punkt ein Stück weiter vorne auf der Linie an, je schneller, desto weiter. Kleine
+        Knicke und Bögen fährt es ohne Halt, das Tempo passt es dem Platz und den Kurven an."""
         lage = self.lage()
         c = achse(lage)
+        if self._vorausplanen(c, lage, jetzt):       # neu entschieden: anhalten und wenden
+            return
+        r = self.sinn
         while True:
             if not self.ecken:
                 self._angekommen(jetzt)
@@ -1921,49 +2306,189 @@ class Erkunder(dict):
             l = math.hypot(dx, dy) or 1.0
             entlang = ((c[0] - self.ab[0]) * dx + (c[1] - self.ab[1]) * dy) / l
             rest = l - entlang
+            durch = self._rollt_durch(0, lage)
+            if durch:
+                n = self.ecken[1]
+                if rest >= 30 and (c[0] - z[0]) * (n[0] - z[0]) + (c[1] - z[1]) * (n[1] - z[1]) <= 0:
+                    break
+                self.ab = self.ecken.pop(0)          # auf dem nächsten Stück, ohne Halt
+                continue
             if rest >= 30 and math.hypot(z[0] - c[0], z[1] - c[1]) >= 40:
                 break
             self.ecken.pop(0)
-            n = self.ecken[0] if self.ecken else None
-            if n and not self.rang and abs(rund(math.atan2(n[0] - c[0], n[1] - c[1]) - lage[2])) < DREH_FLUESSIG:
-                self.ab = c                          # kleiner Knick: ohne Halt weiter
-                continue
             self._stopp()
             self._naechste_ecke(jetzt)
             return
-        # Auf der Linie bleiben: einen Punkt weiter vorne anpeilen, je schneller, desto weiter
-        t = min(l, entlang + 320 + 0.5 * abs(self.v_ist))
-        px, py = self.ab[0] + dx * t / l, self.ab[1] + dy * t / l
-        fehler = rund(math.atan2(px - c[0], py - c[1]) - lage[2]) if rest > 80 else 0.0
-        if abs(fehler) > DREH_NEU:
+        # Der Punkt voraus und der Weg bis zum nächsten Halt. Viel Platz: weiter vorne anpeilen, das fährt ruhiger
+        frei_rundum = self.weit_frei and r > 0
+        voraus, bremsweg, (px, py) = entlang + (420 if frei_rundum else 300) + 0.7 * abs(self.v_ist), rest, z
+        if voraus <= l:
+            px, py = self.ab[0] + dx * voraus / l, self.ab[1] + dy * voraus / l
+        voraus -= l
+        for i in range(len(self.ecken) - 1):
+            if not (durch if i == 0 else self._rollt_durch(i, lage)):
+                break
+            a, b = self.ecken[i], self.ecken[i + 1]
+            k = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+            bremsweg += k
+            if voraus > 0:
+                t = min(1.0, voraus / k)
+                px, py = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                voraus -= k
+        fehler = rund(math.atan2(px - c[0], py - c[1]) - lage[2] - (0.0 if r > 0 else math.pi)) if rest > 80 or durch else 0.0
+        neu = DREH_NEU_FREI if frei_rundum else DREH_NEU
+        if abs(fehler) > neu:
             self._stopp()
             self.dreh_versuche += 1
             if self.dreh_versuche > 6:
                 self._ausweichen(jetzt, "kommt nicht auf den Weg")
                 return
             self.ab = c
-            self._drehen_auf(math.atan2(z[0] - c[0], z[1] - c[1]), jetzt)
+            self._drehen_auf(math.atan2(z[0] - c[0], z[1] - c[1]) + (0.0 if r > 0 else math.pi), jetzt)
+            return
+        if r < 0 and self._kann_wenden(c):
+            self._stopp()
+            self._naechste_ecke(jetzt)
             return
         v = max(abs(self.v_ist), abs(self.v_n * self.fw) if self.fw_sicher else 0.0)
-        vor = self._frei_strecke(1, max(5, self.rang["rand"] - 3)) if self.rang else self.frei_vor
+        if self.rang:
+            vor = self._frei_strecke(r, max(5, self.rang["rand"] - 3))
+        else:
+            vor = self.frei_vor if r > 0 else self.frei_hinten
         # An der Ecke hält es ohnehin, ausser es fährt dort ohne Halt weiter
-        halt = 45 if self.rang else min(HALT_MM, rest + 45)
-        frei = vor - min(v, self.v_max) * (jetzt - self.pts_zeit + 0.10)
+        halt = 45 if self.rang else min(50 if self.eng_seitlich else HALT_MM, rest + 45)
+        frei = vor - min(v, 1.5 * self.v_max) * (jetzt - self.pts_zeit + 0.10)
         if frei < halt:
             self._stopp()
             self._phase("blockiert", jetzt)
             return
-        bremsweg = rest
-        if len(self.ecken) > 1 and not self.rang:
-            n = self.ecken[1]
-            if abs(rund(math.atan2(n[0] - z[0], n[1] - z[1]) - math.atan2(dx, dy))) < DREH_FLUESSIG:
-                bremsweg += math.hypot(n[0] - z[0], n[1] - z[1])
-        soll = min(120 if self.rang else self.v_max, 220 if self.eng_vorn else 9e9, (frei - halt) * 1.1 + 70, bremsweg * 1.4 + 60)
-        self._regeln(max(60.0, soll * (1 - 0.6 * min(1.0, abs(fehler) / DREH_NEU))), fehler, dt, jetzt)
+        soll = min(120 if self.rang else self.v_max, 240 if (self.eng_vorn if r > 0 else self.eng_hinten) else 9e9,
+                   (frei - halt) * 0.9 + 60, bremsweg * 1.2 + 60)
+        if r < 0:
+            soll = min(soll, RUECK_MM_S)
+        if self.eng_seitlich:
+            soll = min(soll, 200)
+        if durch and rest < 450:                     # vor dem Bogen langsamer
+            soll = min(soll, max(250.0, 450.0 - 4.0 * max(0.0, math.degrees(self._knick(0)) - 15)))
+        if self.weg_zu is not None:                  # weiter vorne steht etwas auf dem Weg
+            soll = min(soll, max(100.0, (self.weg_zu - 350) * 0.8))
+        if not self.sicher:
+            soll = min(soll, 220)                    # nach dem Drehen: erst schneller, wenn die Lage bestätigt ist
+        self._regeln(r * max(60.0, soll * (1 - 0.6 * min(1.0, abs(fehler) / neu))), fehler, dt, jetzt)
         if entlang > 250:
             self.rang = None                         # aus der engen Stelle heraus
-        if not self._richtung_pruefen(jetzt) and self._haengt(jetzt, +1):
+        if not self._richtung_pruefen(jetzt) and self._haengt(jetzt, r):
             self._kontakt(jetzt)
+
+    def _kann_wenden(self, c):
+        """Rückwärts unterwegs: Ist hier genug Platz, und lohnt es sich noch?"""
+        if self.wende_ab and math.hypot(c[0] - self.wende_ab[0], c[1] - self.wende_ab[1]) < 250:
+            return False
+        self.wende_ab = c
+        return sum(self._laengen(c, self.ecken)) > RUECK_MM and self.drehung_frei(math.pi, 45)
+
+    def _vorausplanen(self, c, lage, jetzt):
+        """Während der Fahrt planen, wohin es danach geht, oder wie es um ein neues Hindernis herumkommt. So hält es nur an, wenn
+        es wenden muss. True: Phase gewechselt."""
+        erkundet = self["modus"] == "erkunden" and "luecke" in (self.ziel or {})
+        if self.rang or self.sinn < 0 or not (erkundet or self["modus"] != "erkunden"):
+            self.flug = None
+            return False
+        flug = self.flug
+        if flug and flug.get("antwort") and jetzt >= flug["seit"] + (FLUG_RECHNEN_S if SYNCHRON else 0.0):
+            self.flug = None
+            neu = flug["antwort"][0]
+            if neu:
+                return self._umsteigen(neu, c, lage, jetzt)
+        if self.flug is None and self.sicher and self.fehl == 0 and jetzt - self.flug_zuletzt > FLUG_ALLE_S:
+            versperrt = self.weg_zu is not None and self.weg_zu < 2500
+            if versperrt or (erkundet and (sum(self._laengen(c, self.ecken)) < FLUG_REST_MM or self._schon_gesehen())):
+                self.flug_zuletzt = jetzt
+                self.flug = {"seit": jetzt, "antwort": None, "arbeit": True}
+                self.flug_da.set()
+        return False
+
+    def _weg_pruefen(self, lage, p):
+        """Steht etwas auf dem geplanten Weg? Vergleicht ihn mit der neuen Umdrehung und merkt sich, wie weit weg."""
+        ecken = list(self.ecken)
+        self.weg_zu = None
+        if self["phase"] != "fahren" or not ecken or self.rang:
+            return
+        c, teile, weit = achse(lage), [], 0.0
+        for z in ecken:
+            l = math.hypot(z[0] - c[0], z[1] - c[1])
+            t = np.arange(0.0, l, 50.0)[:, None]
+            if len(t):
+                teile.append(np.column_stack((c[0] + (z[0] - c[0]) * t / l, c[1] + (z[1] - c[1]) * t / l, weit + t)))
+            c, weit = z, weit + l
+            if weit > 3000:
+                break
+        if not teile:
+            return
+        w = np.vstack(teile)
+        w = w[(w[:, 2] > 250) & (w[:, 2] < 3000)]    # gleich vor dem Fahrzeug gilt der Kollisionsschutz
+        q = in_karte(lage, p[np.hypot(p[:, 0], p[:, 1]) < 3400])
+        if not len(w) or not len(q):
+            return
+        zu = (((w[:, None, :2] - q[None]) ** 2).sum(axis=2) < min(WEG_FREI_MM, self.weg_hart - 25) ** 2).sum(axis=1) > 1
+        if zu.any():
+            self.weg_zu = float(w[int(np.argmax(zu)), 2])
+
+    def _schon_gesehen(self):
+        """Ist die offene Stelle, zu der es fährt, inzwischen von unterwegs gesehen?"""
+        g = (self.ziel or {}).get("rand")
+        if g is None or not len(g):
+            return False
+        i, j = (np.floor(g[:, k] / ZELLE).astype(int) + MITTE for k in (0, 1))
+        w = self.raster.w
+        unbekannt = np.zeros(len(g), int)
+        for a in (-2, 0, 2):
+            for b in (-2, 0, 2):
+                unbekannt += (w[np.clip(i + a, 0, N - 1), np.clip(j + b, 0, N - 1)] == 0)
+        return float((unbekannt >= 2).mean()) < 0.3
+
+    def _umsteigen(self, neu, c, lage, jetzt):
+        """Neuer Weg aus der Planung während der Fahrt. True: Es muss anhalten, die Phase ist gewechselt."""
+        if self["modus"] != "erkunden":              # um ein neues Hindernis herum
+            if self.weg_zu is None or neu["art"] != "weg":
+                return False
+            weg = self._anschluss(neu["weg"], c)
+            self.ziel, self.ecken, self.ab, self.dreh_versuche, self.weg_zu, self.weg_hart = neu["ziel"], weg, c, 0, None, HART[0]
+            self._protokoll("etwas steht im Weg, fährt aussen herum")
+            if abs(rund(math.atan2(weg[0][0] - c[0], weg[0][1] - c[1]) - lage[2])) < DREH_NEU_FREI:
+                return False
+            self._stopp()
+            self._naechste_ecke(jetzt)
+            return True
+        if neu["art"] == "fertig":                   # alles gesehen: nicht mehr bis ans Ende fahren
+            if not self._schon_gesehen():
+                return False
+            self._stopp()
+            self._phase("planen", jetzt)
+            return True
+        alt, ziel = self.ziel["luecke"], neu["ziel"]
+        if (math.hypot(alt[0] - ziel["luecke"][0], alt[1] - ziel["luecke"][1]) < 350 and not self._schon_gesehen()
+                and self.weg_zu is None):
+            return False                             # immer noch die gleiche Stelle
+        weg = self._anschluss(neu["weg"], c)
+        knick = abs(rund(math.atan2(weg[0][0] - c[0], weg[0][1] - c[1]) - lage[2]))
+        if knick < FLUG_DREH:
+            self.ziel, self.ecken, self.ab, self.dreh_versuche, self.weg_hart = ziel, weg, c, 0, HART[0]
+            self._protokoll(neu["text"])
+            return False
+        if self._schon_gesehen():                    # hier vorne gibt es nichts mehr zu holen: gleich wenden
+            self._stopp()
+            self._phase("planen", jetzt)
+            return True
+        return False
+
+    @staticmethod
+    def _anschluss(weg, c):
+        """Der neue Weg begann dort, wo es beim Planen war. Punkte, an denen es schon vorbei ist, fallen weg."""
+        weg = list(weg)
+        while len(weg) > 1 and math.hypot(weg[0][0] - c[0], weg[0][1] - c[1]) < 250:
+            weg.pop(0)
+        return weg
 
     def _kontakt(self, jetzt):
         """Das Fahrzeug steht an etwas an, das der LiDAR nicht sieht: merken, zurücksetzen, neu planen."""
@@ -1971,18 +2496,18 @@ class Erkunder(dict):
         self.kontakte += 1
         self.kontakt_gas = None if self.gestoppt else self.gas
         lage = self.lage()
-        spitze = plus(lage, (0.0, self.front + 30.0, 0.0))[:2]
-        self.raster.kontakt(lage, self.front)
+        spitze = plus(lage, (0.0, self.front + 30.0 if self.sinn > 0 else -self.heck - 30.0, 0.0))[:2]
+        self.raster.kontakt(lage, self.front if self.sinn > 0 else self.heck, self.sinn)
         for alt in self.kontaktorte:                 # zwei Kontakte nebeneinander: dazwischen ist wohl eine Scheibe
             d = math.hypot(spitze[0] - alt[0], spitze[1] - alt[1])
             if 120 < d < 1000:
                 self.raster.sperrlinie(alt, spitze, 300)
         self.kontaktorte.append(spitze)
-        self._protokoll("steht an etwas an, das der LiDAR nicht sieht, fährt zurück")
+        self._protokoll("steht an etwas an, das der LiDAR nicht sieht, setzt zurück")
         if self.kontakte > 7:
             self._heim("zu viele unsichtbare Hindernisse", jetzt)
             return
-        self._rueckwaerts(180, jetzt)
+        self._rueckwaerts(180 * self.sinn, jetzt)
 
     def _p_blockiert(self, dt, jetzt):
         """Vorne ist es zu nah. Fast am Ziel: hier messen. Sonst zurücksetzen und neu planen."""
@@ -2002,6 +2527,7 @@ class Erkunder(dict):
     def _ausweichen(self, jetzt, grund):
         """Etwas zurücksetzen, wenn hinten Platz ist, dann neu planen."""
         self.blockaden += 1
+        self._versucht()
         self._protokoll(grund + ", plant neu")
         c = achse(self.lage())
         letzte = getattr(self, "ausweich_ort", None)
@@ -2021,10 +2547,11 @@ class Erkunder(dict):
             self.rang = {"n": 0, "rand": RAND_MM}
             self._phase("rangieren", jetzt, "rangiert")
             return
-        if self.frei_hinten > 130 and (self.frei_vor < 110 or self.ausweich_n > 1 or "Drehen" in grund):
-            self._rueckwaerts(min(160, self.frei_hinten - 60), jetzt)
-        elif self.frei_vor > 190 and "Drehen" in grund:
-            self._rueckwaerts(-min(140, self.frei_vor - 80), jetzt)
+        vor, hinten = (self.frei_vor, self.frei_hinten) if self.sinn > 0 else (self.frei_hinten, self.frei_vor)
+        if hinten > 130 and (vor < 110 or self.ausweich_n > 1 or "Drehen" in grund):
+            self._rueckwaerts(self.sinn * min(160, hinten - 60), jetzt)
+        elif vor > 190 and "Drehen" in grund:
+            self._rueckwaerts(-self.sinn * min(140, vor - 80), jetzt)
         else:
             self._phase("planen", jetzt)
 
@@ -2058,7 +2585,19 @@ class Erkunder(dict):
             self.auftrag = None
             self._drehen_auf(0.0, jetzt, danach="ziel")
             return
-        self._phase("ruhe", jetzt)
+        self._versucht()
+        c, letzter = achse(self.lage()), self.standorte[-1] if self.standorte else (1e9, 1e9)
+        if math.hypot(c[0] - letzter[0], c[1] - letzter[1]) > 700:
+            self._phase("ruhe", jetzt)               # hier schaut es genau hin
+        else:
+            self._phase("planen", jetzt, "sucht unbekannte Stellen")
+
+    def _versucht(self):
+        """Diese offene Stelle hat es angefahren. Bleibt sie unbekannt, gibt es sie nach dem zweiten Mal auf."""
+        z = self.ziel or {}
+        if "luecke" in z and not z.get("gezaehlt"):
+            z["gezaehlt"] = True
+            self.versuche.append(z["luecke"])
 
     def _p_ziel(self, dt, jetzt):
         """Zurück am Startpunkt."""
@@ -2185,7 +2724,7 @@ class Erkunder(dict):
         if d < 80:
             return False
         dreh = neu[1][2] - r["ab"][1][2]
-        w = math.atan2(b[0] - a[0], b[1] - a[1]) - r["ab"][1][2] - dreh / 2
+        w = math.atan2(b[0] - a[0], b[1] - a[1]) - r["ab"][1][2] - dreh / 2 + (0.0 if self.sinn > 0 else math.pi)
         r["ab"] = neu
         if abs(dreh) < 0.2:
             r["s"], r["c"], r["weg"] = r["s"] + d * math.sin(w), r["c"] + d * math.cos(w), r["weg"] + d
@@ -2219,7 +2758,7 @@ class Erkunder(dict):
             self.pts_alle = None
             self.v_ist = self.om_ist = 0.0
             self.ueberspringen = 3
-        GEMESSEN.update(t=jetzt, eigen=self.eigen)
+        GEMESSEN.update(t=jetzt, eigen=self.eigen, offset=self.g["konfig"]["lidar_offset"])
         self._phase("ruhe", jetzt, "misst nach")
 
     def _ausrichten(self, verdreht, wann):
@@ -2283,7 +2822,7 @@ class Erkunder(dict):
         self.schluss = f"Erkundung fertig: {grund}, {n} Standort{'e' if n != 1 else ''} in der Gesamtkarte."
         if self.hinweis:
             self.schluss += " " + self.hinweis
-        self._protokoll(f"fertig, {grund}. Tempo {self.fw * self.vmax / 1000:.2f} m/s, Drehfaktor {self.fd:.2f}, Kontakte {self.kontakte}")
+        self._protokoll(f"fertig, {grund}. Tempofaktor {self.fw:.2f}, Drehfaktor {self.fd:.2f}, Lenken {self.gier[0]:.1f}/{self.gier[1]:.1f}, Kontakte {self.kontakte}")
         c = achse(self.lage())
         if not self.g["konfig"]["erkunden_zurueck"] or math.hypot(c[0], c[1] - ACHSE_MM) < 120:
             self.beenden(self.schluss)
@@ -2298,15 +2837,23 @@ class Erkunder(dict):
 
     def beenden(self, text, client=""):
         st = self.st
-        self.an = False
+        self._aus()
         st.ek = None
-        st._alles_neutral()
-        self._schief_merken()
         name = self._abschliessen("fertig" in text)
         if name:
             text += f" Gesamtkarte gespeichert: {name}."
         st.meldung = text
         st.protokoll.schreiben(text, st, client)
+
+    def _aus(self, neutral=True):
+        """Hält an und merkt sich, wie das Fahrzeug auf diesem Boden fährt."""
+        self.an = False
+        if neutral:
+            self.st._alles_neutral()
+        self._schief_merken()
+        if GEMESSEN and self.fw_sicher:
+            GEMESSEN["gelernt"] = {n: getattr(self, n) for n in ("fw", "fw_sicher", "gier", "gas_ab", "gas_gut", "fd", "fd_sicher", "dreh_i",
+                                                                 "dreh_ab", "dreh_geht", "auslauf_s")}
         if self.diag:
             try:
                 self.diag.close()
@@ -2318,7 +2865,7 @@ class Erkunder(dict):
 
     def _diag_oeffnen(self):
         try:
-            name = "erkundung_" + self.g["datetime"].now().strftime("%Y%m%d_%H%M%S") + ".csv"
+            name = {"Rückkehr": "rueckkehr"}.get(self.NAME, "erkundung") + self.g["datetime"].now().strftime("_%Y%m%d_%H%M%S.csv")
             self.diag = open(self.g["ablage_ordner"]() / name, "w", newline="", encoding="utf-8")
             self.diag_schreiber = csv.writer(self.diag, delimiter=";")
             self.diag_schreiber.writerow(["t_s", "Phase", "x_mm", "y_mm", "Winkel_Grad", "frei_vorne_mm", "frei_hinten_mm", "v_mm_s",
@@ -2418,7 +2965,7 @@ def anschliessen(g):
         neu["lidar_front_mm"] = (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Front (0 = Schätzung 23 cm)", "mm", "Kollisionsschutz")
         neu["lidar_heck_mm"] = (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Heck (0 = Schätzung 15 cm)", "mm", "Kollisionsschutz")
     neu["erkunden_max"] = (25, 2, 40, 1, "Erkundung höchstens", "Standorte", "Fahren")
-    neu["erkunden_reichweite"] = (20, 3, 30, 1, "Erkundung vom Startpunkt höchstens", "m", "Fahren")
+    neu["erkunden_reichweite"] = (30, 3, 45, 1, "Erkundung vom Startpunkt höchstens", "m", "Fahren")
     neu["geradeaus"] = (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur vorwärts (minus: links weniger)", "%", "Fahren")
     neu["geradeaus_rueck"] = (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur rückwärts", "%", "Fahren")
     schema.pop("erkunden_standorte", None)

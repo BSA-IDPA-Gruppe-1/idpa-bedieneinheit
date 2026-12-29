@@ -145,6 +145,20 @@ def welt_langgang(start=(0.0, 0.0, 0.0)):
     return w.dazu(gedreht(s, -14)).fertig()
 
 
+def welt_keller(start=(0.0, 0.0, 0.0)):
+    """Erfundener Kellergang 30 m x 2,8 m: links alle 1,6 m ein Mauerpfeiler, rechts glatter Beton mit Türnischen, am Ende eine Tür."""
+    w = Welt("Keller", start)
+    l, r, u, o = -1300, 1500, -23000, 7000
+    links, y = [(l, u)], u + 900
+    while y < o - 900:
+        links += [(l, y), (l + 160, y), (l + 160, y + 800), (l, y + 800)]
+        y += 1600
+    s = zug(*links, (l, o)) + zug((l, o), (r, o))
+    s += zug((r, o), (r, 2500), (r + 120, 2500), (r + 120, 1500), (r, 1500), (r, -11000), (r + 120, -11000), (r + 120, -12000), (r, -12000), (r, u), (l, u))
+    s += bein(l + 230, 5600, 55) + kasten(r - 260, -17500, r, -17100)
+    return w.dazu(gedreht(s, 12)).fertig()
+
+
 def welt_glas(start=(0.0, 0.0, 0.0)):
     """Zimmer 4 x 3,6 m mit Glastür, dahinter Terrasse mit Geländer."""
     w = Welt("Glas", start)
@@ -185,7 +199,7 @@ def welt_eng(start=(0.0, 0.0, 0.0)):
     return w.fertig()
 
 
-WELTEN = {"schwarz": welt_schwarz, "eng": welt_eng, "zimmer": welt_zimmer, "testraum": welt_testraum, "langgang": welt_langgang, "schulzimmer": welt_schulzimmer, "wohnung": welt_wohnung,
+WELTEN = {"schwarz": welt_schwarz, "eng": welt_eng, "zimmer": welt_zimmer, "testraum": welt_testraum, "langgang": welt_langgang, "keller": welt_keller, "schulzimmer": welt_schulzimmer, "wohnung": welt_wohnung,
           "gang": welt_gang, "glas": welt_glas, "niedrig": welt_niedrig}
 
 # ---------------------------------------------------------------- Geometrie
@@ -293,11 +307,17 @@ def faeden(uhr):
     return Modul()
 
 
+# So ist das Fahrzeug seit dem 29.12.2026 eingestellt. Dafür gilt das Motormodell in echter_motor()
+EINSTELLUNGEN = dict(regler_voll=1.0, anlauf=0.0, doppeltipp=False, dreh_tempo_min=0.35, lidar_front_mm=190, lidar_heck_mm=160,
+                     geradeaus=0.1, geradeaus_rueck=-0.02)
+
+
 class Simulation:
     def __init__(self, datei, welt, heim, vmax=700.0, dreh=0.75, schwelle=0.18, seite=0.95, ungueltig=0.20, rauschen=9.0,
-                 lidar_winkel=0.0, zufall=1, echt=1, zug=0.10, zug_rueck=0.0, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None):
+                 lidar_winkel=0.0, zufall=1, echt=1, zug=-0.06, zug_rueck=0.03, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None):
         self.lidar_an = lidar_an
-        self.echt, self.zug, self.zug_rueck, self.haft = echt, zug, zug_rueck, 0.085
+        self.echt, self.zug, self.zug_rueck, self.haft = echt, zug, zug_rueck, 0.12
+        self.befehle, self.schlinger = [(0.0, 0.0)] * 3, 0.0       # Fahrbefehle wirken erst nach 0,06 s
         self.welt, self.vmax, self.dreh, self.schwelle, self.seite = welt, vmax, dreh, schwelle, seite
         self.ungueltig, self.rauschen, self.lidar_winkel, self.verzug = ungueltig, rauschen, lidar_winkel, verzug
         self.signal = signal or (lambda t: True)       # Verbindung zur App da?
@@ -306,6 +326,8 @@ class Simulation:
         heim = Path(heim)
         heim.mkdir(parents=True, exist_ok=True)
         (heim / "erkundung").mkdir(exist_ok=True)
+        if einstellungen is None and echt:
+            einstellungen = EINSTELLUNGEN
         if einstellungen:
             (heim / "erkundung" / "einstellungen.json").write_text(json.dumps(einstellungen))
         os.environ["HOME"] = str(heim)
@@ -373,13 +395,17 @@ class Simulation:
         s = self.schwelle * (0.25 if abs(self.vl + self.vr) / 2 > 40 else 1.0)
         diff_wirk = math.copysign(max(0.0, abs(diff) - s) / (1 - s), diff)
         ziel_v, ziel_d = vor * self.vmax, diff_wirk * self.vmax * self.dreh
-        if self.echt:                                  # gemessen am Fahrzeug, Fahrt vom 23.12.2026, 16:56
-            ziel_v, ziel_d = self.echter_motor(cl, cr * (1.0 / self.seite if self.seite else 1.0))
+        if self.echt:
+            self.befehle.append((cl, cr * (1.0 / self.seite if self.seite else 1.0)))
+            ziel_v, ziel_d = self.echter_motor(*self.befehle.pop(0))
         ist_v, ist_d = (self.vl + self.vr) / 2, (self.vl - self.vr) / 2
-        def nach(ist, ziel):
-            tau = 0.05 if abs(ziel) < abs(ist) or ziel * ist < 0 else 0.12
+        def nach(ist, ziel, an, ab):
+            tau = ab if abs(ziel) < abs(ist) or ziel * ist < 0 else an
             return ist + (ziel - ist) * min(1.0, TICK / tau)
-        ist_v, ist_d = nach(ist_v, ziel_v), nach(ist_d, ziel_d)
+        if self.echt:                                  # träge wie am 29.12.2026 gemessen: rollt nach dem Stopp noch aus
+            ist_v, ist_d = nach(ist_v, ziel_v, 0.28, 0.25), nach(ist_d, ziel_d, 0.10, 0.16)
+        else:
+            ist_v, ist_d = nach(ist_v, ziel_v, 0.12, 0.05), nach(ist_d, ziel_d, 0.12, 0.05)
         ist_v *= 1 + self.rng.normal(0, 0.02)
         ist_d *= 1 + self.rng.normal(0, 0.04)
         self.vl, self.vr = ist_v + ist_d, ist_v - ist_d
@@ -412,19 +438,19 @@ class Simulation:
 
     def echter_motor(self, cl, cr):
         """Regler links/rechts -> (Tempo, halbe Differenz der Seiten) in mm/s.
-        Mittelwerte aus der Aufzeichnung: Tempo 2700 mm/s x (Mittel - 0,065), darunter Stillstand. Bei gleichem Gas zieht es
-        nach rechts (5 Grad/s bei 15 %), geradeaus braucht links 10 % weniger als rechts. Nach links lenkt es beim Rollen
-        dreimal schwächer als nach rechts. Auf der Stelle: 27 % geben 105 Grad/s."""
+        Aus den vier Fahrten im Keller vom 29.12.2026: Tempo 3300 mm/s x (Mittel - 0,078), zum Losfahren braucht es mehr. Auf der
+        Stelle drehen 500 Grad/s x (Gas - 0,13). Beim Rollen lenkt ein Unterschied der Seiten mit 87 Grad/s, dazu zieht das
+        Fahrzeug etwas zur Seite und schlingert um 3 Grad/s."""
         m, d = (cl + cr) / 2, cl - cr
         if self.rng.random() < 0.02:                   # der Boden ist nicht überall gleich
-            self.haft = float(np.clip(self.rng.normal(0.085, 0.012), 0.066, 0.12))
+            self.haft = float(np.clip(self.rng.normal(0.12, 0.012), 0.09, 0.15))
+        self.schlinger += (-self.schlinger * TICK / 0.4) + self.rng.normal(0, 3.2 * math.sqrt(2 * TICK / 0.4))
         steht = abs(self.vl + self.vr) < 30 and abs(self.vl - self.vr) < 30
-        v = 0.0 if abs(m) < (self.haft if steht else 0.065) else math.copysign(self.vmax / 700 * 2700 * (abs(m) - 0.065), m)
+        v = 0.0 if abs(m) < (self.haft if steht else 0.078) else math.copysign(self.vmax / 700 * 3300 * (abs(m) - 0.078), m)
         gegen = max(0.0, abs(d) / 2 - abs(m))
-        om = math.copysign(780.0 * max(0.0, gegen - 0.14), d)
+        om = math.copysign(500.0 * max(0.0, gegen - (self.haft + 0.03 if steht else 0.129)), d)
         if abs(v) > 1:
-            x = d + (self.zug + max(0.0, m - 0.15) if m > 0 else self.zug_rueck)
-            om += (min(50.0, 330.0 * abs(m)) if x > 0 else 17.0) * x
+            om += 87.0 * (d + (self.zug if m > 0 else self.zug_rueck)) + self.schlinger * min(1.0, abs(v) / 300)
         return v, math.radians(om) * 206.0 / 2
 
     @staticmethod
@@ -511,8 +537,9 @@ class Simulation:
         ek = st.ek
         while self.scans and self.scans[0] <= uhr.t:
             self.scans.pop(0)
-            if hasattr(ek, "rechne"):
-                ek.rechne()
+            motor = ek or getattr(getattr(st, "heimweg", None), "fahrer", None)       # auch die Rückkehr fährt so
+            if hasattr(motor, "rechne"):
+                motor.rechne()
         karte_vorher = getattr(ek, "karte", None)
         st.takt(TICK)
         if ek is not None and getattr(ek, "karte", None) is not karte_vorher:

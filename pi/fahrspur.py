@@ -19,17 +19,17 @@ from navigation import plus, rund, ursprung_aus
 
 SYNCHRON = False             # nur für die Simulation: ohne eigenen Faden rechnen
 
-# Motoren, gemessen in der Aufzeichnung der Fahrt vom 23.12.2026 (Gas 0 bis 1, für die Einstellungen von damals)
-GAS_TOT = 0.065              # darunter steht das Fahrzeug
-MM_S_JE_GAS = 2700.0         # Tempo je Gas darüber
-DREH_TOT = 0.14              # auf der Stelle drehen: darunter dreht es nicht
-GRAD_S_JE_GAS = 780.0
-ROLL_GRAD_S = 25.0           # beim Rollen lenkt ein Unterschied der Seiten nur schwach
+# Motoren, gemessen in den Aufzeichnungen der Fahrten vom 29.12.2026 (Gas 0 bis 1), gleich wie in erkundung.py
+GAS_TOT = ek.GAS_TOT         # darunter steht das Fahrzeug
+MM_S_JE_GAS = ek.STEIL_MM_S  # Tempo je Gas darüber
+DREH_TOT = ek.DREH_TOT       # auf der Stelle drehen: darunter dreht es nicht
+GRAD_S_JE_GAS = math.degrees(ek.DREH_STEIL)
+ROLL_GRAD_S = math.degrees(ek.LENK)     # beim Rollen: Drehrate je Unterschied der Seiten
 
 VERLAUF_N = 100              # Regeltakte, 2 s
 BILD_MM = 300                # nach so viel Weg oder Drehung kommt die Umdrehung in die Karte
 BILD_RAD = 0.5
-KARTE_MAX_MM = 25000         # weiter weg beginnt eine neue Karte
+KARTE_MAX_MM = 45000         # weiter weg beginnt eine neue Karte
 FEHL_NEU = 12                # so viele misslungene Vergleiche nacheinander: neue Karte
 GESEHEN_MM = 60              # ab dieser Bewegung laut LiDAR steht das Fahrzeug sicher nicht aufgebockt
 GESEHEN_RAD = 0.10
@@ -62,6 +62,7 @@ class Spurmesser:
 
     def __init__(self, st, m):
         self.st, self.m = st, m
+        self.signale = deque([(0.0, 0.0, 0.0)])  # (Zeit, Gas links, Gas rechts), wirkt erst etwas später
         self.v_n = self.om_n = 0.0               # Tempo und Drehrate nach dem Modell
         self.modell_pose = [0.0, 0.0, 0.0]       # nur Modell, ohne LiDAR und ohne gelernte Faktoren
         self.weg_mm = 0.0                        # gefahrene Strecke seit dem Programmstart
@@ -82,6 +83,7 @@ class Spurmesser:
         self.verlauf = deque(maxlen=VERLAUF_N)   # (Zeit, roh, Weg, Drehung)
         self.mess = deque(maxlen=12)             # (Zeit, Lage laut LiDAR, Weg, Drehung nach dem Modell)
         self.karte = self.mitte = self.bild = self.pts_alle = None
+        self.ganz = not any(lage)                # die Karte reicht ohne Unterbruch vom Startpunkt bis hierher
         self.gesehen = False                     # der LiDAR hat seither eine Bewegung gesehen, also nicht aufgebockt
         self.fehl = self.fremd = 0
         self.bewegt_t = self.geprueft_t = -math.inf
@@ -105,6 +107,23 @@ class Spurmesser:
         """Weiss der LiDAR gerade, wie sich das Fahrzeug bewegt?"""
         return bool(self.gesehen and not self.fehl and self.mess and self.zeit() - self.mess[-1][0] < 0.6)
 
+    def uebernehmen(self, g):
+        """«Raum selbst erfassen» oder der Heimfahrer ist fertig: Mit seiner Karte geht es gleich weiter, der Weg bleibt bekannt."""
+        lage = tuple(g.lage())
+        self.neu(lage)
+        if not g.fehl and len(g.karte.p) >= 20:
+            self.karte, self.mitte, self.bild, self.gesehen, self.ganz = g.karte, (0.0, 0.0), lage, True, True
+            self.mess.append((self.zeit(), lage, 0.0, 0.0))
+
+    def kennt_weg(self):
+        """Hat der LiDAR die ganze Fahrt seit dem Startpunkt verfolgt?"""
+        return bool(self.ganz and self.gesehen and self.karte is not None and not self.fehl and not self.fehler)
+
+    @property
+    def gefuehrt(self):
+        """«Raum selbst erfassen» und der Heimfahrer messen die Lage selbst, hier ist dann Pause."""
+        return bool(self.st.ek or getattr(getattr(self.st, "heimweg", None), "fahrer", None))
+
     def zeit(self):
         return self.m["time"].monotonic()
 
@@ -112,10 +131,13 @@ class Spurmesser:
 
     def takt(self, dt, jetzt):
         st, auto = self.st, self.st.automation
-        v, om = modell(st.links.ist, st.rechts.ist)
-        for name, ziel in (("v_n", v), ("om_n", om)):
+        self.signale.append((jetzt, st.links.ist, st.rechts.ist))
+        while len(self.signale) > 1 and self.signale[1][0] <= jetzt - ek.WIRK_S + 0.001:
+            self.signale.popleft()
+        v, om = modell(*self.signale[0][1:])
+        for name, ziel, an, ab in (("v_n", v, ek.TRAEGE_S, 0.25), ("om_n", om, 0.10, 0.16)):       # rollt nach dem Stopp noch aus
             ist = getattr(self, name)
-            tau = 0.05 if abs(ziel) < abs(ist) or ziel * ist < 0 else 0.12
+            tau = ab if abs(ziel) < abs(ist) or ziel * ist < 0 else an
             setattr(self, name, ist + (ziel - ist) * min(1.0, dt / tau))
         if not (st.links.ist or st.rechts.ist) and abs(self.v_n) < 5 and abs(self.om_n) < 0.02:
             self.v_n = self.om_n = 0.0
@@ -127,21 +149,25 @@ class Spurmesser:
             p[1] += self.v_n * math.cos(p[2]) * dt
             self.nom[0] += self.v_n * dt
             self.nom[1] += self.om_n * dt
-            if not st.ek:
+            if not self.gefuehrt:
                 x, y, a = self.roh
                 a += self.om_n * auto.faktor_dreh * dt
                 s = self.v_n * auto.faktor_weg * dt
                 self.roh = (x + s * math.sin(a), y + s * math.cos(a), a)
                 st.spur_pose = list(plus(self.K, self.roh))
-        self.weg_mm += abs(self.v_ist if self.folgt else self.v_n * auto.faktor_weg) * dt
+        self.weg_mm += abs(self.v_ist if self.folgt or self.gefuehrt else self.v_n * auto.faktor_weg) * dt
         self.verlauf.append((jetzt, self.roh, self.nom[0], self.nom[1]))
         if not self.folgt:
             self.v_ist, self.om_ist = self.v_n * auto.faktor_weg, self.om_n * auto.faktor_dreh
-        if st.ek:                                # «Raum selbst erfassen» misst selbst
-            self.war_ek = True
-        elif getattr(self, "war_ek", False):
-            self.war_ek = False
-            self.neu(st.spur_pose)
+        if self.gefuehrt:
+            self.fuehrer = st.ek or st.heimweg.fahrer
+            self.v_ist, self.om_ist = getattr(self.fuehrer, "v_ist", 0.0), getattr(self.fuehrer, "om_ist", 0.0)
+        elif getattr(self, "fuehrer", None) is not None:
+            g, self.fuehrer = self.fuehrer, None
+            if any(st.spur_pose) and hasattr(g, "karte"):
+                self.uebernehmen(g)
+            else:                                    # Startpunkt inzwischen neu gesetzt
+                self.neu(st.spur_pose)
         self.ausrichtung.takt(jetzt)
         if SYNCHRON:
             self.rechne()
@@ -167,7 +193,7 @@ class Spurmesser:
         li = self.st.lidar
         with li.lock:
             nr, scan, ende = li.scan_nr, li.scan, li.letzte_umdrehung
-        if nr == self.scan_nr or self.st.ek or ek.np is None:
+        if nr == self.scan_nr or self.gefuehrt or ek.np is None:
             return False
         self.scan_nr = nr
         if self.ausrichtung.wartet:              # diese Umdrehung ist teils mit der alten Ausrichtung gemessen
@@ -223,9 +249,10 @@ class Spurmesser:
             if not steht and abs(self.om_n) > 0.3:       # verzerrt, damit beginnt keine Karte
                 return
             karte = ek.Punktkarte()
-            karte.dazu((0.0, 0.0, soll[2]), p, ek.normalen(p))
+            karte.dazu((0.0, 0.0, soll[2]), p, ek.normalen(p), True)
             with self.st.lock:
                 if epoche == self.epoche:
+                    self.ganz = self.ganz and self.karte is None and math.hypot(*soll[:2]) < 30
                     self.karte, self.mitte, self.bild, self.fehl = karte, soll[:2], soll, 0
                     self.mess.clear()
                     self.mess.append((t, soll, weg, dreh))
@@ -429,7 +456,7 @@ class Ausrichtung:
         if self.abw is None:
             return
         steht = not (st.links.signal or st.rechts.signal or st.links.soll or st.rechts.soll) and not st.fahrspur.v_n
-        if not steht or st.ek or st.lidar.mittel is not None or st.gesamtkarte.laeuft:
+        if not steht or st.fahrspur.gefuehrt or st.lidar.mittel is not None or st.gesamtkarte.laeuft:
             self.still_seit = None
         elif self.still_seit is None:
             self.still_seit = jetzt
@@ -457,7 +484,7 @@ class Ausrichtung:
         am_start = not any(st.spur_pose) and not st.automation.lauf
         if am_start:                             # noch nicht losgefahren: Fahrspur und Karte beginnen einfach neu
             st.fahrspur.neu()
-        elif not st.ek:                          # «Raum selbst erfassen» führt die Fahrspur selbst nach
+        elif not st.fahrspur.gefuehrt:           # sonst führt «Raum selbst erfassen» die Fahrspur nach
             st.fahrspur.gedreht(abw)
         st.heimweg.gedreht(abw, am_start)
         st.automation.gedreht(abw, am_start)
@@ -479,7 +506,7 @@ class Antrieb:
         self.dreh_i = 0.0
         self.fest = False
         self.halt()
-        self.gier = [1.0, 1.0]                   # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und rechts
+        self.gier = [ek.LENK, ek.LENK]           # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und rechts
 
     @property
     def haengt(self):

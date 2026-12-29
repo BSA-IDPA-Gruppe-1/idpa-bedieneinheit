@@ -62,6 +62,11 @@ def fahrt(datei, welt, start=None, bild=None, dauer=900, **o):
     import erkundung
     import sim_welt
     erkundung.SYNCHRON = True
+    for name in ("fahrspur", "navigation"):          # in älteren Ständen gibt es sie nicht
+        try:
+            __import__(name).SYNCHRON = True
+        except ImportError:
+            pass
     heim = tempfile.mkdtemp(prefix="sim_")
     w = sim_welt.WELTEN[welt](start=start) if start else sim_welt.WELTEN[welt]()
     if o.pop("person", 0):
