@@ -1006,24 +1006,24 @@ body:not(.frei) #austartlos { display:none; }
 /* Anmeldung für den Fernzugriff, nur vor dem Start der App sichtbar */
 #fern{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;overflow:auto;color:#f4f4f5;
   font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
-  background:#0a0f15}
-#buehne{position:fixed;z-index:9998;border:0;background:#0a0f15;top:0;bottom:0;left:env(safe-area-inset-left);right:env(safe-area-inset-right);width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));height:100%}
-#fern.ueber{background:rgba(5,8,12,.78)} #fern.wartet{display:none}
+  background:#000}
+#buehne{position:fixed;z-index:9998;border:0;background:#000;top:0;bottom:0;left:env(safe-area-inset-left);right:env(safe-area-inset-right);width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));height:100%}
+#fern.ueber{background:rgba(0,0,0,.8)} #fern.wartet{display:none}
 #fern *{box-sizing:border-box}
-#fern .karte{width:min(440px,100%);background:#10171f;border:1px solid #2a3542;border-radius:14px;padding:26px}
+#fern .karte{width:min(440px,100%);background:#0b0c0e;border:1px solid #30343a;border-radius:14px;padding:26px}
 #fern h1{font-size:28px;line-height:1.1;margin:14px 0 6px}
 #fern .klein{font-size:13px;color:#8b8d93}
 #fern label{display:block;font-size:13px;font-weight:400;color:#8b8d93;margin:16px 0 6px;padding:0;border:0;background:none;min-height:0}
-#fern input{font:inherit;font-size:16px;color:#f4f4f5;background:#0a0f15;border:1px solid #3b4958;border-radius:6px;padding:12px 14px;width:100%}
+#fern input{font:inherit;font-size:16px;color:#f4f4f5;background:#000;border:1px solid #474c54;border-radius:6px;padding:12px 14px;width:100%}
 #fern .code{font:600 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase} @media(max-width:480px){#fern .code{font-size:16px;letter-spacing:0;padding-inline:10px}}
 #fern .merken{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:16px 0 0;color:#8b8d93;font-size:14px;padding:0;border:0;background:none;min-height:0}
-#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#ff7a1a}
+#fern .merken input{width:20px;height:20px;flex:none;margin:0;padding:0;accent-color:#ff5a1c}
 #fern details{margin-top:14px;color:#8b8d93;font-size:14px}
 #fern summary{cursor:pointer;min-height:32px;display:flex;align-items:center;border:0;background:none;padding:0;border-radius:8px;outline-offset:4px;list-style:none}
 #fern summary::-webkit-details-marker{display:none}
 #fern summary::before{content:"›";margin-right:8px;transition:transform .15s}
 #fern details[open]>summary::before{transform:rotate(90deg)}
-#fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:6px;border:0;background:#ff7a1a;color:#160a02;cursor:pointer}
+#fern button{width:100%;margin-top:22px;min-height:52px;font-family:inherit;font-size:16px;font-weight:600;line-height:1;border-radius:6px;border:0;background:#ff5a1c;color:#160a02;cursor:pointer}
 #fern button#fernzurueck{margin-top:10px;background:none;color:#eef2f7;border:1px solid #526173}
 #fern button:disabled{opacity:.4}
 #fern .marke{display:flex;align-items:center;gap:10px;font-weight:600}
@@ -1031,7 +1031,7 @@ body:not(.frei) #austartlos { display:none; }
 #fern .logo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8}
 #fern .schritte{display:flex;gap:6px;margin-top:18px}
 #fern .schritte i{flex:1;height:4px;border-radius:2px;background:#26272b}
-#fern .schritte i.an{background:#ff7a1a} #fern .schritte i.fehl{background:#e5261c}
+#fern .schritte i.an{background:#ff5a1c} #fern .schritte i.fehl{background:#e5261c}
 #fernstand{margin:14px 0 0;min-height:20px;font-size:14px} #fernstand.fehl{color:#ff7a70}
 #fern #appinst{margin-top:18px;border-top:1px solid #26272b;padding-top:12px}
 #fern #appinst>summary{color:#f4f4f5;min-height:44px}
@@ -2168,7 +2168,7 @@ function startseite() {
   $("fern").classList.add("wartet", "ueber"); stand(""); schritt(0);
   if (buehne) { buehne.inert = false; melden({pause: false}); buehne.focus(); }
   else {
-    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=1";
+    buehne = document.createElement("iframe"); buehne.id = "buehne"; buehne.title = "Startseite Erkundungsfahrzeug"; buehne.src = "start/index.html?v=3" + (/[?&]fps/.test(location.search) ? "&fps" : "");
     document.body.append(buehne);
     setTimeout(() => { if (buehne && !buehneDa) { buehne.remove(); buehne = null; $("fern").classList.remove("wartet", "ueber"); $("fernzurueck").hidden = true; } }, 8000);
   }
