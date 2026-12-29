@@ -3443,6 +3443,15 @@ function kameraTypZeigen(t) {
 }
 $("kfokus").onclick = () => senden("/api/kamera_fokus", {});
 
+// ---------- Als App installieren ----------
+// Nur im Browser am Fahrzeug: Die Fernmodus-Seite hat auf der Anmeldung eine eigene Anleitung, und in der installierten App braucht es keine
+if (!window.FERN_LAEUFT && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) {
+  const ua = navigator.userAgent;
+  const geraet = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : /Windows/.test(ua) ? "pc" : "";
+  $("appkarte").querySelectorAll("details").forEach(d => { d.open = d.dataset.geraet === geraet; });
+  $("appkarte").hidden = false;
+}
+
 // ---------- Abnahme: Tests aus dem Pflichtenheft, in eigenen Dateien ----------
 // Per fetch statt im HTML, damit es im WLAN und im Fernmodus gleich geht. Fehlen die Dateien, läuft die App ohne sie.
 (async () => {

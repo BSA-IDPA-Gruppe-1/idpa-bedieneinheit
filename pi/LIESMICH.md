@@ -188,6 +188,9 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   auf dem Pi braucht es kein neues Programm. Hat ein anderes Programm die PDF neu geschrieben (zum Beispiel «Als PDF sichern»), fehlt der
   Massstab meist, dann die Originaldatei nehmen. Genau sind die gezeichneten Wände, einzelne Messpunkte im Bericht nur auf 0,15 mm auf dem Blatt
   (bei 1:300 also etwa 5 cm). Geprüft mit `tests/test_messen.py`.
+- **Als App installieren** (29.12.): Anleitung unter System für iPhone und iPad, Android und Windows, offen ist die passende.
+  Android legt am Fahrzeug nur eine Verknüpfung an, weil die Verbindung nicht verschlüsselt ist. In der installierten App und auf der
+  Fernmodus-Seite (dort steht sie auf der Anmeldung) ist die Karte ausgeblendet.
 - **Automation einfacher** (28.12.): Aufgabe antippen, einstellen, freigeben, losfahren, ohne vorher zu speichern. Das Blatt zeigt
   zuerst, was der Reihe nach passiert, während der Fahrt ist der aktuelle Schritt markiert, danach liegt der Bericht bereit.
 - **Kollisionsschutz rundum** (28.12., `rundum.py`): sperrt beim Fahren von Hand auch rückwärts und das Drehen, wenn dort eine Ecke
