@@ -15,6 +15,7 @@ import time
 import erkundung
 import navigation as nav
 from automation import KOERPER_MM, Folgen
+from fahrer import Wegfahrer
 
 ANFANG_S = 1.0               # so oft wird am Startpunkt der Scan erneuert, solange das Fahrzeug steht
 PUNKTE_MIN = 60              # mit weniger Punkten lässt sich der Ort nicht wiedererkennen
@@ -29,36 +30,24 @@ RAND_KARTE_MM = 47000        # so weit reicht die Karte des Heimfahrers um den S
 BESTAETIGEN_S = 4.0          # so lange sucht er im Stillstand seine Lage in der Karte
 
 
-class Heimfahrer(erkundung.Erkunder):
+class Heimfahrer(Wegfahrer):
     """Fährt wie «Raum selbst erfassen», aber nur noch auf dem bekannten Weg zum Startpunkt. Der Startpunkt ist der Ursprung."""
 
     NAME = "Rückkehr"
 
     def __init__(self, heim, karte, weg, lage):
         """karte: Punktkarte der Fahrt. weg: Punkte von hier bis zum Startpunkt. lage: Hier steht das Fahrzeug."""
-        self.heim, self.bereit = heim, False
-        super().__init__(heim.st, heim.m, "")
-        k = heim.m["konfig"]
-        self["modus"], self["text"] = "heimweg", "fährt zurück"
-        self.v_max = erkundung.V_VOLL_MM_S * float(k["rueckkehr_tempo"])
-        self.ohne_app = True
-        self.roh = tuple(float(q) for q in lage)
-        self.ziel, self.bekannt, self.karte = {"heim": True}, nav.np.asarray(weg, float), karte
+        self.heim = heim
+        super().__init__(heim.st, heim.m, karte, lage, erkundung.V_VOLL_MM_S * float(heim.m["konfig"]["rueckkehr_tempo"]))
+        self["text"] = "fährt zurück"
+        self.ziel, self.bekannt = {"heim": True}, nav.np.asarray(weg, float)
         self.raster.vorgeben(self.bekannt, karte.p)
-        self.letztes_bild = self.roh
-        self.sicher = False                          # zuerst im Stillstand bestätigen
-        self.heim_start = self.seit = self.zeit()
         self.heim_max_s = 120 + 6 * nav.laenge(self.bekannt) / 1000
-        self.bereit = True
         self._faeden()
-
-    def _faeden(self):
-        if self.bereit:                              # erst, wenn Karte und Lage stimmen
-            super()._faeden()
 
     def _p_start(self, dt, jetzt):
         self._stopp()
-        if self.sicher and self.fehl == 0 and len(self.mess) >= 3 and self._steht():
+        if self._geortet(jetzt):
             self._phase("planen", jetzt)
         elif jetzt - self.seit > BESTAETIGEN_S:
             self.beenden("Der LiDAR erkennt den Ort nicht sicher.")
@@ -71,12 +60,6 @@ class Heimfahrer(erkundung.Erkunder):
 
     def rest_mm(self):
         return sum(self._laengen(erkundung.achse(self.lage()), self.ecken)) if self["phase"] == "fahren" else None
-
-    def _standort_unterwegs(self, lage):             # die Gesamtkarte bleibt, wie sie ist
-        pass
-
-    def _sammeln(self, lage, p, mal=1):
-        pass
 
 
 class Heimweg(Folgen):
@@ -227,18 +210,18 @@ class Heimweg(Folgen):
         st = self.st
         try:
             weg = nav.ohne_schleifen([lage[:2]] + [tuple(p) for p in spur[::-1]])
-            fahrer = Heimfahrer(self, karte, weg, lage) if abs(weg).max() < RAND_KARTE_MM else None
+            neu = Heimfahrer(self, karte, weg, lage) if abs(weg).max() < RAND_KARTE_MM else None
         except Exception as e:
             import traceback
             traceback.print_exc()
             st.protokoll.schreiben(f"Rückkehr ohne Karte ({type(e).__name__})", st)
-            fahrer = None
+            neu = None
         with st.lock:
             if self.lauf is not lauf:                # inzwischen abgebrochen
-                if fahrer:
-                    fahrer.an = False
-            elif fahrer:
-                self.fahrer, lauf["t"] = fahrer, st.fahrspur.zeit()
+                if neu:
+                    neu.an = False
+            elif neu:
+                self.fahrer, lauf["t"] = neu, st.fahrspur.zeit()
             else:
                 self.lauf = None                     # dann gilt die Fahrspur
                 st.rk["fortschritt"] = st.fahrspur.zeit()

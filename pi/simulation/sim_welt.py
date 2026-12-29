@@ -314,8 +314,10 @@ EINSTELLUNGEN = dict(regler_voll=1.0, anlauf=0.0, doppeltipp=False, dreh_tempo_m
 
 class Simulation:
     def __init__(self, datei, welt, heim, vmax=700.0, dreh=0.75, schwelle=0.18, seite=0.95, ungueltig=0.20, rauschen=9.0,
-                 lidar_winkel=0.0, zufall=1, echt=1, zug=-0.06, zug_rueck=0.03, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None):
-        self.lidar_an = lidar_an
+                 lidar_winkel=0.0, zufall=1, echt=1, zug=-0.06, zug_rueck=0.03, einstellungen=None, verzug=0.07, signal=None, vorher=None, lidar_an=None, boden=(1.0, 1.0, 1.0, 1.0)):
+        """boden: Faktoren zum Betonboden vom 29.12.2026 für (Gas zum Rollen, Tempo, Gas zum Drehen, Drehrate). Teppich etwa
+        (1.6, 0.8, 2.2, 0.7), glatt und leicht (0.8, 1.2, 0.8, 1.3)."""
+        self.lidar_an, self.boden = lidar_an, boden
         self.echt, self.zug, self.zug_rueck, self.haft = echt, zug, zug_rueck, 0.12
         self.befehle, self.schlinger = [(0.0, 0.0)] * 3, 0.0       # Fahrbefehle wirken erst nach 0,06 s
         self.welt, self.vmax, self.dreh, self.schwelle, self.seite = welt, vmax, dreh, schwelle, seite
@@ -446,9 +448,10 @@ class Simulation:
             self.haft = float(np.clip(self.rng.normal(0.12, 0.012), 0.09, 0.15))
         self.schlinger += (-self.schlinger * TICK / 0.4) + self.rng.normal(0, 3.2 * math.sqrt(2 * TICK / 0.4))
         steht = abs(self.vl + self.vr) < 30 and abs(self.vl - self.vr) < 30
-        v = 0.0 if abs(m) < (self.haft if steht else 0.078) else math.copysign(self.vmax / 700 * 3300 * (abs(m) - 0.078), m)
+        rollen, tempo, drehen, rate = self.boden
+        v = 0.0 if abs(m) < rollen * (self.haft if steht else 0.078) else math.copysign(self.vmax / 700 * 3300 * tempo * (abs(m) - rollen * 0.078), m)
         gegen = max(0.0, abs(d) / 2 - abs(m))
-        om = math.copysign(500.0 * max(0.0, gegen - (self.haft + 0.03 if steht else 0.129)), d)
+        om = math.copysign(500.0 * rate * max(0.0, gegen - drehen * (self.haft + 0.03 if steht else 0.129)), d)
         if abs(v) > 1:
             om += 87.0 * (d + (self.zug if m > 0 else self.zug_rueck)) + self.schlinger * min(1.0, abs(v) / 300)
         return v, math.radians(om) * 206.0 / 2
@@ -537,7 +540,7 @@ class Simulation:
         ek = st.ek
         while self.scans and self.scans[0] <= uhr.t:
             self.scans.pop(0)
-            motor = ek or getattr(getattr(st, "heimweg", None), "fahrer", None)       # auch die Rückkehr fährt so
+            motor = ek or getattr(getattr(st, "heimweg", None), "fahrer", None) or getattr(getattr(st, "automation", None), "fahrer", None)
             if hasattr(motor, "rechne"):
                 motor.rechne()
         karte_vorher = getattr(ek, "karte", None)

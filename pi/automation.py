@@ -11,6 +11,8 @@ Genauigkeit: Es gibt keine Radsensoren. Strecke und Winkel werden zuerst aus den
 geschätzt. Nach jeder Fahrt und Drehung vergleicht das Programm den LiDAR-Scan mit dem vorher,
 bessert einmal nach und lernt daraus, wie weit das Fahrzeug wirklich fährt und dreht.
 Zu einem Punkt oder auf einer aufgenommenen Strecke vergleicht es unterwegs laufend (navigation.py).
+Gerade Stücke und Drehungen führt der Ablauffahrer aus (fahrer.py), er kennt die Lage zehnmal pro Sekunde. Nur wenn
+der LiDAR die Umgebung nicht wiedererkennt, gilt das Verfahren mit Schätzen und Nachmessen.
 """
 import json
 import math
@@ -25,6 +27,7 @@ from datetime import datetime
 import bericht
 import erkundung
 import navigation as nav
+from fahrer import Ablauffahrer
 
 MAX_AUTOMATIONEN = 30
 MAX_SCHRITTE = 30
@@ -54,6 +57,9 @@ DREHEN_AB = math.radians(24) # grösserer Richtungsfehler: auf der Stelle drehen
 FEST_MM = 130                # so nah am angepeilten Punkt sucht es den nächsten
 DREH_SANFT = math.radians(30)   # so viel vor dem Ziel dreht es langsamer
 DREH_STUECK = math.radians(60)  # danach stehen bleiben und nachmessen
+AUSLAUF_DREH_S = 0.20        # nach dem Stopp dreht und rollt es noch so lange mit dem letzten Tempo weiter
+AUSLAUF_ROLL_S = 0.28
+KURS_RAD = math.radians(15)  # weicht die Richtung stärker vom Soll ab, gilt die neue (zum Beispiel nach «der Wand entlang»)
 ORTEN_FEHL_MAX = 5           # so viele misslungene Vergleiche nacheinander: Abbruch
 RUECKSETZEN_MM = 150
 RUECKWAERTS_AB = math.radians(90)          # liegt der Weg weiter hinten, fährt die Rückkehr rückwärts statt zu wenden
@@ -82,6 +88,8 @@ ARTEN = {
 }
 NUR_AM_SCHLUSS = ("rueckkehr", "erkunden")
 FAHRTEN = ("fahren", "bis_hindernis", "wand", "strecke", "ziel")      # davor muss der LiDAR nach vorne schauen
+MIT_FAHRER = ("fahren", "bis_hindernis", "drehen")                    # das führt der Ablauffahrer aus
+OHNE_FAHRER = ("wand", "strecke", "ziel", "rueckkehr", "erkunden")    # diese Schritte fahren selbst
 HINDERNIS = ("warten", "weiter", "stopp")
 
 
@@ -155,6 +163,15 @@ class Folgen:
 
     def _steht(self):
         return not self.st.links.signal and not self.st.rechts.signal
+
+    def _noch_im_stand(self, seit, jetzt):
+        """Der LiDAR hat seit dem Startpunkt noch keine Bewegung gesehen: Auf Teppich braucht es zuerst mehr Gas. Bis dahin zählt die
+        Schätzung aus den Reglersignalen nicht. Nach 4 s gilt sie doch, dann steht das Fahrzeug wohl aufgebockt."""
+        return self.st.lidar.daten_frisch and not self.st.fahrspur.gesehen and jetzt - seit < 4.0
+
+    def _dreht_aus(self):
+        """So weit (rad) dreht es nach dem Stopp noch weiter."""
+        return min(0.25, abs(self.st.fahrspur.om_n) * AUSLAUF_DREH_S)
 
     def _notiz(self, text):
         self.st.protokoll.schreiben(f"{self.NAME}: {text}", self.st)
@@ -360,7 +377,7 @@ class Folgen:
             z["fest"] = punkt
         if dreh is not None:
             gedreht = self.st.spur_pose[2] - dreh[0]
-            if abs(gedreht) >= abs(dreh[1]) - math.radians(2):
+            if abs(gedreht) >= abs(dreh[1]) - math.radians(2) - self._dreht_aus():
                 z.update(dreh=None, phase="orten", gedreht_spur=gedreht)
                 self._halt()
                 return False
@@ -399,6 +416,7 @@ class Automation(Folgen):
         self.faktor_weg = self.faktor_dreh = 1.0     # wirklich / geschätzt, gelernt
         self.fehler = None
         self.lotse = None                            # Navigation des laufenden Schritts
+        self.fahrer = None                           # Ablauffahrer, sobald der erste Schritt mit Fahren beginnt
         self.aufnahme = None                         # {"lotse", "name", "start"}
         self.karte_ursprung = (0.0, 0.0, 0.0)        # Beginn der Fahrspur, gesehen in der Gesamtkarte
         self.heim = None                             # Vorwarnung: {"art", "text", "bis"}
@@ -557,6 +575,7 @@ class Automation(Folgen):
             return
         st = self.st
         self._lotse_zu()
+        self._fahrer_zu()
         st._alles_neutral()
         if lauf["schritt"].get("misst") and st.lidar.mittel is not None:
             st.lidar.mittel_abbrechen("Automation beendet")
@@ -605,6 +624,13 @@ class Automation(Folgen):
         if st.fahrspur.ausrichtung.haelt_an():       # LiDAR war verdreht, wird im Stillstand korrigiert
             return
         schritt = l["a"]["schritte"][l["i"]]
+        dt, l["t"] = min(0.1, max(0.001, jetzt - l.get("t", jetzt - 0.02))), jetzt
+        if self.fahrer:
+            if schritt["art"] in OHNE_FAHRER:
+                self._fahrer_zu()
+            elif schritt["art"] not in MIT_FAHRER:
+                self.fahrer.ruht(dt, jetzt)
+        l["dt"] = dt
         if schritt["art"] in FAHRTEN and not l.get("eingemessen"):
             if not self._einmessen(l, jetzt):
                 return
@@ -677,7 +703,7 @@ class Automation(Folgen):
             ausrichtung.unterbrochen()
             e.update(schritt="fahrt", seit=jetzt, ab=tuple(lage))
             return False
-        x, y = lage[0] - e["ab"][0], lage[1] - e["ab"][1]
+        x, y = (0.0, 0.0) if self._noch_im_stand(e["seit"], jetzt) else (lage[0] - e["ab"][0], lage[1] - e["ab"][1])
         e["weit"] = math.hypot(x, y)
         if e["weit"] >= e["soll"] or jetzt - e["seit"] > 8 or self.st.antrieb.haengt or self._messfahrt_platz(x, y, lage[2], e) < 60:
             self._halt()
@@ -732,6 +758,106 @@ class Automation(Folgen):
             z.pop("scan_neu")
             z.pop("auftrag", None)
 
+    # ---------- Fahren und Drehen mit dem Ablauffahrer ----------
+
+    def _fahrer_holen(self, jetzt):
+        """Der Fahrer, None solange er sich vorbereitet, False wenn der LiDAR die Umgebung nicht wiedererkennt."""
+        l, spur = self.lauf, self.st.fahrspur
+        if self.fahrer:
+            if not self.fahrer.unbrauchbar:
+                return self.fahrer
+            self._fahrer_zu()
+            self._notiz("der LiDAR erkennt die Umgebung nicht sicher, fährt mit Nachmessen")
+            l["ohne_fahrer"] = True
+        if l.get("ohne_fahrer") or nav.np is None:
+            return False
+        if "fahrer_ab" not in l:
+            self._halt()
+            if not self._steht() or abs(spur.v_n) > 5 or abs(spur.om_n) > 0.05:
+                l["fahrer_steht"] = jetzt
+            if jetzt - l.setdefault("fahrer_steht", jetzt) < 0.3:
+                return None
+            l["fahrer_ab"] = jetzt
+            threading.Thread(target=self._fahrer_bauen, args=(l,), daemon=True).start()
+        return None
+
+    def _fahrer_bauen(self, l):
+        """Karte der bisherigen Fahrt übernehmen oder hier eine neue beginnen."""
+        st, spur = self.st, self.st.fahrspur
+        neu = None
+        try:
+            lage, karte = tuple(st.spur_pose), spur.karte
+            if karte is None or spur.fehl or spur.mitte != (0.0, 0.0):
+                with st.lidar.lock:
+                    scan = st.lidar.scan
+                p, karte = spur._punkte(scan), erkundung.Punktkarte()
+                karte.dazu(lage, p, erkundung.normalen(p), True)
+            if len(karte.p) >= 40:
+                neu = Ablauffahrer(st, self.m, karte, lage, l["a"]["tempo"] / 100 * st.antrieb.TEMPO_MM_S, spur.ganz)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        with st.lock:
+            if self.lauf is l and neu:
+                self.fahrer = neu
+            elif neu:
+                neu.an = False
+            else:
+                l["ohne_fahrer"] = True
+
+    def _fahrer_zu(self):
+        """Die Fahrspur führt mit der Karte des Fahrers weiter."""
+        if self.fahrer:
+            fahrer, self.fahrer = self.fahrer, None
+            fahrer._aus()
+        if self.lauf:
+            self.lauf.pop("fahrer_ab", None)
+            self.lauf.pop("soll", None)
+
+    def _soll_lage(self, fahrer):
+        """Hier sollte die mittlere Achse nach den bisherigen Schritten sein. So summieren sich kleine Fehler nicht. Weicht die
+        wirkliche Lage deutlich ab, gilt sie."""
+        lage = fahrer.lage()
+        c, soll = erkundung.achse(lage), self.lauf.get("soll")
+        if not soll or math.hypot(soll[0] - c[0], soll[1] - c[1]) > 120 or abs(nav.rund(soll[2] - lage[2])) > KURS_RAD:
+            return c[0], c[1], lage[2]
+        return soll[0], soll[1], lage[2] + nav.rund(soll[2] - lage[2])
+
+    def _fahrer_takt(self, z, jetzt):
+        """True, wenn der Schritt fertig ist oder übersprungen wird."""
+        fahrer = self.fahrer
+        fahrer.takt(self.lauf["dt"], jetzt)
+        if fahrer.unbrauchbar:                       # nächster Takt: anderes Verfahren, mit dem Rest des Schritts
+            return False
+        if fahrer.fest:
+            self.beenden("Automation abgebrochen: Das Fahrzeug steckt fest.")
+            return False
+        if fahrer.versperrt:
+            self.lauf["soll"] = None
+            return self._blockiert(z, jetzt, fahrer.versperrt)
+        z.pop("blockiert", None)
+        return fahrer.fertig
+
+    def _fahrer_gerade(self, z, jetzt, mm, halt_mm=None):
+        """None: noch nicht bereit oder nicht möglich (dann fährt das andere Verfahren), sonst ob der Schritt fertig ist."""
+        fahrer = self._fahrer_holen(jetzt)
+        if not fahrer:
+            return fahrer
+        if "befehl" not in z:
+            x, y, kurs = self._soll_lage(fahrer)
+            ziel = (x + mm * math.sin(kurs), y + mm * math.cos(kurs))
+            z["befehl"] = self.lauf["soll"] = (*ziel, kurs)
+            fahrer.gerade(ziel, kurs, 1 if mm > 0 else -1, halt_mm)
+            return 0
+        if not self._fahrer_takt(z, jetzt):
+            return 0
+        if halt_mm is not None:
+            self.lauf["soll"] = None
+        elif fahrer.fertig:
+            c, (x, y, _) = erkundung.achse(fahrer.lage()), z["befehl"]
+            self._notiz(f"{abs(mm) / 10:.0f} cm {'vorwärts' if mm > 0 else 'rückwärts'}, {math.hypot(c[0] - x, c[1] - y) / 10:.0f} cm neben dem Ziel")
+        return True
+
     # ---------- Fahren und Drehen, mit Nachmessen ----------
 
     def _messen(self, z, jetzt):
@@ -743,7 +869,8 @@ class Automation(Folgen):
         if "scan_neu" not in z:
             z["scan_neu"] = self.st.lidar.scan_punkte()
             z["schaetzung"] = (dx, dy, da)
-        if not self._faden(z, lambda: self.m["lage_bestimmen"](z["scan_neu"], z["scan_ab"], z["schaetzung"])):
+        vergleich = self.m["lage_bestimmen"]         # passt es nicht zur Schätzung, hat es sich vielleicht gar nicht bewegt
+        if not self._faden(z, lambda: vergleich(z["scan_neu"], z["scan_ab"], z["schaetzung"]) or vergleich(z["scan_neu"], z["scan_ab"], (0.0, 0.0, 0.0))):
             return False
         ergebnis = z.pop("auftrag")
         z.pop("scan_neu")
@@ -782,16 +909,40 @@ class Automation(Folgen):
                     self.fehler = "Speichern nicht möglich: " + str(e)
 
     def _fahren(self, s, z, jetzt):
+        self.lauf["text"] = f"fährt {abs(s['cm'])} cm {'vorwärts' if s['cm'] > 0 else 'rückwärts'}"
+        fertig = self._fahrer_gerade(z, jetzt, s["cm"] * 10.0)
+        if fertig is not False:
+            return bool(fertig)
         z.setdefault("rest", s["cm"] * 10.0)
         z.setdefault("phase", "beginn")
-        self.lauf["text"] = f"fährt {abs(s['cm'])} cm {'vorwärts' if s['cm'] > 0 else 'rückwärts'}"
         return self._gerade(z, jetzt, None)
 
     def _bis_hindernis(self, s, z, jetzt):
         self.lauf["text"] = f"fährt bis {s['abstand_cm']} cm vor das Hindernis"
+        fertig = self._fahrer_gerade(z, jetzt, 5000.0, s["abstand_cm"] * 10.0)
+        if fertig is not False:
+            return bool(fertig)
         z.setdefault("phase", "beginn")
         z.setdefault("rest", 5000.0)
         return self._gerade(z, jetzt, s["abstand_cm"] * 10.0)
+
+    def _kurs(self):
+        """Soll-Richtung des Ablaufs. Kleine Fehler der letzten Drehung summieren sich so nicht über mehrere Schritte."""
+        a, kurs = self.st.spur_pose[2], self.lauf.get("kurs")
+        if kurs is None or not self.st.fahrspur.folgt or abs(nav.rund(kurs - a)) > KURS_RAD:
+            kurs = self.lauf["kurs"] = a
+        return a + nav.rund(kurs - a)
+
+    def _auf_der_linie(self, z, tempo):
+        """Hält beim Geradeausfahren die Linie vom Anfang der Fahrt, laut LiDAR: Richtung und Abstand zur Seite."""
+        if not self.st.fahrspur.folgt:
+            return tempo, tempo
+        x, y, a = self.st.spur_pose
+        x0, y0, kurs = z["linie"]
+        quer = (x - x0) * math.cos(kurs) - (y - y0) * math.sin(kurs)            # plus: rechts daneben
+        fehler = nav.rund(kurs - a) - math.copysign(1, tempo) * max(-0.3, min(0.3, quer / 500))
+        d = max(-0.1, min(0.1, 1.5 * math.degrees(fehler) / self.st.antrieb.DREH_GRAD_S))
+        return tempo + d, tempo - d
 
     def _gerade(self, z, jetzt, ziel_abstand):
         rest, vor = z["rest"], z["rest"] > 0
@@ -799,10 +950,14 @@ class Automation(Folgen):
             if not self._etappe_beginnen(z, jetzt):
                 return False
             z["phase"] = "fahrt"
+            z.setdefault("linie", (z["ab"][0], z["ab"][1], self._kurs()))
         if z["phase"] == "fahrt":
             frei = self._frei(vor)
             grenze = ziel_abstand if ziel_abstand is not None else ABSTAND_MM
             gefahren = math.hypot(self.st.spur_pose[0] - z["ab"][0], self.st.spur_pose[1] - z["ab"][1])
+            steht = self._noch_im_stand(z["etappe_seit"], jetzt)
+            if steht:
+                gefahren = 0.0
             etappe = min(abs(rest), ETAPPE_MM) if ziel_abstand is None else abs(rest)
             if frei <= grenze:
                 if ziel_abstand is not None:
@@ -815,7 +970,7 @@ class Automation(Folgen):
             z.pop("blockiert", None)
             tempo = self.lauf["a"]["tempo"] / 100
             weg = etappe - gefahren
-            if weg <= 0 or jetzt - z["etappe_seit"] > 60:
+            if (weg <= abs(self.st.fahrspur.v_n) * AUSLAUF_ROLL_S and not steht) or jetzt - z["etappe_seit"] > 60:
                 if ziel_abstand is not None:
                     self._notiz("kein Hindernis auf 5 m")
                     return True
@@ -824,8 +979,7 @@ class Automation(Folgen):
                 return False
             # sanft auf das Ziel zu: die letzten 15 cm langsamer, aber nie unter 10 %
             tempo = max(0.1, tempo * min(1.0, min(weg, max(0.0, frei - grenze)) / 150))
-            tempo = tempo if vor else -tempo
-            self.st._rk_setzen(tempo, tempo)
+            self.st._rk_setzen(*self._auf_der_linie(z, tempo if vor else -tempo))
             return False
         if not self._messen(z, jetzt):               # phase messen
             return False
@@ -848,7 +1002,24 @@ class Automation(Folgen):
 
     def _drehen(self, s, z, jetzt):
         self.lauf["text"] = f"dreht {abs(s['grad'])}° nach {'rechts' if s['grad'] > 0 else 'links'}"
-        z.setdefault("rest", math.radians(s["grad"]))
+        fahrer = self._fahrer_holen(jetzt)
+        if fahrer is None:
+            return False
+        if fahrer:
+            if "befehl" not in z:
+                x, y, kurs = self._soll_lage(fahrer)
+                z["befehl"] = self.lauf["soll"] = (x, y, kurs + math.radians(s["grad"]))
+                fahrer.drehen(z["befehl"][2])
+                return False
+            if not self._fahrer_takt(z, jetzt):
+                return False
+            if fahrer.fertig:
+                self._notiz(f"{abs(s['grad'])} Grad gedreht, {abs(math.degrees(fahrer.lage()[2] - z['befehl'][2])):.0f} Grad neben dem Ziel")
+            return True
+        if "rest" not in z:
+            kurs = self._kurs()
+            z["rest"] = math.radians(s["grad"]) + kurs - self.st.spur_pose[2]
+            self.lauf["kurs"] = kurs + math.radians(s["grad"])
         z.setdefault("phase", "beginn")
         rest = z["rest"]
         etappe = max(-math.radians(ETAPPE_GRAD), min(math.radians(ETAPPE_GRAD), rest))
@@ -860,11 +1031,12 @@ class Automation(Folgen):
                 return False
             z["phase"] = "fahrt"
         if z["phase"] == "fahrt":
-            gedreht = self.st.spur_pose[2] - z["ab"][2]
+            steht = self._noch_im_stand(z["etappe_seit"], jetzt)
+            gedreht = 0.0 if steht else self.st.spur_pose[2] - z["ab"][2]
             if not self._platz_zum_drehen(etappe - gedreht):
                 return self._blockiert(z, jetzt, "zu wenig Platz zum Drehen")
             z.pop("blockiert", None)
-            if abs(gedreht) >= abs(etappe) - math.radians(1) or jetzt - z["etappe_seit"] > 30:
+            if (abs(gedreht) >= abs(etappe) - math.radians(0.5) - self._dreht_aus() and not steht) or jetzt - z["etappe_seit"] > 30:
                 self._halt()
                 z.update(phase="messen", halt_seit=jetzt)
                 return False
@@ -901,7 +1073,7 @@ class Automation(Folgen):
             z.update(alt=(x, y, a), weg=0.0, gedreht=0.0, fortschritt=jetzt,
                      ecke=True)     # bis die Wand klar neben dem Fahrzeug liegt, gilt die freie Richtung
         ds = math.hypot(x - z["alt"][0], y - z["alt"][1])
-        if not z.get("zurueck"):
+        if not z.get("zurueck") and abs(self.st.fahrspur.v_ist) > 30:            # beim Drehen wandert der LiDAR, aber nicht das Fahrzeug
             z["weg"] += ds
         z["gedreht"] += a - z["alt"][2]
         if ds > 0 or a != z["alt"][2]:
@@ -918,7 +1090,10 @@ class Automation(Folgen):
             z["wand"] = nav.wand_messen(punkte, seite, soll)
             z["richtung"] = nav.wand_richtung(punkte, seite, max(190, soll - 40), self._rand("lidar_front_mm") + 300)
             if z["wand"]:
-                z.update(gedreht=0.0, gefunden=True)
+                if not z.get("gefunden"):            # liegt sie schon neben dem Fahrzeug, fährt es schräg zu ihr hin
+                    z.update(gefunden=True, ecke=abs(z["wand"][1]) > math.radians(40) or self._frei(True) < 600)
+                if z["weg"] - z.get("weg_wand", -999) > 200:         # auf der Stelle gedreht zählt nicht als gefunden
+                    z.update(gedreht=0.0, weg_wand=z["weg"])
         if not z.get("gefunden") and jetzt - self.lauf["seit"] > 1.0:
             self.beenden(f"Automation gestoppt: {s['seite']} ist keine Wand in der Nähe.")
             return False

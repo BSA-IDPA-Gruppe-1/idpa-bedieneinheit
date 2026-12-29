@@ -20,6 +20,7 @@ Abbruch geht es auf Wunsch dort weiter, wo es aufgehört hat, solange niemand da
 
 Lagen sind (x mm, y mm, Winkel rad im Uhrzeigersinn ab +y) der LiDAR-Mitte, Punkte (x rechts, y vorne).
 """
+import copy
 import csv
 import heapq
 import math
@@ -46,8 +47,8 @@ EIGEN_MM = 90                   # nähere Punkte gehören zum Fahrzeug selbst
 # ---------- Fahren ----------
 V_VOLL_MM_S = 1800              # «Tempo der Erkundung» 25 % heisst 450 mm/s, egal wie stark die Motoren sind
 GAS_MAX = 0.7                   # mehr bekommen die Regler beim selbständigen Fahren nie
-# So antwortet das Fahrzeug auf das Gas (0 bis 1), berechnet aus den vier Fahrten im Keller vom 29.12.2026. Wie stark es auf dem
-# jeweiligen Boden wirklich fährt und dreht, lernt es unterwegs (fw, fd, gier)
+# So antwortet das Fahrzeug auf das Gas (0 bis 1), berechnet aus den vier Fahrten im Keller vom 29.12.2026 (glatter Beton). Wie es
+# auf dem jeweiligen Boden wirklich ist, lernt es unterwegs (Klasse Motor, gier)
 GAS_TOT = 0.078                 # darunter steht es
 STEIL_MM_S = 3300.0             # Tempo je Gas darüber
 TRAEGE_S = 0.27                 # so träge folgt das Tempo dem Gas
@@ -108,6 +109,7 @@ EINMESSEN_S = 2 * 3600          # so lange entfällt es ganz
 WEITER_S = 30 * 60              # so lange nach einem Abbruch kann es weitermachen
 
 GEMESSEN = {}                   # letztes Einmessen: {"t": Zeit, "eigen": eigene Punkte}
+GELERNT = {}                    # so fährt es auf diesem Boden: Motoren, Lenken, Gas zum Losfahren
 VERSATZ = {}                    # Geradeaus-Korrektur während einer Erkundung, {1: vorwärts, -1: rückwärts}. Leer: Einstellung gilt
 LETZTE = {}                     # letzte fertige Gesamtkarte: {"version", "zusatz": (Weg, Boden, Name)}
 OFFEN = {}                      # abgebrochene Erkundung, die weitergehen kann: {"ek", "t"}
@@ -775,6 +777,40 @@ class Wege:
 # Ablauf
 # =====================================================================
 
+class Motor:
+    """Wie antwortet das Fahrzeug auf das Gas? Tempo = steil x Gas - reib. Teppich bremst: Es braucht mehr Gas, bis es sich überhaupt
+    bewegt (reib), darüber wird es gleich schnell wie sonst. Beide Werte lernt es aus dem Vergleich von Gas und gemessenem Tempo,
+    mit einem Kalman-Filter. Für das Fahren in mm/s, für das Drehen auf der Stelle in rad/s."""
+
+    def __init__(self, steil, tot, rauschen):
+        self.normal, self.rauschen = steil, rauschen
+        self.steil, self.reib, self.n = steil, steil * tot, 0
+        self.p = [(0.35 * steil) ** 2, 0.0, (0.07 * steil) ** 2]       # Unsicherheit: steil, gemeinsam, reib
+
+    def tempo(self, gas):
+        return max(0.0, self.steil * gas - self.reib)
+
+    def gas(self, tempo):
+        return (tempo + self.reib) / self.steil
+
+    @property
+    def tot(self):
+        """Bis zu diesem Gas bewegt es sich nicht."""
+        return self.reib / self.steil
+
+    def lernen(self, gas, an, tempo):
+        """gas, an: Mittelwerte der letzten 0,3 s, an ist der Anteil mit genug Gas. tempo: gemessen."""
+        a, b, c = self.p
+        a, c = a + (0.004 * self.normal) ** 2, c + (0.0015 * self.normal) ** 2
+        ka, kc = a * gas - b * an, b * gas - c * an
+        s = gas * ka - an * kc + self.rauschen ** 2
+        ka, kc, e = ka / s, kc / s, tempo - (self.steil * gas - self.reib * an)
+        self.steil = min(6 * self.normal, max(0.1 * self.normal, self.steil + ka * e))
+        self.reib = min(0.45 * self.steil, max(0.01 * self.steil, self.reib + kc * e))
+        self.p = [a - ka * s * ka, b - ka * s * kc, c - kc * s * kc]
+        self.n += 1
+
+
 class Erkunder(dict):
     """Eine laufende Erkundung. Steht in Steuerung.ek, die Schlüssel braucht der Rest des Programms. Die Rückkehr (heimweg.py)
     fährt mit der gleichen Klasse."""
@@ -802,8 +838,10 @@ class Erkunder(dict):
         self.signale = deque(maxlen=30)              # (Zeit, Gas links, Gas rechts), wirkt erst WIRK_S später
         self.v_n = self.om_n = self.roll_n = 0.0     # Tempo, Drehrate auf der Stelle und beim Rollen nach dem Modell
         self.nom_weg = self.nom_dreh = 0.0
-        self.fw, self.fd = 1.0, 1.0                  # wirklich / geschätzt, Fahren und Drehen
-        self.fw_sicher = self.fd_sicher = False
+        self.motor = Motor(STEIL_MM_S, GAS_TOT, 45.0)                       # Fahren
+        self.dreher = Motor(DREH_STEIL, DREH_TOT, math.radians(8))          # Drehen auf der Stelle
+        self.lag = [0.0] * 4                         # Gas und «an» für Fahren und Drehen, so träge wie das Fahrzeug
+        self.lag_verlauf = deque(maxlen=60)          # (Zeit, lag)
         self.mess = deque(maxlen=90)                 # (Zeit, Lage aus dem LiDAR, Weg nominell, Drehung nominell)
         self.v_ist = self.om_ist = 0.0
         self.fehl = 0
@@ -831,7 +869,7 @@ class Erkunder(dict):
         self.schief = {1: float(k["geradeaus"]), -1: float(k["geradeaus_rueck"])}      # links minus rechts, damit es gerade fährt
         self.gier = [LENK, LENK]                     # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und nach rechts
         self.gier_n = [[0.0, 0.0], [0.0, 0.0]]       # dafür gesammelt: Summe Befehl mal Drehrate und Befehl im Quadrat
-        self.gas = self.gas_i = self.gas_gut = 0.0   # Gas jetzt, Anteil des Tempo-Reglers, bewährter Anteil
+        self.gas = self.gas_i = 0.0                  # Gas jetzt, davon Anteil des Tempo-Reglers
         self.gas_ab = 0.13                           # so viel Gas braucht es, damit es losfährt
         self.rollt = False                           # auf dieser Strecke schon in Bewegung
         self.gestoppt = False                        # rollte und blieb plötzlich stehen
@@ -840,7 +878,7 @@ class Erkunder(dict):
         self.soll_v = 0.0                            # Soll-Tempo jetzt
         self.soll_verlauf = deque(maxlen=60)         # (Zeit, Soll-Tempo), zum Vergleich mit dem gemessenen von vorhin
         self.befehle = deque(maxlen=60)              # (Zeit, Lenkbefehl) für das Lernen von gier
-        self.dreh_i = 0.0                            # so viel mehr Gas als nach dem Modell braucht das Drehen
+        self.dreh_i = 0.0                            # Anteil des Reglers beim Drehen
         self.dreh_ab = 0.17                          # so viel Gas braucht es, damit es sich zu drehen beginnt
         self.dreh_geht = False                       # hat sich in dieser Erkundung schon gedreht
         self.gas_dreh = 0.0
@@ -868,10 +906,11 @@ class Erkunder(dict):
         self.hinweis = ""
         self.einmessen = None
         self.eigen = GEMESSEN.get("eigen")
-        for name, wert in GEMESSEN.get("gelernt", {}).items():   # auf dem gleichen Boden fährt es gleich wie vorhin
-            setattr(self, name, list(wert) if isinstance(wert, list) else wert)
+        for name, wert in GELERNT.items():           # auf dem gleichen Boden fährt es gleich wie vorhin
+            setattr(self, name, copy.deepcopy(wert))
         self.dreh = None
         self.sinn = 1                                # fährt den Weg vorwärts (1) oder rückwärts (-1)
+        self.halt_mm = None
         self.wende_ab = None                         # rückwärts: hier zuletzt geprüft, ob es wenden kann
         self.weg_hart = HART[0]                      # mit so viel Abstand ist der Weg geplant
         self.weg_zu = None                           # so weit voraus versperrt etwas den geplanten Weg (mm)
@@ -987,9 +1026,9 @@ class Erkunder(dict):
         # Dreht es sich gerade? Dann ist die Umdrehung verzerrt, die Lage danach muss bestätigt werden
         _, _, d0 = self._roh_bei(t_mitte - 0.06)
         _, _, d1 = self._roh_bei(t_mitte + 0.05)
-        ruhig = abs(d1 - d0) * self.fd < 0.03
+        ruhig = abs(d1 - d0) < 0.03
         if not self.sicher and ruhig and self.mess and self.ruhig:
-            erg, klar = self._beste_lage(p, schaetzung, 60 if self.fd_sicher else 180)
+            erg, klar = self._beste_lage(p, schaetzung, 60 if self.dreher.n else 180)
             self.sicher_n += 1
             if not erg:
                 self.probe = None
@@ -1080,13 +1119,21 @@ class Erkunder(dict):
                 h = (l0[2] + lage[2]) / 2
                 self.v_ist = ((lage[0] - l0[0]) * math.sin(h) + (lage[1] - l0[1]) * math.cos(h)) / dt
                 self.om_ist = rund(lage[2] - l0[2]) / dt
-                if self["phase"] == "fahren" and self.v_ist > 60:
-                    if weg - w0 > 12:                # wirklicher zu geschätztem Weg
-                        self.fw += 0.12 * (min(6.0, max(0.06, self.v_ist * dt / (weg - w0))) - self.fw)
-                        self.fw_sicher = True
-                    if self.v_ist > 150:
-                        self._lenken_lernen(t0, t)
+                self._motor_lernen(t0, t)
+                if self["phase"] == "fahren" and abs(self.v_ist) > 150:
+                    self._lenken_lernen(t0, t)
                 break
+
+    def _motor_lernen(self, t0, t):
+        """Gas der letzten 0,3 s mit dem gemessenen Tempo vergleichen. Steht es an etwas an, lernt es nichts."""
+        x = [k for u, k in list(self.lag_verlauf) if t0 < u <= t]
+        if len(x) < 5:
+            return
+        g, an, dg, dan = (sum(k[i] for k in x) / len(x) for i in range(4))
+        if abs(an) > 0.9 and self.v_ist * an > 50:
+            self.motor.lernen(abs(g), abs(an), abs(self.v_ist))
+        elif abs(dan) > 0.9 and self.om_ist * dan > 0.17:
+            self.dreher.lernen(abs(dg), abs(dan), abs(self.om_ist))
 
     def _lenken_lernen(self, t0, t):
         """Wie stark wirkt das Lenken beim Rollen? Mittel über viele Umdrehungen, denn das Fahrzeug schlingert auch von selbst."""
@@ -1168,23 +1215,32 @@ class Erkunder(dict):
         return plus(self.K, self.roh)
 
     def _odometrie(self, dt, jetzt):
-        """Schätzt die Bewegung seit der letzten Umdrehung aus den Reglersignalen, mit gelernten Faktoren."""
+        """Schätzt die Bewegung seit der letzten Umdrehung aus den Reglersignalen, mit dem gelernten Verhalten der Motoren."""
         st, q = self.st, self.signale
         q.append((jetzt, st.links.ist, st.rechts.ist))
         while len(q) > 1 and q[1][0] <= jetzt - WIRK_S + 0.001:
             q.popleft()
         _, links, rechts = q[0]
         m, d = (links + rechts) / 2, links - rechts
-        v = math.copysign(max(0.0, abs(m) - GAS_TOT), m) * STEIL_MM_S
-        om = math.copysign(max(0.0, abs(d) / 2 - abs(m) - DREH_TOT), d) * DREH_STEIL      # die Seiten laufen gegeneinander
-        nach = lambda ist, ziel, an, ab: ist + (ziel - ist) * min(1.0, dt / (ab if abs(ziel) < abs(ist) or ziel * ist < 0 else an))
-        self.v_n = nach(self.v_n, v, TRAEGE_S, 0.25)
-        self.om_n = nach(self.om_n, om, 0.10, 0.16)
-        rollen = min(1.0, abs(self.v_n) * self.fw / 150)                  # im Stand lenkt ein kleiner Unterschied nicht
-        self.roll_n = nach(self.roll_n, d * self.gier[1 if d > 0 else 0] * rollen if not om else 0.0, 0.12, 0.12)
+        gegen = max(0.0, abs(d) / 2 - abs(m))        # beim Drehen laufen die Seiten gegeneinander
+        ziel = []
+        for motor, gas, sinn in ((self.motor, abs(m), 1 if m > 0 else -1), (self.dreher, gegen, 1 if d > 0 else -1)):
+            ziel += [sinn * gas, sinn] if gas > motor.tot else [0.0, 0.0]
+        for i, ist, an, ab in ((0, self.v_n, TRAEGE_S, 0.25), (2, self.om_n, 0.10, 0.16)):
+            motor = self.motor if not i else self.dreher
+            soll = motor.steil * ziel[i] - motor.reib * ziel[i + 1]
+            k = min(1.0, dt / (ab if abs(soll) < abs(ist) or soll * ist < 0 else an))
+            for j in (i, i + 1):
+                self.lag[j] += (ziel[j] - self.lag[j]) * k
+        self.lag_verlauf.append((jetzt, tuple(self.lag)))
+        self.v_n = self.motor.steil * self.lag[0] - self.motor.reib * self.lag[1]
+        self.om_n = self.dreher.steil * self.lag[2] - self.dreher.reib * self.lag[3]
+        rollen = min(1.0, abs(self.v_n) / 150)       # im Stand lenkt ein kleiner Unterschied nicht
+        lenkt = d * self.gier[1 if d > 0 else 0] * rollen if not ziel[3] else 0.0
+        self.roll_n += (lenkt - self.roll_n) * min(1.0, dt / 0.12)
         self.nom_weg += self.v_n * dt
         self.nom_dreh += self.om_n * dt
-        ds, da = self.v_n * self.fw * dt, (self.om_n * self.fd + self.roll_n) * dt
+        ds, da = self.v_n * dt, (self.om_n + self.roll_n) * dt
         x, y, a = self.roh
         cx, cy = x + ACHSE_MM * math.sin(a), y + ACHSE_MM * math.cos(a)
         cx, cy = cx + ds * math.sin(a + da / 2), cy + ds * math.cos(a + da / 2)
@@ -1335,12 +1391,12 @@ class Erkunder(dict):
         self.soll_v = min(soll, max(vorher, 60.0) + AN_MM_S2 * dt) if soll > vorher else max(soll, vorher - AB_MM_S2 * dt)
         self.soll_verlauf.append((jetzt, self.soll_v))
         damals = next((q for t, q in reversed(self.soll_verlauf) if t <= jetzt - WIRK_S - MELDE_S), 0.0)
-        steil = STEIL_MM_S * self.fw
+        steil = self.motor.steil
         zunahme = max(-AB_MM_S2, min(AN_MM_S2, (self.soll_v - vorher) / dt)) if dt > 0 else 0.0
-        grund = GAS_TOT + max(0.0, self.soll_v + 0.7 * TRAEGE_S * zunahme) / steil
+        grund = self.motor.gas(max(0.0, self.soll_v + 0.7 * TRAEGE_S * zunahme))
         if not self.rollt:                           # Losfahren braucht mehr Gas als Rollen, der LiDAR meldet es 0,3 s später
             dauer = jetzt - self.fahrt_seit
-            self.gas = max(self.gas_ab, min(grund + self.gas_gut, 1.5 * self.gas_ab)) + 0.20 * max(0.0, dauer - 0.55)
+            self.gas = max(self.gas_ab, min(grund, 1.5 * self.gas_ab)) + 0.20 * max(0.0, dauer - 0.55)
             b = self._bewegt(self.fahrt_seit)
             if (b and b[0] * sinn > 12) or v > 45:
                 self.rollt = True
@@ -1351,17 +1407,17 @@ class Erkunder(dict):
                         self.kontaktorte.pop()
                 self.kontakt_gas, self.gestoppt = None, False
                 self.gas_ab += 0.3 * (min(0.6, self.gas if dauer > 0.8 else 0.97 * self.gas_ab) - self.gas_ab)
-                self.gas_i = max(self.gas_gut, 0.5 * (self.gas - grund))
+                self.gas_i = 0.0
         elif v < 15 and self.soll_v > 40 and self._bewegt(jetzt - 0.35) and abs(self._bewegt(jetzt - 0.35)[0]) < 8:
             self.rollt, self.fahrt_seit, self.gas = False, jetzt - 0.2, min(self.gas, self.gas_ab)       # stehen geblieben
             self.gestoppt = self.schnell > 90
         self.schnell = max(self.schnell, v)
         if self.rollt:
             zu_langsam = damals - v if damals > 0 else 0.0
-            self.gas_i = min(0.5, max(0.5 * GAS_TOT - grund, self.gas_i + zu_langsam / (steil * 1.1) * dt))
+            # Was auf Dauer fehlt, lernt der Motor. Hier geht es nur um Steigungen, Kanten und Unebenheiten
+            self.gas_i += zu_langsam / (steil * 1.1) * dt - self.gas_i * dt / 2.0
+            self.gas_i = min(0.4, max(0.5 * self.motor.tot - grund, self.gas_i))
             self.gas = grund + self.gas_i + 0.25 * zu_langsam / steil
-            if v > 0.7 * self.soll_v and v > 50:
-                self.gas_gut += 0.02 * (max(-0.05, self.gas_i) - self.gas_gut)
         self.gas = min(GAS_MAX, max(0.04, self.gas))
         gier = self.gier[1 if fehler > 0 else 0]
         if v > 100 and abs(fehler) < 0.3:
@@ -1382,7 +1438,7 @@ class Erkunder(dict):
         k = self.g["konfig"]
         neu = {"geradeaus": round(self.schief[1], 2), "geradeaus_rueck": round(self.schief[-1], 2)}
         neu = {n: w for n, w in neu.items() if abs(w - k[n]) > 0.005}
-        if self.fw_sicher and neu:
+        if self.motor.n and neu:
             try:
                 k.setzen(neu)
             except (OSError, ValueError):
@@ -1391,7 +1447,7 @@ class Erkunder(dict):
     def _anfahren(self, jetzt):
         """Neue Strecke: mit dem bewährten Gas beginnen."""
         rollt = abs(self.v_ist) > 60                 # aus der Bewegung heraus weiter
-        self.fahrt_seit, self.gas_i, self.rollt = jetzt, self.gas_gut, rollt
+        self.fahrt_seit, self.gas_i, self.rollt = jetzt, 0.0, rollt
         self.soll_v = abs(self.v_ist) if rollt else 0.0
         self.soll_verlauf.clear()
         self.gestoppt, self.schnell = False, 0.0
@@ -1474,7 +1530,7 @@ class Erkunder(dict):
                 quer += (b[0] - a[0]) * math.cos(h) - (b[1] - a[1]) * math.sin(h)
                 vor += (b[0] - a[0]) * math.sin(h) + (b[1] - a[1]) * math.cos(h)
             richtung = rund(math.atan2(quer, vor) + (0 if sinn > 0 else math.pi))
-            e["teile"].append((weit, richtung, abs(self.nom_weg - e["nom"]) if e.get("fuhr") else 0.0))
+            e["teile"].append((weit, richtung))
             if e.get("fuhr") and weit > 60:          # Drehrate beim Geradeausfahren: So stark zieht es zur Seite
                 e.setdefault("zieht", {})[sinn] = rund(lage[2] - a0) / max(0.4, e["halt"] - e["fuhr"])
             e["fuhr"] = None
@@ -1485,8 +1541,6 @@ class Erkunder(dict):
                 self._einmessen_fertig(jetzt)
             return
         sinn = e["sinn"] if e["schritt"] == "hin" else -e["sinn"]
-        if "nom" not in e or e["schritt"] != e.get("nom_schritt"):
-            e["nom"], e["nom_schritt"] = self.nom_weg, e["schritt"]
         soll = 200 if e["schritt"] == "hin" else e["soll"]
         # Platz in der Richtung, in die es sich wirklich bewegt (anfangs: in der vermuteten)
         platz = 9000.0
@@ -1500,7 +1554,6 @@ class Erkunder(dict):
         if weit > 12 and not e.get("fuhr"):
             e["fuhr"] = e["hoch"] = jetzt
             e.setdefault("ab_gas", e["cmd"])         # ab so viel Gas bewegt es sich
-            e["nom"] = self.nom_weg - 12 * sinn      # im Stand zählt das Modell schon Weg, den es nicht gibt
         nachlauf = abs(self.v_ist) * 0.25
         if weit + nachlauf >= soll or platz - nachlauf < 60 or lange > 7:
             self._stopp()
@@ -1512,13 +1565,13 @@ class Erkunder(dict):
                 e["cmd"] = min(0.55, e["cmd"] + 0.02)
                 e["hoch"] = jetzt
             elif abs(self.v_ist) > 330:
-                e["cmd"] = max(GAS_TOT + 0.02, e["cmd"] - 0.03)
+                e["cmd"] = max(self.motor.tot + 0.02, e["cmd"] - 0.03)
                 e["hoch"] = jetzt
         self._fahren(sinn * e["cmd"], sinn * e["cmd"])
 
     def _einmessen_fertig(self, jetzt):
         e = self.einmessen
-        gut = [(w, r, n) for w, r, n in e["teile"] if w >= 70]
+        gut = [(w, r) for w, r in e["teile"] if w >= 70]
         if not gut:
             self.beenden("Erkundung abgebrochen: Das Fahrzeug bewegt sich nicht. Sind beide Regler eingeschaltet?")
             return
@@ -1530,13 +1583,9 @@ class Erkunder(dict):
             self.beenden("Erkundung abgebrochen: Beim Einmessen passen Hin- und Rückweg nicht zusammen. Bitte auf glattem Boden "
                          "und mit etwas Platz nochmals versuchen.")
             return
-        x = sum(w * math.sin(r) for w, r, _ in gut)
-        y = sum(w * math.cos(r) for w, r, _ in gut)
+        x = sum(w * math.sin(r) for w, r in gut)
+        y = sum(w * math.cos(r) for w, r in gut)
         verdreht = math.degrees(math.atan2(x, y))
-        # Tempo: wirklicher Weg zu geschätztem Weg. So kurz und langsam ist das ungenau, darum zählt es nur halb
-        nom = sum(n for _, _, n in gut)
-        if nom > 30:
-            self.fw, self.fw_sicher = min(4.0, max(0.25, 0.5 + 0.5 * sum(w for w, _, _ in gut) / nom)), True
         self.gas_ab = max(0.10, e.get("ab_gas", 0.13))
         for sinn, zieht in e.get("zieht", {}).items():
             self._schief_setzen(sinn, self.schief[sinn] - 0.7 * zieht / LENK)
@@ -1553,7 +1602,7 @@ class Erkunder(dict):
             self._protokoll(f"eingemessen, LiDAR zeigt nach vorne ({verdreht:+.0f} Grad)")
         GEMESSEN.clear()
         GEMESSEN.update(t=jetzt, eigen=self.eigen, offset=self.g["konfig"]["lidar_offset"])
-        self._protokoll(f"fährt {self.fw * 100:.0f} % so schnell wie im Modell, eigene Punkte {int((eigen > 0).sum())}")
+        self._protokoll(f"rollt ab {self.motor.tot * 100:.0f} % Gas, eigene Punkte {int((eigen > 0).sum())}")
         self._karte_neu(3)
         self._phase("ruhe", jetzt, "misst den Startplatz")
 
@@ -1855,7 +1904,7 @@ class Erkunder(dict):
             if w.leer or w.wert is None:
                 continue
             if heim:
-                if math.hypot(c[0], c[1] - ACHSE_MM) < 120:      # schon da
+                if math.hypot(c[0], c[1] - ACHSE_MM) < TOLERANZ_MM:      # schon da
                     self.ziel = {"heim": True}
                     return "weg", []
                 ziel = self._heimziel(w)
@@ -2142,7 +2191,7 @@ class Erkunder(dict):
         u = self.dreh
         if "ab" in u and u["danach"] == "fahren" and not self.rang and self.mess and jetzt - self.seit >= 0.10:
             # Dreht noch aus: Schaut es danach ungefähr in die richtige Richtung, fährt es gleich los, ohne stehen zu bleiben
-            om = self.om_n * self.fd
+            om = self.om_n
             fehler = rund(u["ziel"] - self.lage()[2] - om * 0.16)
             if (abs(om) < 0.9 and abs(self.om_ist) < 1.2 and abs(fehler) < DREH_ROLLEND and self.guete[0] > 0.6 and self.fehl == 0
                     and self._platz_zum_rollen(fehler)):
@@ -2159,9 +2208,11 @@ class Erkunder(dict):
         if "ab" in u and not self._dreh_lernen(u, lage, jetzt, True):
             return
         fehler = rund(u["ziel"] - lage[2])
+        if "weit" in u:                              # erster Versuch: ganze Drehungen und die Drehrichtung zählen
+            fehler = u.pop("weit")
         u["n"] += 1
         # Nach mehreren Versuchen reicht es ungefähr, beim Fahren lenkt es den Rest aus
-        genug = DREH_TOLERANZ * (1.0 if u["n"] <= 3 else 1.5 if u["n"] <= 6 else 2.3) * (0.6 if u["danach"] == "rangieren" else 1.0)
+        genug = DREH_TOLERANZ * (1.0 if u["n"] <= 3 else 1.5 if u["n"] <= 6 else 2.3) * (0.6 if u["danach"] in ("rangieren", "ziel") else 1.0)
         if u["danach"] == "fahren" and not self.rang:
             if self._platz_zum_rollen(fehler):
                 genug = max(genug, DREH_ROLLEND)
@@ -2186,7 +2237,7 @@ class Erkunder(dict):
                 self._phase(u["danach"], jetzt)
                 return
             anders = fehler - math.copysign(2 * math.pi, fehler)
-            if self.drehung_frei(anders):
+            if self.drehung_frei(anders) and self["modus"] != "ablauf":
                 fehler = anders
             elif u["danach"] == "fahren" and self.ecken and (self.rang or {"n": 0})["n"] < 16:
                 self.rang = self.rang or {"n": 0, "rand": RAND_MM}
@@ -2215,7 +2266,7 @@ class Erkunder(dict):
                 self.beenden("Erkundung abgebrochen: Das LiDAR-Bild ist gespiegelt. Bitte in den Einstellungen unter LiDAR "
                              "die Drehrichtung umstellen.")
                 return False
-        elif abs(wirklich) < 0.02 and abs(nominell) * self.fd > 0.1:
+        elif abs(wirklich) < 0.02:
             u["steif"] += 1
             if self.dreh_geht and u["steif"] >= 2:   # ging schon einmal: Hier steht es wohl an
                 self.raster.dreh_kontakt(lage, self.front, 1 if nominell > 0 else -1)
@@ -2226,9 +2277,6 @@ class Erkunder(dict):
                 return False
         else:
             self.gespiegelt = 0
-            f = min(12.0, max(0.08, f))
-            self.fd = f if not self.fd_sicher else 0.6 * self.fd + 0.4 * f
-            self.fd_sicher = True
             if abs(wirklich) > 0.06:
                 self.dreh_geht, self.dreh_block = True, 0
             if abs(wirklich) > 0.1:
@@ -2245,7 +2293,7 @@ class Erkunder(dict):
         rest = u["rest"] - (w - u["ab"])
         dauer = jetzt - u["seit"]
         sinn = 1 if u["rest"] > 0 else -1
-        ist = max(abs(self.om_n * self.fd), abs(self.om_ist) if dauer > 0.5 else 0.0)
+        ist = max(abs(self.om_n), abs(self.om_ist) if dauer > 0.5 else 0.0)
         if u["bewegt"] is None and self.mess and self.mess[-1][0] > u["seit"] + 0.1 and (self.mess[-1][1][2] - u["ab"]) * sinn > 0.05:
             u["bewegt"] = jetzt
             if self.gas_dreh > self.dreh_ab:
@@ -2260,14 +2308,18 @@ class Erkunder(dict):
             self._stopp()
             self._phase("drehpause", jetzt)
             return
-        ziel = min(DREH_SCHNELL if self.fd_sicher else DREH_LANGSAM, max(DREH_LANGSAM, 1.6 * (rest * sinn - 0.15)))
+        ziel = min(DREH_SCHNELL if self.dreher.n > 5 else DREH_LANGSAM, max(DREH_LANGSAM, 1.6 * (rest * sinn - 0.15)))
         u["soll"] = min(ziel, max(u["soll"], 0.4) + 3.5 * dt) if ziel > u["soll"] else max(ziel, u["soll"] - 5.0 * dt)
         if u["bewegt"] is None:                      # losdrehen braucht mehr Kraft als weiterdrehen
-            self.gas_dreh = min(0.65, max(self.dreh_ab, DREH_TOT + self.dreh_i) + 0.16 * max(0.0, dauer - 0.45))
+            self.gas_dreh = min(0.65, max(self.dreh_ab, self.dreher.tot) + 0.22 * max(0.0, dauer - 0.40))
+            self.dreh_i = 0.0
+        elif jetzt - u["bewegt"] > 0.45 and abs(self.om_ist) < 0.12:         # wieder stehen geblieben: nochmals mit mehr Kraft
+            self.gas_dreh = min(0.65, max(self.gas_dreh + 0.35 * dt, 0.95 * self.dreh_ab))
         else:
             if jetzt - u["bewegt"] > 0.25:
-                self.dreh_i = min(0.45, max(-0.3, self.dreh_i + 0.10 * (u["soll"] - self.om_ist * sinn) * dt))
-            self.gas_dreh = min(0.65, max(0.08, DREH_TOT + u["soll"] / (DREH_STEIL * min(2.5, max(0.3, self.fd))) + self.dreh_i))
+                fehlt = (u["soll"] - self.om_ist * sinn) / self.dreher.steil
+                self.dreh_i = min(0.2, max(-0.1, self.dreh_i + (0.9 * fehlt - 0.5 * self.dreh_i) * dt))
+            self.gas_dreh = min(0.65, max(0.06, self.dreher.gas(u["soll"]) + self.dreh_i))
         self._fahren(sinn * self.gas_dreh, -sinn * self.gas_dreh)
 
     def _knick(self, i):
@@ -2350,13 +2402,15 @@ class Erkunder(dict):
             self._stopp()
             self._naechste_ecke(jetzt)
             return
-        v = max(abs(self.v_ist), abs(self.v_n * self.fw) if self.fw_sicher else 0.0)
+        v = max(abs(self.v_ist), abs(self.v_n) if self.motor.n else 0.0)
         if self.rang:
             vor = self._frei_strecke(r, max(5, self.rang["rand"] - 3))
         else:
             vor = self.frei_vor if r > 0 else self.frei_hinten
         # An der Ecke hält es ohnehin, ausser es fährt dort ohne Halt weiter
         halt = 45 if self.rang else min(50 if self.eng_seitlich else HALT_MM, rest + 45)
+        if self.halt_mm is not None:                 # Automation: so weit vor dem Hindernis ist das Ziel
+            halt = self.halt_mm
         frei = vor - min(v, 1.5 * self.v_max) * (jetzt - self.pts_zeit + 0.10)
         if frei < halt:
             self._stopp()
@@ -2822,7 +2876,9 @@ class Erkunder(dict):
         self.schluss = f"Erkundung fertig: {grund}, {n} Standort{'e' if n != 1 else ''} in der Gesamtkarte."
         if self.hinweis:
             self.schluss += " " + self.hinweis
-        self._protokoll(f"fertig, {grund}. Tempofaktor {self.fw:.2f}, Drehfaktor {self.fd:.2f}, Lenken {self.gier[0]:.1f}/{self.gier[1]:.1f}, Kontakte {self.kontakte}")
+        self._protokoll(f"fertig, {grund}. Rollt ab {self.motor.tot * 100:.0f} %, {self.motor.steil / 1000:.1f} m/s je Gas, "
+                        f"dreht ab {self.dreher.tot * 100:.0f} %, {math.degrees(self.dreher.steil):.0f} Grad/s, "
+                        f"Lenken {self.gier[0]:.1f}/{self.gier[1]:.1f}, Kontakte {self.kontakte}")
         c = achse(self.lage())
         if not self.g["konfig"]["erkunden_zurueck"] or math.hypot(c[0], c[1] - ACHSE_MM) < 120:
             self.beenden(self.schluss)
@@ -2851,9 +2907,8 @@ class Erkunder(dict):
         if neutral:
             self.st._alles_neutral()
         self._schief_merken()
-        if GEMESSEN and self.fw_sicher:
-            GEMESSEN["gelernt"] = {n: getattr(self, n) for n in ("fw", "fw_sicher", "gier", "gas_ab", "gas_gut", "fd", "fd_sicher", "dreh_i",
-                                                                 "dreh_ab", "dreh_geht", "auslauf_s")}
+        if self.motor.n or self.dreher.n:
+            GELERNT.update({n: copy.deepcopy(getattr(self, n)) for n in ("motor", "dreher", "gier", "gas_ab", "dreh_ab", "dreh_geht", "auslauf_s")})
         if self.diag:
             try:
                 self.diag.close()
@@ -2865,7 +2920,7 @@ class Erkunder(dict):
 
     def _diag_oeffnen(self):
         try:
-            name = {"Rückkehr": "rueckkehr"}.get(self.NAME, "erkundung") + self.g["datetime"].now().strftime("_%Y%m%d_%H%M%S.csv")
+            name = {"Rückkehr": "rueckkehr", "Automation": "ablauf"}.get(self.NAME, "erkundung") + self.g["datetime"].now().strftime("_%Y%m%d_%H%M%S.csv")
             self.diag = open(self.g["ablage_ordner"]() / name, "w", newline="", encoding="utf-8")
             self.diag_schreiber = csv.writer(self.diag, delimiter=";")
             self.diag_schreiber.writerow(["t_s", "Phase", "x_mm", "y_mm", "Winkel_Grad", "frei_vorne_mm", "frei_hinten_mm", "v_mm_s",

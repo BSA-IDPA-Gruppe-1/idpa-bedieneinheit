@@ -112,7 +112,7 @@ class Spurmesser:
         lage = tuple(g.lage())
         self.neu(lage)
         if not g.fehl and len(g.karte.p) >= 20:
-            self.karte, self.mitte, self.bild, self.gesehen, self.ganz = g.karte, (0.0, 0.0), lage, True, True
+            self.karte, self.mitte, self.bild, self.gesehen, self.ganz = g.karte, (0.0, 0.0), lage, True, getattr(g, "ganz", True)
             self.mess.append((self.zeit(), lage, 0.0, 0.0))
 
     def kennt_weg(self):
@@ -121,8 +121,12 @@ class Spurmesser:
 
     @property
     def gefuehrt(self):
-        """«Raum selbst erfassen» und der Heimfahrer messen die Lage selbst, hier ist dann Pause."""
-        return bool(self.st.ek or getattr(getattr(self.st, "heimweg", None), "fahrer", None))
+        """«Raum selbst erfassen» und die Fahrer von Rückkehr und Automation messen die Lage selbst, hier ist dann Pause."""
+        return self._fuehrer() is not None
+
+    def _fuehrer(self):
+        st = self.st
+        return st.ek or getattr(getattr(st, "heimweg", None), "fahrer", None) or getattr(getattr(st, "automation", None), "fahrer", None) or None
 
     def zeit(self):
         return self.m["time"].monotonic()
@@ -160,7 +164,7 @@ class Spurmesser:
         if not self.folgt:
             self.v_ist, self.om_ist = self.v_n * auto.faktor_weg, self.om_n * auto.faktor_dreh
         if self.gefuehrt:
-            self.fuehrer = st.ek or st.heimweg.fahrer
+            self.fuehrer = self._fuehrer()
             self.v_ist, self.om_ist = getattr(self.fuehrer, "v_ist", 0.0), getattr(self.fuehrer, "om_ist", 0.0)
         elif getattr(self, "fuehrer", None) is not None:
             g, self.fuehrer = self.fuehrer, None
@@ -271,7 +275,9 @@ class Spurmesser:
             self.fehl += 1
             return
         erg, guete = erg
-        lage = (erg[0] + mx, erg[1] + my, soll[2] + rund(erg[2] - soll[2]))
+        # Bis zur ersten Bewegung zählte die Schätzung vielleicht ganze Drehungen, die es nicht gab
+        bezug = soll[2] if self.gesehen or not self.mess else self.mess[0][1][2]
+        lage = (erg[0] + mx, erg[1] + my, bezug + rund(erg[2] - bezug))
         with self.st.lock:
             if epoche != self.epoche or not self._glauben(lage, soll, weg, dreh):
                 return
@@ -497,6 +503,9 @@ class Antrieb:
     TEMPO_MM_S = 1000.0          # «Tempo 30 %» heisst 300 mm/s, egal wie stark die Motoren sind
     DREH_GRAD_S = 200.0          # «Drehen 35 %» heisst 70 Grad pro Sekunde
     GAS_MAX = 0.6
+    GAS_BLIND = 0.5              # mehr gibt es nicht, solange der LiDAR noch nie eine Bewegung sah: Es könnte aufgebockt sein
+    AN_MM_S2 = 500.0
+    VERZUG_S = 0.45              # so viel später sieht der LiDAR, was das Soll-Tempo bewirkt: Trägheit, halbe Umdrehung, Rechnen
     HAENGT_S = 2.5               # so lange Gas ohne Bewegung: Es steht an etwas an
     LENK_MAX = 0.45
 
@@ -504,6 +513,8 @@ class Antrieb:
         self.st, self.m = st, m
         self.gas_i = {1: 0.0, -1: 0.0}           # gelernter Zuschlag, vorwärts und rückwärts
         self.dreh_i = 0.0
+        self.ab = {"rollen": 0.13, "drehen": 0.16}          # so viel Gas braucht es zum Losfahren und Losdrehen
+        self.verlauf = deque(maxlen=60)          # (Zeit, Soll-Tempo)
         self.fest = False
         self.halt()
         self.gier = [ek.LENK, ek.LENK]           # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und rechts
@@ -516,10 +527,28 @@ class Antrieb:
     def halt(self):
         self.art = None
         self.t = self.seit = 0.0
-        self.v_soll = self.lenk_i = 0.0
+        self.v_soll = self.lenk_i = self.anlauf = 0.0
         if self.fest:                            # das viele Gas galt dem Hindernis
             self.gas_i, self.dreh_i, self.fest = {1: 0.0, -1: 0.0}, 0.0, False
         self.bewegt = 0.0
+
+    def _losfahren(self, art, steht, dauer, dt):
+        """Zum Losfahren braucht es mehr Gas als zum Rollen, auf Teppich viel mehr: steigern, bis der LiDAR eine Bewegung sieht."""
+        spur = self.st.fahrspur
+        if not steht:
+            if self.anlauf:                      # es bewegt sich: beim nächsten Mal gleich so beginnen
+                a = self.anlauf - (0.03 if dauer > 0.6 else 0.0)             # der LiDAR sah es etwas später
+                self.ab[art] += 0.5 * (min(0.5, a) - self.ab[art])
+                self.anlauf = 0.0
+                # Brauchte es viel, bremst der Boden auch beim Weiterfahren
+                if art == "drehen" and a > 0.2:
+                    self.dreh_i = max(self.dreh_i, 0.86 * a - DREH_TOT)
+                elif art == "rollen" and a > 0.17:
+                    self.gas_i[self.art[1] or -1] = max(self.gas_i[self.art[1] or -1], 0.65 * a - GAS_TOT)
+            return 0.0
+        self.anlauf = max(self.anlauf, self.ab[art]) + (0.16 * dt if dauer > 0.45 else 0.0)
+        self.anlauf = min(self.anlauf, self.GAS_MAX if spur.gesehen else self.GAS_BLIND)
+        return self.anlauf
 
     def setzen(self, links, rechts):
         """links, rechts: Anteile -1 bis 1. Gibt das Gas der beiden Seiten zurück."""
@@ -533,32 +562,38 @@ class Antrieb:
             self.halt()
         if art != self.art:
             self.art, self.seit, self.t, self.v_soll = art, jetzt, jetzt, 0.0
-            self.lenk_i, self.bewegt = 0.0, jetzt
+            self.lenk_i, self.bewegt, self.anlauf = 0.0, jetzt, 0.0
+            self.verlauf.clear()
         dt, self.t = min(0.1, jetzt - self.t), jetzt
         dauer = jetzt - self.seit
         messbar = spur.folgt and dauer > 0.35    # vorher hat der LiDAR die Bewegung noch nicht gesehen
         if not spur.folgt or abs(spur.v_ist) > 25 or abs(spur.om_ist) > 0.15:
             self.bewegt = jetzt
         self.fest = jetzt - self.bewegt > self.HAENGT_S
+        sieht = self.st.lidar.daten_frisch and not spur.gesehen          # der LiDAR läuft, sah aber noch keine Bewegung
         om_soll = math.radians(d * self.DREH_GRAD_S)
         if art[0] == "drehen":
-            grund = DREH_TOT + math.degrees(abs(om_soll)) / GRAD_S_JE_GAS
-            if messbar:
-                ist = spur.om_ist * (1 if d > 0 else -1)
-                self.dreh_i += (abs(om_soll) - ist) * (0.12 if ist > 0.1 else 0.2) * dt
+            ist = spur.om_ist * (1 if d > 0 else -1)
+            ab = self._losfahren("drehen", ist < 0.12 if spur.folgt else sieht, dauer, dt)
+            if messbar and not ab:
+                self.dreh_i += (abs(om_soll) - ist) * 0.12 * dt
                 self.dreh_i = max(-0.08, min(self.GAS_MAX - DREH_TOT, self.dreh_i))
-            g = math.copysign(max(0.05, min(self.GAS_MAX, grund + self.dreh_i)), d)
+            grund = DREH_TOT + math.degrees(abs(om_soll)) / GRAD_S_JE_GAS + self.dreh_i
+            g = math.copysign(max(0.05, ab, min(self.GAS_MAX, grund)), d)
             return g, -g
         sinn, ziel = (1 if m > 0 else -1), abs(m) * self.TEMPO_MM_S
-        self.v_soll = min(ziel, max(self.v_soll, 60.0) + 500.0 * dt)
+        vorher = self.v_soll
+        self.v_soll = min(ziel, max(vorher, 60.0) + self.AN_MM_S2 * dt)
+        self.verlauf.append((jetzt, self.v_soll))
+        damals = next((w for t, w in reversed(self.verlauf) if t <= jetzt - self.VERZUG_S), None)
         v = spur.v_ist * sinn
-        if messbar:
-            if v < 15:                           # losfahren braucht mehr Gas als rollen
-                self.gas_i[sinn] += 0.15 * dt
-            else:
-                self.gas_i[sinn] += (self.v_soll - v) / (MM_S_JE_GAS * 0.7) * dt
+        ab = self._losfahren("rollen", v < 25 if spur.folgt else sieht, dauer, dt)
+        if messbar and not ab and damals is not None:
+            self.gas_i[sinn] += (damals - v) / MM_S_JE_GAS * dt
             self.gas_i[sinn] = max(-0.06, min(self.GAS_MAX - GAS_TOT, self.gas_i[sinn]))
-        gas = max(0.04, min(self.GAS_MAX, GAS_TOT + self.v_soll / MM_S_JE_GAS + self.gas_i[sinn]))
+        zunahme = (self.v_soll - vorher) / dt if dt else 0.0
+        gas = GAS_TOT + (self.v_soll + 0.7 * ek.TRAEGE_S * min(self.AN_MM_S2, max(0.0, zunahme))) / MM_S_JE_GAS + self.gas_i[sinn]
+        gas = max(0.04, ab, min(self.GAS_MAX, gas))
         seite = 1 if om_soll + self.lenk_i > 0 else 0
         if messbar and v > 45:                   # das Fahrzeug zieht zur Seite, und es lenkt nicht nach beiden Seiten gleich gut
             self.lenk_i = max(-0.6, min(0.6, self.lenk_i + 1.0 * (om_soll - spur.om_ist) * dt))
