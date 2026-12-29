@@ -1754,8 +1754,8 @@ class Erkunder(dict):
 
     def _abschliessen(self, fertig):
         """Letzte Wände dazunehmen, Weggegangenes löschen und die Gesamtkarte dieser Fahrt als Dateien speichern."""
-        karte = self.st.gesamtkarte
-        if not karte.standorte or not (fertig or len(karte.standorte) > 1):
+        karte, weg = self.st.gesamtkarte, sum(math.dist(a, b) for a, b in zip(self.bahn, self.bahn[1:]))
+        if not karte.standorte or not (fertig or len(karte.standorte) > 1 or weg > 500):
             return ""
         q = np.array(self._endkarte()).reshape(-1, 2)
         if len(q) < 20:

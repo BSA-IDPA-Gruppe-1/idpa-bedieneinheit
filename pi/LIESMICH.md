@@ -338,7 +338,7 @@ Der Gang war rund 31 m lang. Das Fahrzeug brauchte 6 min 45 s für ein kurzes St
 
 ## Gesamtkarte einer Fahrt
 
-Am Schluss, auch nach einem Abbruch ab zwei Standorten, steht im Datenordner und damit in der App unter «Einsätze», «Ohne Einsatz», zuoberst:
+Am Schluss, auch nach einem Abbruch ab einem halben Meter Weg, steht im Datenordner und damit in der App unter «Einsätze», «Ohne Einsatz», zuoberst:
 
 - `raumkarte_<Datum_Uhrzeit>.png`: Bild mit Boden, Wänden, gefahrenem Weg, Standorten und Massstab
 - `.pdf`: Grundriss im Massstab mit Massen, in der App mit «Messen» ausmessbar
@@ -377,7 +377,7 @@ Version 3 ist bisher nur in der Simulation geprüft. Diese verwendet die Motorwe
     python3 pi/simulation/echtzeit.py ~/fahrzeug.py keller           # in Echtzeit mit App im Browser
 
 Zufallsfahrten (7 Räume, Motoren halb bis doppelt so stark wie gemessen oder ganz andere, Zug bis 16 % nach links oder rechts, LiDAR beliebig
-verdreht): 56 von 56 ohne Kontakt, vollständig und wieder am Start. In einer Reihe mit Motoren bis 3,7-mal so stark wie gemessen waren es 52 von 56,
+verdreht): 112 von 112 ohne Kontakt, vollständig und wieder am Start. In einer Reihe mit Motoren bis 3,7-mal so stark wie gemessen waren es 52 von 56,
 sonst stiess es an oder verlor die Orientierung und brach ab. Schwierige Fälle:
 
 | Fall | Standorte | Wände erfasst | Kontakte | vom Start | Dauer |
