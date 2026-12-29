@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Setzt das Logo (logo.py) in fahrzeug.py ein: App-Symbol und Einsatzbericht (29.12.2026, IDPA Gruppe 1, mit KI-Unterstützung).
+"""Setzt das Logo (logo.py) in fahrzeug.py ein: App-Symbol, Einsatzbericht und LaTeX-Export (29.12.2026, IDPA Gruppe 1, mit KI-Unterstützung).
 
 Aufruf:  python3 logo_einbau.py fahrzeug.py
 Ende: 0 geändert, 1 passt nicht (nichts geändert), 2 schon drin.
@@ -16,20 +16,23 @@ STELLEN = (
     ("Einsatzbericht", """         '<div id="inhalt">',
          '<div class="kopfblock caps">Berufsschule Aarau""", """         '<div id="inhalt">',
          '<div class="kopfblock caps">' + logo.svg("16mm", "float:right") + 'Berufsschule Aarau"""),
+    ("LaTeX-Export", '''r"{\\textsc{\\large Berufsschule Aarau}}\\\\[0.6ex]",''',
+     '''r"{\\textsc{\\large Berufsschule Aarau}}\\hfill" + logo.tex() + r"\\\\[0.6ex]",'''),
 )
 
 
 def main():
     pfad = Path(sys.argv[1])
     text = pfad.read_text(encoding="utf-8")
-    if "\nimport logo\n" in text:
+    offen = [s for s in STELLEN if s[2] not in text]         # ein früherer Stand hat das Logo schon, aber nicht überall
+    if not offen:
         print("Logo: schon eingebaut.")
         return 2
-    fehlt = [name for name, alt, _ in STELLEN if text.count(alt) != 1]
+    fehlt = [name for name, alt, _ in offen if text.count(alt) != 1]
     if fehlt:
         print("Logo: nichts geändert, diese Stellen passen nicht:", ", ".join(fehlt))
         return 1
-    for _, alt, neu in STELLEN:
+    for _, alt, neu in offen:
         text = text.replace(alt, neu)
     # die alte Zeichnung des App-Symbols braucht es nicht mehr
     ohne = re.sub(r"\n    app_symbol\((?:180|512)\)[^\n]*", "", text)

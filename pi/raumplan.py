@@ -8,6 +8,8 @@ Braucht numpy. Fehlt es, liefert grundriss() None und die Exporte zeigen nur die
 import math
 import zlib
 
+import logo
+
 try:
     import numpy as np
 except ImportError:
@@ -382,7 +384,8 @@ def plan_pdf(punkte, standorte, zeit="", name="Grundriss aus LiDAR"):
     # Kopf und Fuss
     pdf.text(RAND, hoehe - 11, name, 5.5, True)
     rechts = f"Massstab 1:{massstab}"
-    pdf.text(breite - RAND - pdf.textbreite(rechts, 4.2) * 1.06, hoehe - 11, rechts, 4.2, True)
+    pdf.text(breite - RAND - 16 - pdf.textbreite(rechts, 4.2) * 1.06, hoehe - 11, rechts, 4.2, True)
+    logo.pdf(pdf, breite - RAND, hoehe - 4, 9.5)    # nach dem Massstab: was davor steht, liest «Messen» als Karte
     pdf.linie(RAND, hoehe - KOPF + 1, breite - RAND, hoehe - KOPF + 1, 0.3)
     pdf.linie(RAND, FUSS - 2, breite - RAND, FUSS - 2, 0.3)
     schritt = next(k for k in (100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000) if k / massstab >= 18)

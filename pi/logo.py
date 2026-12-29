@@ -4,9 +4,11 @@ die drei roten Strahlen gehen durch die Tür hinaus.
 
 svg()      Zeichen für Berichte im Browser
 pdf()      Zeichen auf eine Seite der PDF-Berichte (raumplan.Pdf)
+tex()      Zeichen für die LaTeX-Exporte
 symbol()   App-Symbol als PNG
 """
 import base64
+import math
 
 BREIT, HOCH = 110.0, 88.0          # Mass der Zeichnung, y zeigt nach unten
 ROT = (232 / 255, 19 / 255, 43 / 255)
@@ -59,8 +61,20 @@ def pdf(seite, rechts, oben, hoehe):
     for vielecke, farbe in ((WAENDE, SCHWARZ), (TUER, ROT)):
         for v in vielecke:
             seite.flaeche([(links + x * m, oben - y * m) for x, y in v], farbe)
-    seite.scheibe(links + PUNKT[0] * m, oben - PUNKT[1] * m, PUNKT[2] * m, ROT)
+    x, y, r = links + PUNKT[0] * m, oben - PUNKT[1] * m, PUNKT[2] * m
+    seite.flaeche([(x + r * math.cos(i * math.pi / 36), y + r * math.sin(i * math.pi / 36)) for i in range(72)], ROT)
     return BREIT * m
+
+
+def tex(hoehe=15):
+    """Zeichen für LaTeX (tikz), Höhe in mm. Hängt an der Oberkante der Zeile und braucht selbst keinen Platz."""
+    m = hoehe / HOCH
+    teile = [rf"\smash{{\raisebox{{\dimexpr1.6ex-\height}}{{\begin{{tikzpicture}}[x={m:.4f}mm,y=-{m:.4f}mm]",
+             r"\definecolor{logorot}{RGB}{232,19,43}"]
+    for vielecke, farbe in ((WAENDE, "black"), (TUER, "logorot")):
+        teile += [rf"\fill[{farbe}] " + "--".join(f"({x:g},{y:g})" for x, y in v) + "--cycle;" for v in vielecke]
+    x, y, r = PUNKT
+    return "%\n".join(teile + [rf"\fill[logorot] ({x:g},{y:g}) circle[radius={r * m:.4f}mm];", r"\end{tikzpicture}}}"])
 
 
 def symbol(groesse):
