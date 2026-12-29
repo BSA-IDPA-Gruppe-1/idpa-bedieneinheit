@@ -60,9 +60,12 @@ class Ablauffahrer(Wegfahrer):
 
     NAME = "Automation"
     BESTAETIGEN_S = 4.0
+    ABSTAND_MM = 150                                 # so viel Platz bleibt vor einem Hindernis
+    ZIEL_GENAU = 0.35                                # Drehungen auf 3 Grad genau
 
     def __init__(self, st, g, karte, lage, tempo_mm_s, ganz=True):
         super().__init__(st, g, karte, lage, tempo_mm_s, ganz)
+        self["modus"] = "ablauf"
         self.befehl = None                           # ("gerade", (x, y), Richtung, Sinn) oder ("drehen", Ziel, Rest)
         self.fertig = self.unbrauchbar = False
         self.versperrt = None                        # Text: was im Weg steht
@@ -127,6 +130,12 @@ class Ablauffahrer(Wegfahrer):
         if self._geortet(jetzt):
             self._ausfuehren(jetzt)
 
+    def _richtung_egal(self, u):                     # nach einer geraden Strecke fehlt nur noch wenig
+        return self.befehl[0] == "gerade" and u["danach"] == "ziel"
+
+    def _halteabstand(self, rest):
+        return self.ABSTAND_MM if self.halt_mm is None else self.halt_mm
+
     def _vorausplanen(self, c, lage, jetzt):         # fährt genau die verlangte Linie, nie aussen herum
         return False
 
@@ -148,7 +157,7 @@ class Ablauffahrer(Wegfahrer):
         if self.halt_mm is not None:
             self.fertig = True
             self._phase("fertig", jetzt)
-        elif frei > ek.HALT_MM + 80:
+        elif frei > self.ABSTAND_MM + 60:
             self.versperrt = None
             self._ausfuehren(jetzt)
         else:

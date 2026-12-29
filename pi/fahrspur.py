@@ -69,6 +69,7 @@ class Spurmesser:
         self.v_ist = self.om_ist = 0.0           # laut LiDAR, sonst Modell
         self.scan_nr = None
         self.fehler = None
+        self.fuehrer = None                      # wer die Lage gerade selbst misst
         self.ausrichtung = Ausrichtung(st, m)
         self.neu()
         if ek.np is not None and not SYNCHRON:
@@ -133,8 +134,21 @@ class Spurmesser:
 
     # ---------- Regeltakt ----------
 
+    def uebergabe(self):
+        """Hat «Raum selbst erfassen» oder ein Fahrer aufgehört? Dann geht es sofort mit seiner Lage weiter, die eigene ist veraltet."""
+        st = self.st
+        if self.gefuehrt:
+            self.fuehrer = self._fuehrer()
+        elif self.fuehrer is not None:
+            g, self.fuehrer = self.fuehrer, None
+            if any(st.spur_pose) and hasattr(g, "karte"):
+                self.uebernehmen(g)
+            else:                                    # Startpunkt inzwischen neu gesetzt
+                self.neu(st.spur_pose)
+
     def takt(self, dt, jetzt):
         st, auto = self.st, self.st.automation
+        self.uebergabe()
         self.signale.append((jetzt, st.links.ist, st.rechts.ist))
         while len(self.signale) > 1 and self.signale[1][0] <= jetzt - ek.WIRK_S + 0.001:
             self.signale.popleft()
@@ -164,14 +178,7 @@ class Spurmesser:
         if not self.folgt:
             self.v_ist, self.om_ist = self.v_n * auto.faktor_weg, self.om_n * auto.faktor_dreh
         if self.gefuehrt:
-            self.fuehrer = self._fuehrer()
             self.v_ist, self.om_ist = getattr(self.fuehrer, "v_ist", 0.0), getattr(self.fuehrer, "om_ist", 0.0)
-        elif getattr(self, "fuehrer", None) is not None:
-            g, self.fuehrer = self.fuehrer, None
-            if any(st.spur_pose) and hasattr(g, "karte"):
-                self.uebernehmen(g)
-            else:                                    # Startpunkt inzwischen neu gesetzt
-                self.neu(st.spur_pose)
         self.ausrichtung.takt(jetzt)
         if SYNCHRON:
             self.rechne()
@@ -197,7 +204,7 @@ class Spurmesser:
         li = self.st.lidar
         with li.lock:
             nr, scan, ende = li.scan_nr, li.scan, li.letzte_umdrehung
-        if nr == self.scan_nr or self.gefuehrt or ek.np is None:
+        if nr == self.scan_nr or self.gefuehrt or self.fuehrer is not None or ek.np is None:
             return False
         self.scan_nr = nr
         if self.ausrichtung.wartet:              # diese Umdrehung ist teils mit der alten Ausrichtung gemessen

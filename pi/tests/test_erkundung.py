@@ -9,17 +9,21 @@ PROJ=Path(__file__).resolve().parent.parent; sys.path[:0]=[str(PROJ),str(PROJ/"s
 import testfahrt
 
 def heim_lauf(art,ab,winkel):
-    """Mitten in der Erkundung reisst die Verbindung ab (F02) oder der Akku wird tief: Die Rückkehr übernimmt."""
-    import erkundung,fahrspur,sim_welt,heimweg,navigation
-    erkundung.SYNCHRON=fahrspur.SYNCHRON=True
+    """Mitten in der Erkundung reisst die Verbindung ab oder der Akku wird tief. art: allein (macht ohne App fertig), funk (das ist
+    ausgeschaltet, F02 fährt zurück) oder akku."""
+    import automation,erkundung,fahrspur,sim_welt,heimweg,navigation
+    erkundung.SYNCHRON=fahrspur.SYNCHRON=navigation.SYNCHRON=True; sim_welt.RECHENZEIT.update(vorbereiten=0.3,_fahrer_bauen=0.6,_nachmessen=1.2)
     def vorher(sim):
-        erkundung.anschliessen(vars(sim.m)); heimweg.time=navigation.time=types.SimpleNamespace(monotonic=sim.uhr.monotonic,sleep=time.sleep,time=time.time)
-    sim=sim_welt.Simulation(str(PROJ/"fahrzeug.py"),sim_welt.WELTEN["zimmer"](),tempfile.mkdtemp(),vorher=vorher,vmax=700,zufall=1,lidar_winkel=winkel,signal=(lambda t:t<ab) if art=="funk" else None)
-    w=sim.m.konfig.werte; w["rueckkehr_signalverlust"]=art=="funk"; akku=sim.st.akku; stand=akku.stand
+        erkundung.anschliessen(vars(sim.m)); faeden=sim_welt.faeden(sim.uhr)
+        for m in (heimweg,automation): m.threading=faeden
+        for m in (heimweg,automation,navigation): m.time=sim.uhr
+    sim=sim_welt.Simulation(str(PROJ/"fahrzeug.py"),sim_welt.WELTEN["zimmer" if art=="allein" else "keller"](),tempfile.mkdtemp(),vorher=vorher,zufall=1,lidar_winkel=winkel,signal=None if art=="akku" else (lambda t:t<ab))
+    w=sim.m.konfig.werte; w["weiter_ohne_app"]=art!="funk"; w["rueckkehr_signalverlust"]=art=="funk"; akku=sim.st.akku; stand=akku.stand
     def haken(x):
         if art=="akku" and x.uhr.t-1000>ab: w["heim_akku"]=True; akku.stand=lambda:{**stand(),"prozent":10}
-        if x.st.rueckkehr: time.sleep(sim_welt.TICK)          # die Rückkehr rechnet nebenher, darum in echter Zeit
-    b=sim.lauf(200,haken=haken); b["texte"]=[x for _,x in sim.texte]; print(json.dumps(b),flush=True); os._exit(0)
+    b=sim.lauf(400,haken=haken)
+    for _ in range(700): sim.tick()
+    b=dict(sim.bericht(sim.st.meldung),texte=[x for _,x in sim.texte],frei=sim.st.freigegeben); print(json.dumps(b),flush=True); os._exit(0)
 if "--heim" in sys.argv: heim_lauf(sys.argv[2],float(sys.argv[3]),float(sys.argv[4]))
 
 fehler=[]
@@ -44,14 +48,16 @@ with concurrent.futures.ThreadPoolExecutor(max(1,(os.cpu_count() or 2)-1)) as po
         b=l.result()
         if "absturz" in b: pruef(n,False,b["absturz"][-300:]); continue
         info=f"{b['deckung']} %, {len(b['kontakte'])} Kontakte, {b['abstand_start_cm']} cm vom Start, {b['schluss']}"
-        if n in ("Verbindung länger als 10 s weg","LiDAR fällt ganz aus"): pruef(n+": hält an",not b["kontakte"],info)
+        if n=="LiDAR fällt ganz aus": pruef(n+": hält an",not b["kontakte"],info)
         elif n in ("Glastür","Dinge unter der LiDAR-Ebene","Person läuft durch das Zimmer","LiDAR rutscht nach 15 s um 25 Grad"): pruef(n+": kommt zurück",b["abstand_start_cm"]<15,info)
         else: pruef(n,b["deckung"]>=88 and not b["kontakte"] and b["abstand_start_cm"]<12,info)
-HEIM={"Verbindung weg, F02 ein: Erkundung endet, fährt heim":("funk","14","0"),"  auch mit verdrehtem LiDAR":("funk","25","-21"),"Akku tief: Erkundung endet, fährt heim":("akku","4","0")}
+HEIM={"Verbindung weg: misst allein fertig und kommt zurück":("allein","9","0"),"Verbindung weg, F02 ein, Weiterfahren aus: Erkundung endet, fährt heim":("funk","30","0"),"  auch mit verdrehtem LiDAR":("funk","40","-21"),"Akku tief: Erkundung endet, fährt heim":("akku","20","0")}
 ps={n:subprocess.Popen([sys.executable,__file__,"--heim",*a],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) for n,a in HEIM.items()}
 for n,p in ps.items():
     z=(p.communicate()[0].strip().splitlines() or [""])[-1]
     try: b=json.loads(z)
     except ValueError: pruef(n,False,z[-300:]); continue
-    pruef(n,"Rückkehr" in b["texte"] and any("Startpunkt erreicht" in x for x in b["texte"]) and b["abstand_start_cm"]<12 and not b["kontakte"],f"{b['abstand_start_cm']} cm vom Start, {len(b['kontakte'])} Kontakte, {b['texte'][-1]}")
+    da=b["abstand_start_cm"]<12 and not b["kontakte"]; info=f"{b['abstand_start_cm']} cm vom Start, {len(b['kontakte'])} Kontakte, {b['deckung']} % erfasst, {b['schluss']}"
+    if HEIM[n][0]=="allein": pruef(n,da and "ganzer Raum erfasst" in b["schluss"] and "Freigabe aufgehoben" in b["schluss"] and not b["frei"] and b["deckung"]>=88,info)
+    else: pruef(n,da and any("Rückkehr gestartet" in x for x in b["texte"]) and any("Startpunkt erreicht" in x for x in b["texte"]),info)
 print("FEHLER:",fehler or "keine",flush=True); os._exit(1 if fehler else 0)

@@ -786,14 +786,20 @@ class Automation(Folgen):
         st, spur = self.st, self.st.fahrspur
         neu = None
         try:
-            lage, karte = tuple(st.spur_pose), spur.karte
-            if karte is None or spur.fehl or spur.mitte != (0.0, 0.0):
-                with st.lidar.lock:
-                    scan = st.lidar.scan
-                p, karte = spur._punkte(scan), erkundung.Punktkarte()
+            with st.lidar.lock:
+                scan = st.lidar.scan
+            lage, karte, ganz, p = tuple(st.spur_pose), spur.karte, spur.ganz, spur._punkte(scan)
+            if karte is not None and not spur.fehl and spur.mitte == (0.0, 0.0):
+                e = karte.einpassen(p, lage)         # steht es noch dort, oder hat es jemand umgestellt?
+                if not (e and e[1] >= 0.45 and math.dist(e[0][:2], lage[:2]) < 150 and abs(nav.rund(e[0][2] - lage[2])) < 0.3):
+                    karte = None
+            else:
+                karte = None
+            if karte is None:
+                karte, ganz = erkundung.Punktkarte(), False
                 karte.dazu(lage, p, erkundung.normalen(p), True)
             if len(karte.p) >= 40:
-                neu = Ablauffahrer(st, self.m, karte, lage, l["a"]["tempo"] / 100 * st.antrieb.TEMPO_MM_S, spur.ganz)
+                neu = Ablauffahrer(st, self.m, karte, lage, l["a"]["tempo"] / 100 * st.antrieb.TEMPO_MM_S, ganz)
         except Exception:
             import traceback
             traceback.print_exc()

@@ -112,6 +112,8 @@ GEMESSEN = {}                   # letztes Einmessen: {"t": Zeit, "eigen": eigene
 GELERNT = {}                    # so fährt es auf diesem Boden: Motoren, Lenken, Gas zum Losfahren
 VERSATZ = {}                    # Geradeaus-Korrektur während einer Erkundung, {1: vorwärts, -1: rückwärts}. Leer: Einstellung gilt
 LETZTE = {}                     # letzte fertige Gesamtkarte: {"version", "zusatz": (Weg, Boden, Name)}
+LEER_MAX_S = 10.0
+FESTGEFAHREN = "Das Fahrzeug steckt fest und bewegt sich nicht mehr. Bitte frei hinstellen."
 OFFEN = {}                      # abgebrochene Erkundung, die weitergehen kann: {"ek", "t"}
 
 
@@ -816,11 +818,12 @@ class Erkunder(dict):
     fährt mit der gleichen Klasse."""
 
     NAME = "Erkundung"
+    ZIEL_GENAU = 0.6                                 # Anteil der Dreh-Toleranz am Startpunkt und beim Rangieren
 
     def __init__(self, st, g, client):
         k = g["konfig"]
         super().__init__(modus="erkunden", phase="start", ortung=None, anker=None, nr=0, eingefuegt=0,
-                         max=int(k["erkunden_max"]), text="bereitet sich vor")
+                         max=int(einst(g, "erkunden_max")), text="bereitet sich vor")
         self.st, self.g, self.zeit = st, g, g["time"].monotonic
         jetzt = self.zeit()
         self["start"] = jetzt
@@ -866,7 +869,7 @@ class Erkunder(dict):
         self.ecken = []
         self.ziel = None                             # {"ort", "luecke"} oder {"heim": True}
         self.v_max = V_VOLL_MM_S * float(k["erkunden_tempo"])
-        self.schief = {1: float(k["geradeaus"]), -1: float(k["geradeaus_rueck"])}      # links minus rechts, damit es gerade fährt
+        self.schief = {1: float(einst(g, "geradeaus")), -1: float(einst(g, "geradeaus_rueck"))}      # links minus rechts, damit es gerade fährt
         self.gier = [LENK, LENK]                     # Drehrate (rad/s) je Lenkbefehl beim Rollen, nach links und nach rechts
         self.gier_n = [[0.0, 0.0], [0.0, 0.0]]       # dafür gesammelt: Summe Befehl mal Drehrate und Befehl im Quadrat
         self.gas = self.gas_i = 0.0                  # Gas jetzt, davon Anteil des Tempo-Reglers
@@ -891,9 +894,10 @@ class Erkunder(dict):
         self.geprueft = 0.0
         self.fest_seit = None                        # Wächter: Fahrbefehl ohne Bewegung
         self.fest_n = 0
+        self.leer_s = 0.0                            # so lange schon Gas ohne Bewegung
         self.erledigt = []                           # (x, y, Radius): dort ist nichts mehr zu holen
         self.versuche = []                           # (x, y): Mitte der schon angefahrenen Lücken
-        self.reichweite = 1000.0 * float(k["erkunden_reichweite"])
+        self.reichweite = 1000.0 * float(einst(g, "erkunden_reichweite"))
         self.zu_weit = False                         # es ginge weiter, aber über die eingestellte Reichweite hinaus
         self._nah_neu()
         self.sammlung = []                           # Umdrehungen der laufenden Messung
@@ -910,8 +914,8 @@ class Erkunder(dict):
             setattr(self, name, copy.deepcopy(wert))
         self.dreh = None
         self.sinn = 1                                # fährt den Weg vorwärts (1) oder rückwärts (-1)
-        self.halt_mm = None
         self.wende_ab = None                         # rückwärts: hier zuletzt geprüft, ob es wenden kann
+        self.eingeparkt = 0                          # am Startpunkt: so oft hat es noch nachgerückt
         self.weg_hart = HART[0]                      # mit so viel Abstand ist der Weg geplant
         self.weg_zu = None                           # so weit voraus versperrt etwas den geplanten Weg (mm)
         self.bekannt = None                          # Rückweg: Punkte des Wegs, auf dem es gekommen ist
@@ -1312,6 +1316,7 @@ class Erkunder(dict):
         getattr(self, "_p_" + self["phase"])(dt, jetzt)
         if self.an:
             self._waechter(jetzt)
+            self._leerlauf(dt)
             self._diagnose(jetzt)
 
     def _verbindung(self, jetzt):
@@ -1322,11 +1327,11 @@ class Erkunder(dict):
         elif not weg and self.weg_seit is not None:
             if self.weg_gemeldet:
                 self._protokoll(f"Verbindung wieder da, war {jetzt - self.weg_seit:.0f} s weg")
-                self.st.meldung = "Verbindung wieder da, die Erkundung läuft noch."
+                self.st.meldung = f"Verbindung wieder da, die {self.NAME} läuft noch."
             self.weg_seit, self.weg_gemeldet = None, False
         elif weg and not self.weg_gemeldet and jetzt - self.weg_seit > 2 and self.ohne_app:
             self.weg_gemeldet = True                 # kurze Unterbrüche gehören zum Alltag, die stehen nicht einzeln im Protokoll
-            self._protokoll("Verbindung zur App weg, macht selbst weiter und kehrt am Schluss zurück")
+            self._protokoll("Verbindung zur App weg, macht selbst weiter" + (" und kehrt am Schluss zurück" if self["modus"] == "erkunden" else ""))
 
     def _waechter(self, jetzt):
         """Letzte Sicherung: Fahrbefehl, aber 2,5 s lang keine Bewegung, egal in welchem Schritt. Dann weg vom Gas."""
@@ -1343,14 +1348,22 @@ class Erkunder(dict):
         self.fest_n += 1
         self._stopp()
         if self.fest_n >= 4:
-            self.beenden((self.schluss + " " if self.schluss else "") + "Das Fahrzeug steckt fest und bewegt sich nicht mehr. "
-                         "Bitte frei hinstellen.")
+            self.beenden((self.schluss + " " if self.schluss else "") + FESTGEFAHREN)
             return
         self._protokoll("bewegt sich nicht, setzt zurück")
         if self["phase"] == "zurueck" and self.rueck["sinn"] < 0:
             self._rueckwaerts(-min(120, max(40, self.frei_vor - 60)), jetzt)
         else:
             self._rueckwaerts(150, jetzt)
+
+    def _leerlauf(self, dt):
+        """Gas, aber schon lange keine Bewegung mehr, auch nicht beim Zurücksetzen: aufhören, statt es endlos zu versuchen."""
+        if abs(self.v_ist) > 40 or abs(self.om_ist) > 0.3:
+            self.leer_s = 0.0
+        elif (self.st.links.soll or self.st.rechts.soll) and self.fehl <= 2 and self["phase"] != "einmessen":
+            self.leer_s += dt
+            if self.leer_s > LEER_MAX_S and self.an:
+                self.beenden((self.schluss + " " if self.schluss else "") + FESTGEFAHREN)
 
     def _phase(self, name, jetzt, text=None):
         self["phase"], self.seit = name, jetzt
@@ -1437,11 +1450,11 @@ class Erkunder(dict):
         VERSATZ.clear()
         k = self.g["konfig"]
         neu = {"geradeaus": round(self.schief[1], 2), "geradeaus_rueck": round(self.schief[-1], 2)}
-        neu = {n: w for n, w in neu.items() if abs(w - k[n]) > 0.005}
+        neu = {n: w for n, w in neu.items() if abs(w - einst(self.g, n)) > 0.005}
         if self.motor.n and neu:
             try:
                 k.setzen(neu)
-            except (OSError, ValueError):
+            except (OSError, ValueError, KeyError):
                 k.werte.update(neu)
 
     def _anfahren(self, jetzt):
@@ -2212,7 +2225,7 @@ class Erkunder(dict):
             fehler = u.pop("weit")
         u["n"] += 1
         # Nach mehreren Versuchen reicht es ungefähr, beim Fahren lenkt es den Rest aus
-        genug = DREH_TOLERANZ * (1.0 if u["n"] <= 3 else 1.5 if u["n"] <= 6 else 2.3) * (0.6 if u["danach"] in ("rangieren", "ziel") else 1.0)
+        genug = DREH_TOLERANZ * (1.0 if u["n"] <= 3 else 1.5 if u["n"] <= 6 else 2.3) * (self.ZIEL_GENAU if u["danach"] in ("rangieren", "ziel") else 1.0)
         if u["danach"] == "fahren" and not self.rang:
             if self._platz_zum_rollen(fehler):
                 genug = max(genug, DREH_ROLLEND)
@@ -2233,7 +2246,7 @@ class Erkunder(dict):
             self._ausweichen(jetzt, "dreht sich nicht")
             return
         if not self.drehung_frei(fehler):
-            if u["danach"] in ("ziel", "rangieren"): # am Startpunkt ist die Richtung nicht so wichtig, beim Rangieren neu rechnen
+            if self._richtung_egal(u):
                 self._phase(u["danach"], jetzt)
                 return
             anders = fehler - math.copysign(2 * math.pi, fehler)
@@ -2248,6 +2261,10 @@ class Erkunder(dict):
                 return
         u.update(ab=lage[2], nom=self.nom_dreh, rest=fehler, seit=jetzt, soll=0.0, bewegt=None)
         self._phase("drehen", jetzt)
+
+    def _richtung_egal(self, u):
+        """Kein Platz zum Drehen: Am Startpunkt ist die Richtung nicht so wichtig, beim Rangieren rechnet es neu."""
+        return u["danach"] in ("ziel", "rangieren")
 
     def _losfahren(self, jetzt):
         self._phase("fahren", jetzt)
@@ -2407,10 +2424,7 @@ class Erkunder(dict):
             vor = self._frei_strecke(r, max(5, self.rang["rand"] - 3))
         else:
             vor = self.frei_vor if r > 0 else self.frei_hinten
-        # An der Ecke hält es ohnehin, ausser es fährt dort ohne Halt weiter
-        halt = 45 if self.rang else min(50 if self.eng_seitlich else HALT_MM, rest + 45)
-        if self.halt_mm is not None:                 # Automation: so weit vor dem Hindernis ist das Ziel
-            halt = self.halt_mm
+        halt = self._halteabstand(rest)
         frei = vor - min(v, 1.5 * self.v_max) * (jetzt - self.pts_zeit + 0.10)
         if frei < halt:
             self._stopp()
@@ -2433,6 +2447,10 @@ class Erkunder(dict):
             self.rang = None                         # aus der engen Stelle heraus
         if not self._richtung_pruefen(jetzt) and self._haengt(jetzt, r):
             self._kontakt(jetzt)
+
+    def _halteabstand(self, rest):
+        """So viel Platz bleibt vor dem Hindernis. An der Ecke hält es ohnehin, ausser es fährt dort ohne Halt weiter."""
+        return 45 if self.rang else min(50 if self.eng_seitlich else HALT_MM, rest + 45)
 
     def _kann_wenden(self, c):
         """Rückwärts unterwegs: Ist hier genug Platz, und lohnt es sich noch?"""
@@ -2624,10 +2642,10 @@ class Erkunder(dict):
         else:
             frei = self.frei_hinten if r["sinn"] < 0 else self.frei_vor
         dauer = jetzt - self.seit
-        nachlauf = abs(self.v_ist) * 0.08 if self.rang else 0.0
-        if weg + nachlauf >= r["weit"] or frei < 45 or dauer > 3.0:
+        nachlauf = abs(self.v_ist) * (0.08 if self.rang else 0.25 if "danach" in r else 0.0)
+        if weg + nachlauf >= r["weit"] or frei < 45 or dauer > (6.0 if "danach" in r else 3.0):
             self._stopp()
-            self._phase("rangieren" if self.rang else "planen", jetzt)
+            self._phase(r.get("danach") or ("rangieren" if self.rang else "planen"), jetzt)
             return
         rest = r["weit"] - weg
         self._regeln(r["sinn"] * min(100.0 if self.rang else 170.0, rest * 1.5 + 60), rund(r["ab"][2] - lage[2]), dt, jetzt)
@@ -2636,7 +2654,7 @@ class Erkunder(dict):
         self._stopp()
         self.ecken = []
         if (self.ziel or {}).get("heim"):
-            self.auftrag = None
+            self.auftrag, self.eingeparkt = None, 0
             self._drehen_auf(0.0, jetzt, danach="ziel")
             return
         self._versucht()
@@ -2653,9 +2671,26 @@ class Erkunder(dict):
             z["gezaehlt"] = True
             self.versuche.append(z["luecke"])
 
+    def _einparken(self, jetzt):
+        """Vor einer Wand kommt es vorwärts nicht ganz bis zum Startpunkt: Nach dem Wenden setzt es den Rest zurück. True: fährt."""
+        if not self._steht() or not self.mess or self.mess[-1][0] < self.seit + 0.12:
+            self._stopp()
+            return jetzt - self.seit < 1.5
+        lage = self.mess[-1][1]
+        x, y = ursprung((0.0, 0.0, 0.0), lage)[:2]   # der Startpunkt, vom Fahrzeug aus gesehen
+        frei = self.frei_vor if y > 0 else self.frei_hinten
+        if self.eingeparkt >= 2 or not 35 < abs(y) < 300 or abs(x) > 150 or frei < 60:
+            return False
+        self.eingeparkt += 1
+        self._rueckwaerts(-math.copysign(min(abs(y), frei - 50), y), jetzt)
+        self.rueck["danach"] = "ziel"
+        return True
+
     def _p_ziel(self, dt, jetzt):
         """Zurück am Startpunkt."""
         st = self.st
+        if self._einparken(jetzt):
+            return
         self.beenden(f"{self.schluss} Wieder am Startpunkt.")
         st.spur_loeschen()
         st.fahrtenbuch.clear()
@@ -3005,6 +3040,19 @@ def raumbild(punkte, standorte, bahn, frei, schrift):
 # Anschluss an fahrzeug.py
 # =====================================================================
 
+EINSTELLUNGEN = {
+    "erkunden_max": (25, 2, 40, 1, "Erkundung höchstens", "Standorte", "Fahren"),
+    "erkunden_reichweite": (30, 3, 45, 1, "Erkundung vom Startpunkt höchstens", "m", "Fahren"),
+    "geradeaus": (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur vorwärts (minus: links weniger)", "%", "Fahren"),
+    "geradeaus_rueck": (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur rückwärts", "%", "Fahren"),
+}
+
+
+def einst(g, name):
+    """Eigene Einstellung. Rückkehr und Automation fahren auch, wenn die Erkundung nicht angeschlossen ist."""
+    return g["konfig"].werte.get(name, EINSTELLUNGEN[name][0])
+
+
 def masse(g):
     """(Front, Heck) in mm ab LiDAR-Mitte. 0 in den Einstellungen heisst: nicht gemessen, Schätzung verwenden."""
     k = g["konfig"].werte
@@ -3019,10 +3067,7 @@ def anschliessen(g):
     if not selbst:
         neu["lidar_front_mm"] = (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Front (0 = Schätzung 23 cm)", "mm", "Kollisionsschutz")
         neu["lidar_heck_mm"] = (0, 0, 500, 5, "Abstand LiDAR-Mitte bis Heck (0 = Schätzung 15 cm)", "mm", "Kollisionsschutz")
-    neu["erkunden_max"] = (25, 2, 40, 1, "Erkundung höchstens", "Standorte", "Fahren")
-    neu["erkunden_reichweite"] = (30, 3, 45, 1, "Erkundung vom Startpunkt höchstens", "m", "Fahren")
-    neu["geradeaus"] = (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur vorwärts (minus: links weniger)", "%", "Fahren")
-    neu["geradeaus_rueck"] = (0.0, -0.3, 0.3, 0.01, "Geradeaus-Korrektur rückwärts", "%", "Fahren")
+    neu.update(EINSTELLUNGEN)
     schema.pop("erkunden_standorte", None)
     konfig.werte.pop("erkunden_standorte", None)
     for name, e in neu.items():

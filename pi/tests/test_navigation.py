@@ -42,8 +42,10 @@ def app():
         time.sleep(0.1)
 def warte(sek,bis=lambda:A.lauf is None):
     t=time.time()
-    while time.time()-t<sek and not bis(): time.sleep(0.02)
-    return bis()
+    while time.time()-t<sek:
+        if bis(): time.sleep(0.03); return True          # die Meldung kommt im gleichen Takt, aber erst danach
+        time.sleep(0.02)
+    return bool(bis())
 def hin(x,y,w): wahr[:]=[x,y,w]; f.SimQuelle.standort=tuple(wahr); SPUR.clear(); platz[0]=9.0; time.sleep(0.4)
 def frei(): s.kontakt("a"); s.freigeben("a",True)
 def tu(aktion,**w): return A.aktion(dict(aktion=aktion,**w),"a")
@@ -80,7 +82,8 @@ elif TEIL=="punkt":
     tu("ziel",x=0,y=1000,tempo=35); warte(8,lambda:s.links.ist>0.1); s.fahren_stufenlos(0,-0.5,"a"); time.sleep(0.05); pruef("Joystick bricht ab",A.lauf is None and A.lotse is None,s.meldung); s.fahren("stopp","a"); warte(2,steht)
     def los(): hin(-0.45,-0.3,0); s.freigegeben or frei(); tu("ziel",x=0,y=1000,tempo=35); return warte(8,lambda:s.links.ist>0.1)
     ok=los(); s.notstopp("b"); time.sleep(0.05); pruef("Not-Stopp bricht ab",ok and A.lauf is None and A.lotse is None and steht())
-    ok=los(); still[0]=False; t=time.time(); warte(3); pruef("Signalverlust bricht nach 0,5 s ab",ok and time.time()-t<0.8 and steht() and "Signalverlust" in s.meldung,f"{time.time()-t:.2f} s"); still[0]=True; time.sleep(0.4)
+    ok=los(); still[0]=False; ok=ok and warte(50); pruef("Signalverlust: fährt allein bis zum Ziel",ok and "fertig" in s.meldung and dist(-0.45,0.7)<10,f"{dist(-0.45,0.7):.0f} cm daneben, {s.meldung}"); warte(12,lambda:not s.freigegeben); pruef("  danach ist die Freigabe weg",not s.freigegeben and steht(),s.meldung); still[0]=True; time.sleep(0.4)
+    f.konfig.werte["weiter_ohne_app"]=False; ok=los(); still[0]=False; t=time.time(); warte(3); f.konfig.werte["weiter_ohne_app"]=True; pruef("In den Einstellungen ausgeschaltet: Signalverlust bricht nach 0,5 s ab",ok and time.time()-t<0.8 and steht() and "Signalverlust" in s.meldung,f"{time.time()-t:.2f} s"); still[0]=True; time.sleep(0.4)
     ok=los(); f.SimQuelle.stumm=True; t=time.time(); warte(3); pruef("LiDAR fällt aus: Abbruch",ok and time.time()-t<1.2 and steht(),f"{time.time()-t:.2f} s"); f.SimQuelle.stumm=False
 elif TEIL=="strecke":
     pruef("Strecke im Ablauf ohne Auswahl abgewiesen",raises(lambda:au.pruefen(ablauf(S("strecke",strecke="")))))

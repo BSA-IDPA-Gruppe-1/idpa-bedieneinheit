@@ -50,7 +50,7 @@ try:
     r=halten("a",0,1,.5); pruef("frei: fährt vorwärts",(r["links_us"],r["rechts_us"])==(1650,1350),r["kollision"]["zustand"])
     post("/api/sim",{"hindernis_mm":480}); pruef("unter 30 cm: Warnung",warte_zustand("warnung")); r=halten("a",0,1,.3); pruef("Warnung fährt noch",r["links_us"]==1650,r["links_us"])
     post("/api/sim",{"hindernis_mm":350}); pruef("unter 15 cm: gesperrt",warte_zustand("gesperrt")); r=halten("a",0,1,.2); pruef("vorwärts gesperrt, Neutral",(r["links_us"],r["rechts_us"])==(1500,1500),(r["links_us"],r["rechts_us"]))
-    ev=json.loads(get("/api/ereignisse"))[0:3]; k=[e for e in ev if e["art"]=="Kollision"]; pruef("Kollision rot im Protokoll",k and k[0]["stufe"]=="fehler",ev[0]["text"])
+    ev=json.loads(get("/api/ereignisse"))[0:3]; k=[e for e in ev if e["art"]=="Schutz gesperrt"]; pruef("Kollisionsschutz im Protokoll",k and k[0]["stufe"]=="warnung",ev[0]["text"])
     r=halten("a",0,-1,.5); pruef("rückwärts möglich",r["links_us"]<1500 and r["rechts_us"]>1500,(r["links_us"],r["rechts_us"]))
     r=halten("a",1,0,.4); pruef("drehen möglich",r["links_us"]>1500 and r["rechts_us"]>1500,(r["links_us"],r["rechts_us"],r["zustand"]))
     r=halten("a",0.7,0.7,.4); l,rr=r["links_prozent"],r["rechts_prozent"]; pruef("Bogen: nur Vorwärtsanteil fällt weg",l==-rr and l>0,(l,rr))

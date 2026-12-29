@@ -45,8 +45,10 @@ def start(a):
     nr=A.aktion({"aktion":"speichern","automation":a},"a"); A.aktion({"aktion":"start","id":nr},"a"); return nr
 def warte(sek,bis=lambda:A.lauf is None):
     t=time.time()
-    while time.time()-t<sek and not bis(): time.sleep(0.02)
-    return bis()
+    while time.time()-t<sek:
+        if bis(): time.sleep(0.03); return True          # die Meldung kommt im gleichen Takt, aber erst danach
+        time.sleep(0.02)
+    return bool(bis())
 def hin(x,y,w): wahr[:]=[x,y,w]; f.SimQuelle.standort=tuple(wahr); time.sleep(0.4)
 def steht(): return s.links.signal==0 and s.rechts.signal==0
 def abgewiesen(a,client="a"):
@@ -65,23 +67,25 @@ hin(-0.45,-0.3,0); start(ablauf(S("bis_hindernis",abstand_cm=40))); ok=warte(40)
 pruef("Bis Hindernis: 40 cm ab Front (Annahme 25 cm)",ok and 0.33<rest<0.45,f"{rest*100:.0f} cm")
 hin(-0.45,1.2,0); start(ablauf(S("fahren",cm=200),S("warten",s=1),hindernis="weiter")); m=[]
 while A.lauf: m.append(2.0-wahr[1]-0.25); time.sleep(0.02)
+time.sleep(0.1)
 pruef("Hindernis, «Nächster Schritt»: hält mit Abstand und macht weiter","fertig" in s.meldung and min(m)>0.10,f"{min(m)*100:.0f} cm")
 hin(-0.45,1.2,0); start(ablauf(S("fahren",cm=200),hindernis="stopp")); pruef("Hindernis, «Sofort stoppen»",warte(20) and "Hindernis vorne" in s.meldung,s.meldung)
 hin(-0.45,1.6,0); t=time.time(); start(ablauf(S("fahren",cm=30),hindernis="warten")); pruef("Hindernis, «warten»: stoppt nach 10 s",warte(20) and 9.5<time.time()-t<13 and "Hindernis" in s.meldung,f"{time.time()-t:.1f} s")
 hin(-0.45,-0.55,0); y0=wahr[1]; start(ablauf(S("fahren",cm=-100),hindernis="stopp")); pruef("Rückwärts: sieht das Hindernis hinten",warte(20) and "hinten" in s.meldung and wahr[1]>-0.73,f"{s.meldung} {wahr[1]:.2f}")
-hin(-0.45,1.85,0); a0=wahr[2]; start(ablauf(S("drehen",grad=90),hindernis="stopp")); pruef("Zu wenig Platz zum Drehen: bleibt stehen",warte(10) and "Platz" in s.meldung and wahr[2]==a0,s.meldung)
+hin(-0.45,1.76,0); a0=wahr[2]; start(ablauf(S("drehen",grad=90),hindernis="stopp")); pruef("Zu wenig Platz zum Drehen: bleibt stehen",warte(10) and "Platz" in s.meldung and wahr[2]==a0,s.meldung)
 hin(-0.45,-0.3,0)
 
 # --- Abbruch: jeder Weg hält sofort ---
 def unterwegs():
     hin(-0.45,-0.3,0)
     if not s.freigegeben: frei()
-    warte(2,steht); start(ablauf(S("fahren",cm=200))); return warte(5,lambda:s.links.ist>0.2)
+    warte(2,steht); start(ablauf(S("fahren",cm=200))); return warte(5,lambda:s.links.ist>0.05)
 for n,tun,text in (("Joystick",lambda:s.fahren_stufenlos(0,-0.5,"a"),"manuelle"),("Stopp-Taste",lambda:s.stopp_taste("a"),"manuelle"),("Knopf",lambda:A.aktion({"aktion":"stopp"},"a"),"gestoppt"),
                    ("Not-Stopp",lambda:s.notstopp("b"),"")):
-    ok=unterwegs(); tun(); time.sleep(0.05); vor=s.links.signal>0; pruef("Abbruch durch "+n,ok and A.lauf is None and not vor and text in s.meldung,s.meldung); s.fahren("stopp","a")
+    ok=unterwegs(); tun(); time.sleep(0.05); vor=s.links.ist>0; pruef("Abbruch durch "+n,ok and A.lauf is None and not vor and text in s.meldung,s.meldung); s.fahren("stopp","a")
 ok=unterwegs(); A.aktion({"aktion":"stopp"},"b"); pruef("Fremdes Gerät kann nicht stoppen (ausser Not-Stopp)",ok and A.lauf is not None); A.aktion({"aktion":"stopp"},"a")
-ok=unterwegs(); still[0]=False; t=time.time(); warte(3); pruef("Signalverlust: Abbruch nach 0,5 s",ok and 0.3<time.time()-t<0.8 and steht() and "Signalverlust" in s.meldung,f"{time.time()-t:.2f} s"); still[0]=True; time.sleep(0.4)
+ok=unterwegs(); still[0]=False; ok=ok and warte(30); pruef("Signalverlust: Der Ablauf geht allein weiter",ok and "fertig" in s.meldung or "Hindernis" in s.meldung,s.meldung); warte(12,lambda:not s.freigegeben); pruef("  danach ist die Freigabe weg",not s.freigegeben and steht() and "Freigabe aufgehoben" in s.meldung,s.meldung); still[0]=True; time.sleep(0.4)
+f.konfig.werte["weiter_ohne_app"]=False; ok=unterwegs(); still[0]=False; t=time.time(); warte(3); f.konfig.werte["weiter_ohne_app"]=True; pruef("Ausgeschaltet: Signalverlust bricht nach 0,5 s ab",ok and 0.3<time.time()-t<0.8 and steht() and "Signalverlust" in s.meldung,f"{time.time()-t:.2f} s"); still[0]=True; time.sleep(0.4)
 pruef("Fährt nach Signalverlust nicht von selbst weiter",A.lauf is None and steht())
 ok=unterwegs(); f.SimQuelle.stumm=True; t=time.time(); warte(3); pruef("LiDAR fällt aus: Abbruch",ok and time.time()-t<1.2 and "LiDAR" in s.meldung,f"{time.time()-t:.2f} s"); f.SimQuelle.stumm=False; time.sleep(1.5)
 ok=unterwegs(); s.erkunden_aktion("start","a"); s.rueckkehr_aktion("start","a"); s.testfahrt("start",True,"a"); pruef("Während der Automation startet nichts anderes",ok and A.lauf and not s.ek and not s.rueckkehr and not s.testfahrt_bis)

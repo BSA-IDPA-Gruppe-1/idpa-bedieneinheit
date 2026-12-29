@@ -53,7 +53,8 @@ class Heimfahrer(Wegfahrer):
             self.beenden("Der LiDAR erkennt den Ort nicht sicher.")
 
     def _p_ziel(self, dt, jetzt):
-        self.heim.angekommen(self)
+        if not self._einparken(jetzt):
+            self.heim.angekommen(self)
 
     def beenden(self, text, client=""):
         self.heim.nicht_angekommen(self, text)
@@ -77,6 +78,7 @@ class Heimweg(Folgen):
         self.rekorder = None            # nimmt den Weg auf, None: noch nicht losgefahren
         self.anfang = None              # letzter Scan am Startpunkt
         self.abweichung_mm = None       # Abstand zum Startpunkt nach der letzten Rückkehr, laut LiDAR
+        self.ankunft = None             # Lage nach der letzten Rückkehr, solange das Fahrzeug dort steht
         self._zuletzt = 0.0
 
     # ---------- Weg aufnehmen ----------
@@ -84,7 +86,14 @@ class Heimweg(Folgen):
     def neu(self):
         """Der Startpunkt ist hier, die Fahrspur beginnt gleich bei null."""
         self._rekorder_zu()
-        self.anfang = None
+        self.anfang = self.ankunft = None
+
+    def _steht_am_start(self):
+        """Noch nicht losgefahren, oder nach einer Rückkehr noch nicht wieder."""
+        p, spur = self.st.spur_pose, self.st.fahrspur
+        if self.ankunft and (spur.v_n or spur.om_n or math.dist(p[:2], self.ankunft[:2]) > 10):
+            self.ankunft = None
+        return not any(p) or self.ankunft is not None
 
     def nebenbei(self, jetzt):
         """In jedem Regeltakt: am Startpunkt den Scan merken, beim Losfahren die Aufnahme beginnen."""
@@ -92,7 +101,7 @@ class Heimweg(Folgen):
             self.abbrechen()
         if self.lauf or nav.np is None:
             return
-        if not any(self.st.spur_pose):
+        if self._steht_am_start():
             if jetzt - self._zuletzt >= ANFANG_S:
                 self._zuletzt = jetzt
                 self._am_startpunkt(self._scan())
@@ -122,7 +131,7 @@ class Heimweg(Folgen):
         if self.rekorder and self.anfang:            # nach einer Rückkehr gilt die alte Karte weiter
             abstand = nav._abstand(nav.np.array(scan[::3]), nav.np.array(self.anfang))
             if (abstand < 100).mean() < VERSETZT_ANTEIL:
-                self.neu()                           # ausser jemand hat das Fahrzeug woanders hingestellt
+                self.st.spur_loeschen()              # ausser jemand hat das Fahrzeug woanders hingestellt
         self.anfang = scan
 
     def _scan(self):
@@ -148,6 +157,7 @@ class Heimweg(Folgen):
         r, st, konfig = self.rekorder, self.st, self.m["konfig"]
         self.abweichung_mm = None
         spur = st.fahrspur
+        spur.uebergabe()                             # hat eben noch die Erkundung gemessen: gleich mit ihrer Karte weiter
         if konfig["rueckkehr_lidar"] and nav.np is not None and spur.kennt_weg() and tuple(st.spur[0]) == (0.0, 0.0):
             # Der LiDAR hat die ganze Fahrt verfolgt: mit seiner Karte zurück
             lauf = self.lauf = {"a": {"tempo": 100 * konfig["rueckkehr_tempo"], "hindernis": "warten"}, "text": "", "z": {}, "rest": math.inf}
@@ -243,7 +253,7 @@ class Heimweg(Folgen):
         fahrer._aus()
         st._rueckkehr_beenden(f"Startpunkt erreicht, laut LiDAR {self.abweichung_mm / 10:.0f} cm daneben.")
         # Der Startpunkt bleibt, wo er war. Sonst käme bei jeder Rückkehr ein kleiner Fehler dazu
-        st.spur, st.spur_pose = [[0.0, 0.0]], list(lage)
+        st.spur, st.spur_pose, self.ankunft = [[0.0, 0.0]], list(lage), lage
         st.spur_version += 1
         st.fahrtenbuch.clear()
         self._aufnehmen(karte, punkte=[(0.0, 0.0), lage[:2]])
@@ -257,6 +267,9 @@ class Heimweg(Folgen):
         self.abbrechen()
         if not st.freigegeben or not st.lidar.daten_frisch:
             st._rueckkehr_beenden("Rückkehr abgebrochen: " + ("LiDAR fehlt." if st.freigegeben else "Freigabe aufgehoben."))
+            return
+        if erkundung.FESTGEFAHREN in text:
+            st._rueckkehr_beenden("Rückkehr abgebrochen: " + erkundung.FESTGEFAHREN)
             return
         st._alles_neutral()
         st.protokoll.schreiben(f"Rückkehr: {text} Versucht es mit Ausweichen.", st)
