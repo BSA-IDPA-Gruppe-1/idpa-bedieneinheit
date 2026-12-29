@@ -351,7 +351,7 @@
         </div>
         <div class="tile">
           <div class="kopf"><h2>Berichte</h2><label class="pille" for="plandatei">PDF vom Gerät</label><input type="file" id="plandatei" accept="application/pdf,.pdf" hidden></div>
-          <p class="klein" id="auberichtleer">Nach jeder Automation liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
+          <p class="klein" id="auberichtleer">Nach jeder Automation, jedem Einsatz und jeder Fahrt von Hand liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
           <div id="auberichte"></div>
           <button class="pille" id="auberichtmehr" hidden>Alle zeigen</button>
         </div>
@@ -558,10 +558,13 @@
     <div class="kopf"><h2 id="edname">–</h2><button class="rund" id="edzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
     <p class="klein" id="edinfo"></p>
     <p id="ednotiz" hidden></p>
-    <div class="pillen">
-      <a class="pille weiss" id="edbericht" target="_blank" rel="noopener">Bericht</a>
-      <a class="pille" id="edzip">Als ZIP</a>
-      <a class="pille" id="edlatex">Als LaTeX exportieren</a>
+    <a class="pille weiss" id="edzip" download>Alles exportieren</a>
+    <p class="klein" id="edzipinfo"></p>
+    <div class="pillen" id="edeinzeln">
+      <a class="pille" id="edmess" target="_blank" rel="noopener" hidden>Messbericht (PDF)</a>
+      <a class="pille" id="edwerte" download hidden>Messwerte (CSV)</a>
+      <a class="pille" id="edbericht" target="_blank" rel="noopener">Einsatzbericht</a>
+      <a class="pille" id="edlatex">LaTeX</a>
       <button class="pille" id="edloeschen">Löschen</button>
     </div>
     <h3 id="edmarkt">Markierungen</h3>
@@ -690,7 +693,7 @@
     <p>Werte lassen sich im Bereich System innerhalb fester Grenzen ändern, nur im Stillstand. Die Sicherheitswerte bleiben fest im Programm.</p>
     <h3>Einsätze</h3>
     <p>«Messen» neben einer gespeicherten PDF öffnet ihre Karte: zwei Punkte antippen, der Abstand steht darunter. Die Punkte rasten an Wänden und Ecken ein und lassen sich verschieben. Zwei Finger oder das Mausrad zoomen. «PDF vom Gerät» im Bereich Automation öffnet einen Bericht, der auf diesem Gerät gespeichert ist.</p>
-    <p>Im Bereich Einsätze einen Einsatz starten. Fotos, Videos, Scans, Karten und Markierungen landen dann in seinem Ordner. Daraus entsteht ein druckfertiger Bericht. Fotos erhalten eine Einblendung, das Original bleibt zusätzlich erhalten. Gelöschte Einsätze liegen 7 Tage im Papierkorb.</p>
+    <p>Im Bereich Einsätze einen Einsatz starten. Fotos, Videos, Scans, Karten und Markierungen landen dann in seinem Ordner. Daraus entsteht ein druckfertiger Bericht. Am Ende schreibt das Fahrzeug von selbst einen Messbericht über den ganzen Einsatz, auch über die Fahrten von Hand. «Alles exportieren» beim Einsatz lädt alles in einer ZIP-Datei. Fotos erhalten eine Einblendung, das Original bleibt zusätzlich erhalten. Gelöschte Einsätze liegen 7 Tage im Papierkorb.</p>
     <h3>Licht und Kamera</h3>
     <p id="hilfeir">Die IR LEDs schalten über ihren Lichtsensor selbst. Die App kann sie nicht steuern.</p>
     <p>Das Sonnensymbol im Bereich Fahren schaltet den Nachtmodus, er erhöht die Verstärkung.</p>

@@ -532,6 +532,9 @@ body:not(.frei) #austartlos { display:none; }
 .schleier[hidden] .dialog { transform:scale(.97); }
 @keyframes dialogein { from { transform:scale(.96) translateY(8px); } }
 .dialog.breit { width:min(640px, 100%); }
+#edzip { width:100%; justify-content:center; margin-top:14px; }
+#edzipinfo { margin:8px 0 0; }
+#edeinzeln { margin-top:14px; }
 /* Karte aus einer PDF: füllt den ganzen Platz unter dem Kopf */
 .dialog.plan { width:min(1200px, 100%); height:100%; display:flex; flex-direction:column; gap:12px; overflow:hidden; padding-bottom:20px; }
 .dialog.plan > .kopf { flex:none; }

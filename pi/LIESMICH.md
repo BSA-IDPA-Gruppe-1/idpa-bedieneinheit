@@ -174,6 +174,13 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   dazu als CSV (20 Spalten, im Anhang erklärt). Beides liegt im laufenden Einsatz, sonst unter «Ohne Einsatz».
   `berichtschrift.py` enthält die Schrift Latin Modern (GUST Font License) zum Einbetten.
   Gerechnet wird in einem eigenen Prozess mit tiefer Priorität. Ein Fehler im Bericht hält die Fahrt nicht an.
+- **Alles exportieren** (29.12., `export_einbau.py`): Ein Einsatz antippen, «Alles exportieren» lädt eine ZIP-Datei mit Messbericht, Messwerten,
+  Fotos, Videos, Karten, Einsatzbericht, Fahrprotokoll und LaTeX-Projekt. `INHALT.txt` darin erklärt jede Datei. Bei einem laufenden Einsatz
+  ist der Messbericht ein Zwischenstand. Die einzelnen Dateien lassen sich darunter weiterhin allein laden.
+- **Messbericht auch von Hand** (29.12., `bericht.py`): Jeder Einsatz bekommt am Ende einen Messbericht mit CSV über die ganze Zeit, egal ob
+  von Hand oder selbständig gefahren, mit Temperatur, Weg, Abständen, Akku und Signalen. Ohne Einsatz bekommt jede Fahrt von Hand einen,
+  sobald das Fahrzeug eine Minute steht. Die Messwerte eines Einsatzes liegen alle 5 s auf der Karte, auch wenn der Strom ausfällt.
+  Einsätze von früher haben keinen Messbericht, ihre Temperatur steht nur im `fahrprotokoll.csv`. Geprüft mit `tests/test_export.py`.
 - **In der Karte messen** (29.12.): «Messen» neben jedem Bericht, «In der Karte messen» nach einer Fahrt und «Messen» bei den PDF-Dateien
   im Bereich Einsätze öffnen die Karte aus der PDF. Zwei Punkte antippen, der Abstand steht darunter. Punkte rasten an Wänden und Ecken
   ein, der zweite rechtwinklig, und lassen sich verschieben. Zwei Finger oder das Mausrad zoomen. «PDF vom Gerät» öffnet eine Datei, die auf dem

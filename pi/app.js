@@ -3132,7 +3132,7 @@ $("einsatzstart").onclick = async () => {
   if (j) { ["einsatzname", "einsatznotiz", "einsatzobjekt"].forEach(i => $(i).value = ""); einsaetzeHolen(); }
 };
 $("einsatzende").onclick = async () => {
-  if (await apiFehler("/api/einsatz", {aktion: "ende"})) einsaetzeHolen();
+  if (await apiFehler("/api/einsatz", {aktion: "ende"})) { hinweis("Einsatz beendet. In der Liste antippen, um alles zu exportieren."); einsaetzeHolen(); }
 };
 function einsatzAnzeigen(s) {
   const e = s.einsatz;
@@ -3158,6 +3158,28 @@ $("feinsatz").onclick = async () => {
   }
 };
 let offenerEinsatz = null;
+// Der Messbericht über den ganzen Einsatz entsteht nach dem Ende. Solange nur die Messwerte da sind, wird er noch geschrieben.
+function einsatzMessbericht(e, basis, mal) {
+  const datei = endung => (e.dateien.find(d => /^bericht_\d+_\d+_Einsatz/.test(d.name) && d.name.endsWith(endung)) || {}).name;
+  const pdf = datei(".pdf"), csv = datei(".csv"), schreibt = !!(e.ende && csv && !pdf && mal > 0);
+  for (const [id, name, mehr] of [["edmess", pdf, "?ansicht=1"], ["edwerte", csv, ""]]) {
+    $(id).hidden = !name;
+    if (name) $(id).href = basis + encodeURIComponent(name) + mehr; else $(id).removeAttribute("href");
+  }
+  $("edzipinfo").textContent = (pdf || csv ? "Eine ZIP-Datei mit Messbericht, allen Messwerten samt Temperatur, Fotos, Videos, Karten und Fahrprotokoll."
+      : "Eine ZIP-Datei mit Fotos, Videos, Karten, Einsatzbericht und Fahrprotokoll samt Temperatur. Einen Messbericht gibt es zu diesem Einsatz nicht.")
+    + (e.aktiv ? " Der Einsatz läuft noch, der Messbericht darin ist ein Zwischenstand." : schreibt ? " Der Messbericht wird gerade geschrieben." : "");
+  if (schreibt) setTimeout(async () => {
+    const offen = () => offenerEinsatz && offenerEinsatz.id === e.id && !$("einsatzdialog").hidden;
+    if (!offen()) return;
+    let neu = e;
+    try { neu = await (await fetch("/api/einsatz?id=" + encodeURIComponent(e.id), {cache: "no-store"})).json(); } catch (f) {}
+    if (!offen() || !neu.dateien) return;
+    $("eddateien").replaceChildren(...dateiZeilen(neu.dateien, basis, basis + "vorschau/"));
+    einsatzMessbericht(neu, basis, mal - 1);
+  }, 2000);
+}
+$("edzip").onclick = () => hinweis("Wird zusammengestellt. Das kann bis zu einer Minute dauern.");
 async function einsatzOeffnen(id) {
   const e = await (await fetch("/api/einsatz?id=" + encodeURIComponent(id), {cache: "no-store"})).json();
   offenerEinsatz = e;
@@ -3168,6 +3190,7 @@ async function einsatzOeffnen(id) {
   $("edbericht").href = basis + "bericht.html";
   $("edzip").href = "/einsatz/" + encodeURIComponent(e.id) + ".zip";
   $("edlatex").href = basis + "latex.zip";
+  einsatzMessbericht(e, basis, 25);
   $("edloeschen").disabled = e.aktiv;
   const marken = $("edmark"); marken.textContent = "";
   $("edmarkt").textContent = "Markierungen (" + e.markierungen.length + ")";
