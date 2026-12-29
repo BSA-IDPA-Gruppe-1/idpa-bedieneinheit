@@ -454,6 +454,8 @@ class Ausrichtung:
 
     def haelt_an(self):
         """Für Rückkehr und Automation: True, solange sie für die Korrektur stehen bleiben sollen."""
+        if self.abw is not None and self.st.fahrspur.gefuehrt:
+            self._von_vorn()                     # der Fahrer prüft seine Richtung selbst, takt() korrigiert jetzt nicht
         if (self.abw is not None and self.eilig) or self.wartet:
             self.st._rk_setzen(0.0, 0.0)
             return True

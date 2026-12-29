@@ -159,10 +159,9 @@ class Heimweg(Folgen):
         spur = st.fahrspur
         spur.uebergabe()                             # hat eben noch die Erkundung gemessen: gleich mit ihrer Karte weiter
         if konfig["rueckkehr_lidar"] and nav.np is not None and spur.kennt_weg() and tuple(st.spur[0]) == (0.0, 0.0):
-            # Der LiDAR hat die ganze Fahrt verfolgt: mit seiner Karte zurück
-            lauf = self.lauf = {"a": {"tempo": 100 * konfig["rueckkehr_tempo"], "hindernis": "warten"}, "text": "", "z": {}, "rest": math.inf}
+            # Der LiDAR hat die ganze Fahrt verfolgt: mit seiner Karte zurück. Sitzt er schief, wird das vor dem ersten takt() korrigiert
+            self.lauf = {"a": {"tempo": 100 * konfig["rueckkehr_tempo"], "hindernis": "warten"}, "text": "", "z": {}, "rest": math.inf, "bauen": True}
             self._rekorder_zu()
-            threading.Thread(target=self._fahrer_bauen, args=(lauf, spur.karte, list(st.spur), tuple(st.spur_pose)), daemon=True).start()
             return True
         if not konfig["rueckkehr_lidar"] or r is None or r.fehler:
             return False
@@ -184,9 +183,12 @@ class Heimweg(Folgen):
         return True
 
     def takt(self, jetzt):
-        lauf = self.lauf
+        lauf, st = self.lauf, self.st
         if self.fahrer:
             self._fahrer_takt(lauf, jetzt)
+            return
+        if lauf.pop("bauen", False):
+            threading.Thread(target=self._fahrer_bauen, args=(lauf, st.fahrspur.karte, list(st.spur), tuple(st.spur_pose)), daemon=True).start()
             return
         if self.lotse is None:                       # wird vorbereitet
             return
