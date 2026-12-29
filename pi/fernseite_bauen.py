@@ -80,6 +80,10 @@ def bauen(alt, ordner, jetzt):
     s = zwischen(s, '<template id="appvorlage">', "</template>", "\n" + koerper.strip() + "\n", "Vorlage")
     s = zwischen(s, "\nconst APP_JS = ", "\n", json.dumps(js, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + ";", "app.js")
     s = zwischen(s, "Gebaut: ", "\n", jetzt, "Datum")
+    # Grosse Dateien brauchen übers Internet länger als die üblichen 8 s, die App gibt dafür opt.warten mit
+    s = s.replace("return http(opt.method, url, opt.body, opt.signal);", "return http(opt.method, url, opt.body, opt.signal, opt.warten);")
+    if s.count("opt.signal, opt.warten);") != 1:
+        sys.exit("FEHLER: Anfragen der App nicht eindeutig gefunden, nichts geschrieben.")
     if ".fernblatt{" not in s:
         s = s.replace("#st-fern{cursor:pointer}\n", FERN_CSS, 1)
     marken = "// Anzeige im Statusbalken der App: Bildqualität ", "// ---------------- Anmeldung und Start"

@@ -532,6 +532,20 @@ body:not(.frei) #austartlos { display:none; }
 .schleier[hidden] .dialog { transform:scale(.97); }
 @keyframes dialogein { from { transform:scale(.96) translateY(8px); } }
 .dialog.breit { width:min(640px, 100%); }
+/* Karte aus einer PDF: füllt den ganzen Platz unter dem Kopf */
+.dialog.plan { width:min(1200px, 100%); height:100%; display:flex; flex-direction:column; gap:12px; overflow:hidden; padding-bottom:20px; }
+.dialog.plan > .kopf { flex:none; }
+.dialog.plan > .kopf h2 { min-width:0; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
+#planwahl { flex:none; flex-wrap:nowrap; overflow-x:auto; }
+#planwahl button { flex:1 0 auto; min-width:96px; }
+#planfeld { position:relative; flex:1 1 0; min-height:0; border-radius:14px; overflow:hidden; background:#fff; }
+#plankarte { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+.dialog #planleer { position:absolute; inset:0; margin:0; padding:24px; display:grid; place-items:center; text-align:center; background:var(--f1); color:var(--mittel); font-size:15px; }
+#planstand { flex:none; display:flex; align-items:baseline; gap:4px 16px; min-height:44px; }
+#planwert { flex:none; min-width:112px; }
+.dialog.plan > .pillen { flex:none; margin-top:0; }
+.dialog.plan > .pillen .pille { flex:1 1 0; padding:0 8px; white-space:nowrap; }
+.dialog.plan::after { display:none !important; }
 .dialog h3 { font-size:15px; font-weight:650; margin:16px 0 4px; color:#fff; }
 .dialog p { font-size:14px; color:var(--mittel); margin:8px 0; }
 .dialog .kopf h2 { font-size:18px; }
@@ -873,6 +887,13 @@ body:not(.frei) #austartlos { display:none; }
   .aukachel { min-height:68px; padding:10px 12px; }
   .austell .wahl button { padding:0 12px; }
 
+  /* Bericht: Name über die ganze Breite, darunter die Knöpfe */
+  .datei.mitkarte { grid-template-columns:minmax(0, 1fr); }
+  .datei.mitkarte .pille { flex:1 1 0; }
+  .aubericht.mitkarte { flex-wrap:wrap; }
+  .aubericht.mitkarte .autitel { flex:1 1 100%; }
+  .aubericht.mitkarte .pille { flex:1 1 0; }
+
   /* Dialog als Blatt von unten */
   .schleier { align-items:flex-end; padding:calc(var(--kopf) + 8px) 0 var(--tastatur); }
   .dialog, .dialog.breit { width:100%; border-width:1px 0 0; border-radius:26px 26px 0 0; padding-bottom:var(--iu); box-shadow:0 -20px 60px rgba(0,0,0,.6); animation-name:blattein; animation-duration:.32s; transition-duration:.18s; }
@@ -969,6 +990,16 @@ body:not(.frei) #austartlos { display:none; }
   body.dialogoffen.fahren #menuknopf, body.dialogoffen.fahren .chip, body.dialogoffen.fahren #statusleiste { visibility:hidden; }
   .dialog { border-radius:20px; }
   .dialog > .kopf { padding-top:10px; }
+  /* Karte aus einer PDF: links die Karte über die ganze Höhe, rechts Abstand und Knöpfe */
+  .dialog.plan { display:grid; gap:0 14px; padding:10px 14px; grid-template:"feld kopf" auto "feld wahl" auto "feld stand" minmax(0, 1fr) "feld knopf" auto / minmax(0, 1fr) 208px; }
+  .dialog.plan > .kopf { grid-area:kopf; margin:0; padding:0; min-height:44px; background:none; position:static; }
+  .dialog.plan > .kopf h2 { font-size:14px; }
+  .dialog.plan > .kopf .rund { width:44px; height:44px; margin:0 -8px 0 0; }
+  #planwahl { grid-area:wahl; } #planwahl button { min-width:72px; min-height:36px; font-size:13px; }
+  #planfeld { grid-area:feld; }
+  #planstand { grid-area:stand; flex-direction:column; align-items:flex-start; justify-content:center; min-height:0; overflow:hidden; gap:2px; }
+  .dialog.plan > .pillen:last-child { grid-area:knopf; position:static; margin:0; padding:0; background:none; gap:6px; }
+  .dialog.plan > .pillen .pille { flex:1 1 40%; min-height:40px; font-size:13px; }
   #mehrraster { grid-template-columns:repeat(6, minmax(0, 1fr)); }
   #mehrraster .akt { height:72px; }
   #mehrraster .wort { font-size:10.5px; white-space:normal; text-align:center; }

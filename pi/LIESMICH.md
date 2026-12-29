@@ -174,6 +174,13 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   dazu als CSV (20 Spalten, im Anhang erklärt). Beides liegt im laufenden Einsatz, sonst unter «Ohne Einsatz».
   `berichtschrift.py` enthält die Schrift Latin Modern (GUST Font License) zum Einbetten.
   Gerechnet wird in einem eigenen Prozess mit tiefer Priorität. Ein Fehler im Bericht hält die Fahrt nicht an.
+- **In der Karte messen** (29.12.): «Messen» neben jedem Bericht, «In der Karte messen» nach einer Fahrt und «Messen» bei den PDF-Dateien
+  im Bereich Einsätze öffnen die Karte aus der PDF. Zwei Punkte antippen, der Abstand steht darunter. Punkte rasten an Wänden und Ecken
+  ein, der zweite rechtwinklig, und lassen sich verschieben. Zwei Finger oder das Mausrad zoomen. «PDF vom Gerät» öffnet eine Datei, die auf dem
+  Handy oder Laptop liegt. Die App liest Linien und Massstab aus der PDF selbst: Es geht darum auch mit älteren Berichten und mit dem Grundriss,
+  auf dem Pi braucht es kein neues Programm. Hat ein anderes Programm die PDF neu geschrieben (zum Beispiel «Als PDF sichern»), fehlt der
+  Massstab meist, dann die Originaldatei nehmen. Genau sind die gezeichneten Wände, einzelne Messpunkte im Bericht nur auf 0,15 mm auf dem Blatt
+  (bei 1:300 also etwa 5 cm). Geprüft mit `tests/test_messen.py`.
 - **Automation einfacher** (28.12.): Aufgabe antippen, einstellen, freigeben, losfahren, ohne vorher zu speichern. Das Blatt zeigt
   zuerst, was der Reihe nach passiert, während der Fahrt ist der aktuelle Schritt markiert, danach liegt der Bericht bereit.
 - **Kollisionsschutz rundum** (28.12., `rundum.py`): sperrt beim Fahren von Hand auch rückwärts und das Drehen, wenn dort eine Ecke

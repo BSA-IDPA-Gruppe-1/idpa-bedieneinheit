@@ -338,7 +338,7 @@
       <div class="kopf"><h2 id="auergname">–</h2><span class="etikett" id="auergstand">–</span></div>
       <p class="klein" id="auergtext"></p>
       <div id="auergwerte"></div>
-      <div class="pillen"><a class="pille weiss" id="auergpdf" target="_blank" rel="noopener">Bericht öffnen (PDF)</a><a class="pille" id="auergcsv" download>Messwerte (CSV)</a><button class="pille" id="auergzu">Schliessen</button></div>
+      <div class="pillen"><a class="pille weiss" id="auergpdf" target="_blank" rel="noopener">Bericht öffnen (PDF)</a><button class="pille" id="auergkarte" hidden>In der Karte messen</button><a class="pille" id="auergcsv" download>Messwerte (CSV)</a><button class="pille" id="auergzu">Schliessen</button></div>
     </div>
     <div id="auhaupt">
       <div class="warnung" id="auhinweis" hidden><span id="auhinweistext"></span><button class="pille" id="auhinweisknopf">Eintragen</button></div>
@@ -350,7 +350,7 @@
           <div id="aueigene"></div>
         </div>
         <div class="tile">
-          <div class="kopf"><h2>Berichte</h2></div>
+          <div class="kopf"><h2>Berichte</h2><label class="pille" for="plandatei">PDF vom Gerät</label><input type="file" id="plandatei" accept="application/pdf,.pdf" hidden></div>
           <p class="klein" id="auberichtleer">Nach jeder Automation liegt hier ein Bericht als PDF: Karte mit Weg, Messwerte als Diagramme, Fotos und Ereignisse.</p>
           <div id="auberichte"></div>
           <button class="pille" id="auberichtmehr" hidden>Alle zeigen</button>
@@ -572,6 +572,15 @@
     <div id="eddateien"></div>
   </div>
 </div>
+<div class="schleier" id="planblatt" data-zu="planzu" role="dialog" aria-modal="true" aria-label="In der Karte messen" hidden>
+  <div class="dialog plan">
+    <div class="kopf"><h2 id="planname">–</h2><button class="rund" id="planzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <div class="wahl" id="planwahl" role="group" aria-label="Karte" hidden></div>
+    <div id="planfeld"><canvas id="plankarte" role="img" aria-label="Karte aus der PDF. Zwei Punkte antippen zeigt den Abstand."></canvas><p id="planleer" hidden></p></div>
+    <div id="planstand" aria-live="polite"><b class="big" id="planwert">–</b><span class="klein" id="planhilfe"></span></div>
+    <div class="pillen"><button class="pille" id="planneu" disabled>Neu messen</button><button class="pille" id="planganz">Ganze Karte</button><a class="pille" id="planpdf" target="_blank" rel="noopener">Ganze PDF</a></div>
+  </div>
+</div>
 <div id="geraetleiste" role="status" hidden>
   <span id="uebtext"></span>
   <button class="pille" id="uebanfragen" hidden>Übernahme anfragen</button>
@@ -680,6 +689,7 @@
     <h3>Einstellungen und Kalibrieren</h3>
     <p>Werte lassen sich im Bereich System innerhalb fester Grenzen ändern, nur im Stillstand. Die Sicherheitswerte bleiben fest im Programm.</p>
     <h3>Einsätze</h3>
+    <p>«Messen» neben einer gespeicherten PDF öffnet ihre Karte: zwei Punkte antippen, der Abstand steht darunter. Die Punkte rasten an Wänden und Ecken ein und lassen sich verschieben. Zwei Finger oder das Mausrad zoomen. «PDF vom Gerät» im Bereich Automation öffnet einen Bericht, der auf diesem Gerät gespeichert ist.</p>
     <p>Im Bereich Einsätze einen Einsatz starten. Fotos, Videos, Scans, Karten und Markierungen landen dann in seinem Ordner. Daraus entsteht ein druckfertiger Bericht. Fotos erhalten eine Einblendung, das Original bleibt zusätzlich erhalten. Gelöschte Einsätze liegen 7 Tage im Papierkorb.</p>
     <h3>Licht und Kamera</h3>
     <p id="hilfeir">Die IR LEDs schalten über ihren Lichtsensor selbst. Die App kann sie nicht steuern.</p>

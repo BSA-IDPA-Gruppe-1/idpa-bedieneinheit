@@ -1678,11 +1678,11 @@ function auMalen() {
   const berichte = auDaten && auDaten.berichte || [], bz = $("auberichte"); bz.textContent = "";
   $("auberichtleer").hidden = berichte.length > 0;
   for (const r of auAlleBerichte ? berichte : berichte.slice(0, 4)) {
-    const z = auEl("div", "aubericht"), t = auEl("div", "autitel"), pdf = auEl("a", "pille", "PDF"), csv = auEl("a", "pille", "CSV");
+    const z = auEl("div", "aubericht mitkarte"), t = auEl("div", "autitel"), pdf = auEl("a", "pille", "PDF"), csv = auEl("a", "pille", "CSV");
     pdf.href = r.pdf + "?ansicht=1"; pdf.target = "_blank"; pdf.rel = "noopener"; pdf.setAttribute("aria-label", "Bericht " + r.name + " öffnen");
     csv.href = r.csv; csv.download = ""; csv.setAttribute("aria-label", "Messwerte " + r.name + " laden");
     t.append(auEl("b", "", r.name), auEl("span", "klein", auZeit(r.zeit) + " · " + uhr(r.dauer_s) + " min · " + komma(r.weg_m) + " m" + (r.ok ? "" : " · nicht vollständig")));
-    z.append(t, pdf, csv); bz.append(z);
+    z.append(t, planKnopf(r.pdf, r.name + ", " + auZeit(r.zeit)), pdf, csv); bz.append(z);
   }
   $("auberichtmehr").hidden = auAlleBerichte || berichte.length <= 4;
   const st = $("austrecken"); st.textContent = "";
@@ -1847,6 +1847,7 @@ function auErgebnis(b, neu) {
   txt("auergpdf", fertig ? "Bericht öffnen (PDF)" : "Bericht wird geschrieben");
   kl($("auergpdf"), "wartet", !fertig);
   if (fertig) { attr($("auergpdf"), "href", b.pdf + "?ansicht=1"); attr($("auergcsv"), "href", b.csv); } else $("auergpdf").removeAttribute("href");
+  zeig("auergkarte", fertig); $("auergkarte").onclick = () => planOeffnen(b.pdf, b.name + ", " + auZeit(b.zeit));
 }
 $("auergzu").onclick = () => { const b = status && status.automation_neben && status.automation_neben.bericht; auBerichtZu = b ? b.id : null; $("auergebnis").hidden = true; };
 $("aulaufstopp").onclick = () => $("laufstopp").onclick();
@@ -2562,6 +2563,397 @@ $("scan").onclick = () => senden("/api/lidar", {aktion: "speichern"});
 $("aufnahme").onclick = () => senden("/api/lidar", {aktion: status && status.lidar_aufzeichnung ? "stopp" : "start"});
 $("mitteln").onclick = () => senden("/api/lidar", {aktion: status && status.lidar_mittel ? "mittel_stopp" : "mitteln"});
 
+// ---------- Karte einer gespeicherten PDF: zwei Punkte antippen, Abstand ablesen ----------
+// Messbericht und Grundriss zeichnet das Fahrzeug selbst, als Linien im Massstab. Die App liest diese Linien aus der Datei,
+// darum geht das mit jeder gespeicherten PDF, auch mit alten. Koordinaten sind PDF-Punkte ab unten links auf dem Blatt.
+const PT = 72 / 25.4;                        // PDF-Punkte pro mm auf dem Blatt
+const plan = {karten: [], nr: 0, skala: 1, x: 0, y: 0, ganz: 1, punkte: [], zieht: -1, lauf: 0};
+
+// Inhalt aller Seiten als Text: Querverweistabelle, Seitenbaum, gepackte Zeichenbefehle
+async function pdfSeiten(puffer) {
+  const b = new Uint8Array(puffer), leser = new TextDecoder("latin1"), text = (ab, n) => leser.decode(b.subarray(ab, ab + n));
+  if (!text(0, 1024).includes("%PDF-")) throw new Error("Das ist keine PDF.");
+  const wo = new Map(), ende = /startxref\s+(\d+)/.exec(text(Math.max(0, b.length - 1024), 1024));
+  if (ende) for (const t of text(+ende[1], 2e6).matchAll(/(\d+) (\d+)\s*[\r\n]\s*((?:\d{10} \d{5} [nf]\s*)+)/g)) {
+    t[3].match(/\d{10} \d{5} [nf]/g).forEach((z, i) => { if (z.endsWith("n")) wo.set(+t[1] + i, parseInt(z, 10)); });
+  }
+  if (!wo.size) for (const t of text(0, b.length).matchAll(/(?:^|[\r\n])(\d+) \d+ obj\b/g)) wo.set(+t[1], t.index);
+  const objekt = nr => {                     // Angaben vor den Daten und wo die Daten beginnen
+    const ab = wo.get(+nr), t = ab === undefined ? "" : text(ab, 40000), m = /\bstream\r?\n|\bendobj\b/.exec(t);
+    return {kopf: m ? t.slice(0, m.index) : t, daten: m ? ab + m.index + m[0].length : 0};
+  };
+  const eins = (muster, t) => (muster.exec(t) || [])[1];
+  const seiten = [];
+  const sammeln = (nr, tiefe) => {
+    const k = objekt(nr).kopf, kinder = eins(/\/Kids\s*\[([^\]]*)\]/, k);
+    if (kinder !== undefined && tiefe < 9) for (const m of kinder.matchAll(/(\d+)\s+\d+\s+R/g)) sammeln(m[1], tiefe + 1);
+    else if (/\/Contents\b/.test(k)) seiten.push(k);
+  };
+  let wurzel = ende && eins(/\/Root\s+(\d+)/, text(+ende[1], 2e6));
+  if (!wurzel) for (const nr of wo.keys()) if (/\/Type\s*\/Catalog\b/.test(objekt(nr).kopf)) wurzel = nr;
+  sammeln(eins(/\/Pages\s+(\d+)/, objekt(wurzel).kopf), 0);
+  const inhalt = async nr => {
+    const o = objekt(nr), l = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(o.kopf);
+    const n = l[2] ? +eins(/obj\s*(\d+)/, objekt(l[1]).kopf) : +l[1], roh = b.subarray(o.daten, o.daten + n);
+    if (!/FlateDecode/.test(o.kopf)) return leser.decode(roh);
+    if (!window.DecompressionStream) throw new Error("Dieser Browser ist zu alt, um die PDF zu lesen.");
+    return leser.decode(await new Response(new Blob([roh]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+  };
+  const aus = [];
+  for (const k of seiten) {
+    const c = /\/Contents\s*(?:\[([^\]]*)\]|(\d+)\s+\d+\s+R)/.exec(k), mass = eins(/\/MediaBox\s*\[([^\]]*)\]/, k);
+    const nrn = c[2] ? [c[2]] : [...c[1].matchAll(/(\d+)\s+\d+\s+R/g)].map(m => m[1]), teile = [];
+    for (const nr of nrn) teile.push(await inhalt(nr));
+    const [x0, y0, x1, y1] = (mass || "0 0 595.28 841.89").trim().split(/\s+/).map(Number);
+    aus.push({breite: x1 - x0, hoehe: y1 - y0, inhalt: teile.join("\n")});
+  }
+  return aus;
+}
+// Zeichenbefehle einer Seite ausführen und die Karten herausholen. Eine Karte ist, was im Ausschnitt vor «Massstab 1:…» liegt,
+// beim Grundriss das ganze Blatt zwischen Kopf und Fuss.
+function pdfKarten(seite) {
+  if (!seite.inhalt.includes("Massstab 1:")) return [];
+  const karten = [], werte = [], stapel = [];
+  let z = {f: "0 0 0", s: "0 0 0", w: 1, strich: [], m: [1, 0, 0, 1, 0, 0], eng: false};
+  let wege = [], weg = null, ausschnitt = false, tm = [1, 0, 0, 1, 0, 0], gross = 0, schrift = "";
+  const blatt = {formen: [], mass: 0};
+  const ort = (x, y) => [z.m[0] * x + z.m[2] * y + z.m[4], z.m[1] * x + z.m[3] * y + z.m[5]];
+  const form = (art, mehr) => {              // nach dem Massstab kommen Achsen, Legende und Text, die gehören nicht mehr dazu
+    const k = karten.length ? karten[karten.length - 1] : blatt;
+    if (!k.mass) k.formen.push(Object.assign({art, eng: z.eng}, mehr));
+  };
+  const fertig = (fuellen, ziehen) => {
+    if (fuellen && wege.length) form("flaeche", {wege, farbe: z.f});
+    if (ziehen && wege.length) form("linie", {wege, farbe: z.s, w: z.w, strich: z.strich});
+    wege = []; weg = null; ausschnitt = false;
+  };
+  for (const t of seite.inhalt.match(/\((?:\\[\s\S]|[^\\()])*\)|\[[^\]]*\]|[^\s()[\]]+/g) || []) {
+    if (/^[-+.\d(/[]/.test(t)) { werte.push(t); continue; }
+    const v = werte.map(Number);
+    switch (t) {
+      case "q": stapel.push(Object.assign({}, z)); break;
+      case "Q": if (stapel.length) z = stapel.pop(); break;
+      case "cm": { const [a, b, c, d, e, f] = v, m = z.m; z.m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]]; break; }
+      case "rg": z.f = werte.join(" "); break;
+      case "RG": z.s = werte.join(" "); break;
+      case "w": z.w = v[0]; break;
+      case "d": z.strich = (werte[0] || "").replace(/[[\]]/g, " ").trim().split(/\s+/).filter(Boolean).map(Number); break;
+      case "m": weg = [ort(v[0], v[1])]; wege.push(weg); break;
+      case "l": if (weg) weg.push(ort(v[0], v[1])); break;
+      case "c": if (weg) {                    // Bogen als kurze Geraden
+        const a = weg[weg.length - 1], p = [ort(v[0], v[1]), ort(v[2], v[3]), ort(v[4], v[5])];
+        for (let i = 1; i <= 6; i++) { const u = i / 6, n = 1 - u; weg.push([0, 1].map(k => n * n * n * a[k] + 3 * n * n * u * p[0][k] + 3 * n * u * u * p[1][k] + u * u * u * p[2][k])); }
+      } break;
+      case "h": if (weg) weg.push(weg[0]); break;
+      case "re": { const [x, y, b, h] = v; weg = [ort(x, y), ort(x + b, y), ort(x + b, y + h), ort(x, y + h), ort(x, y)]; weg.eck = true; wege.push(weg); break; }
+      case "W": case "W*": ausschnitt = true; break;
+      case "n":
+        if (ausschnitt && wege.length === 1 && wege[0].eck && wege[0][1][0] - wege[0][0][0] > 40 * PT) {
+          karten.push({kasten: [wege[0][0][0], wege[0][0][1], wege[0][2][0], wege[0][2][1]], formen: [], mass: 0, name: ""});
+          z.eng = true;
+        }
+        fertig(false, false); break;
+      case "f": case "F": case "f*": fertig(true, false); break;
+      case "S": fertig(false, true); break;
+      case "s": if (weg) weg.push(weg[0]); fertig(false, true); break;
+      case "B": case "B*": fertig(true, true); break;
+      case "BT": tm = [1, 0, 0, 1, 0, 0]; break;
+      case "Tf": schrift = werte[0]; gross = v[1]; break;
+      case "Tm": tm = v.slice(-6); break;
+      case "Tj": {
+        const text = (werte[werte.length - 1] || "").slice(1, -1).replace(/\\(\d{1,3}|[\s\S])/g, (_, c) => /\d/.test(c) ? String.fromCharCode(parseInt(c, 8)) : c);
+        const m = /Massstab 1:(\d+)/.exec(text), k = karten[karten.length - 1], name = /Karte ([A-Z]),/.exec(text);
+        if (m && k && !k.mass) k.mass = +m[1]; else if (m && !k) blatt.mass = +m[1];
+        if (name && k && k.mass && !k.name) k.name = "Karte " + name[1];
+        const [x, y] = ort(tm[4], tm[5]);
+        form("text", {text, x, y, winkel: Math.atan2(tm[1], tm[0]), gross, fett: schrift === "/F2", farbe: z.f});
+      }
+    }
+    werte.length = 0;
+  }
+  if (blatt.mass) karten.push(Object.assign(blatt, {kasten: [12 * PT, 22 * PT, seite.breite - 12 * PT, seite.hoehe - 16 * PT], name: "Grundriss"}));
+  return karten.filter(k => k.mass).map(planKarte).filter(k => k.waende.length || k.messpunkte.length);
+}
+// Formen einer Karte sortieren: Boden, Messpunkte, Linien, Zeichen fester Grösse, Beschriftung
+function planKarte({kasten, formen, mass, name}) {
+  const k = {kasten, mm: mass / PT, name, boden: [], messpunkte: [], linien: [], zeichen: [], texte: [], waende: [], ecken: []};
+  const drin = (x, y) => x > kasten[0] - PT && x < kasten[2] + PT && y > kasten[1] - PT && y < kasten[3] + PT;
+  const farbe = f => "rgb(" + f.split(" ").map(w => Math.round(w * 255)).join(",") + ")";
+  const dunkel = f => f.split(" ").every(w => w < 0.15);
+  let letztes = null;
+  const zeichen = (x, y) => {                // was um dieselbe Stelle gezeichnet ist, gehört zusammen (Kreis mit Nummer)
+    if (!letztes || Math.hypot(letztes.x - x, letztes.y - y) > 2 * PT) k.zeichen.push(letztes = {x, y, teile: []});
+    return letztes;
+  };
+  for (const f of formen) {
+    if (f.art === "text") {
+      if (!drin(f.x, f.y)) continue;
+      const t = Object.assign({}, f, {farbe: farbe(f.farbe)});
+      if (f.text.length < 3 && letztes && Math.hypot(letztes.x - f.x, letztes.y - f.y) < 2.5 * PT) letztes.teile.push(t); else k.texte.push(t);
+      continue;
+    }
+    const xs = f.wege.flat().map(p => p[0]), ys = f.wege.flat().map(p => p[1]);
+    const x0 = xs.reduce((a, b) => Math.min(a, b)), x1 = xs.reduce((a, b) => Math.max(a, b)), y0 = ys.reduce((a, b) => Math.min(a, b)), y1 = ys.reduce((a, b) => Math.max(a, b));
+    const klein = Math.max(x1 - x0, y1 - y0) < 8 * PT, g = {wege: f.wege, farbe: farbe(f.farbe), w: f.w, strich: f.strich, eng: f.eng, flaeche: f.art === "flaeche"};
+    if (g.flaeche && f.wege.every(w => w.eck && w[2][0] - w[0][0] < 0.7 * PT)) {
+      for (const w of f.wege) { const x = (w[0][0] + w[2][0]) / 2, y = (w[0][1] + w[2][1]) / 2; if (drin(x, y)) k.messpunkte.push([x, y]); }
+    } else if (!drin((x0 + x1) / 2, (y0 + y1) / 2) && !f.eng) continue;
+    else if (klein && (g.flaeche || f.wege.some(w => w.length > 9))) zeichen((x0 + x1) / 2, (y0 + y1) / 2).teile.push(g);
+    else if (g.flaeche) k.boden.push(g);
+    else {
+      g.wand = dunkel(f.farbe) && f.w > 0.55 * PT && f.wege.every(w => w.length === 2);
+      k.linien.push(g);
+      if (g.wand) for (const [a, b] of f.wege) if (drin(...a) || drin(...b)) k.waende.push([a, b]);
+    }
+  }
+  // Raumecken: wo sich zwei Wände treffen oder verlängert höchstens 30 cm daneben treffen würden
+  const nah = 300 / k.mm;
+  k.waende.forEach(([a, b], i) => k.waende.slice(i + 1).forEach(([c, d]) => {
+    const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]], n = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(n) < 0.25 * Math.hypot(...r) * Math.hypot(...s)) return;
+    const u = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / n, p = [a[0] + u * r[0], a[1] + u * r[1]];
+    if (planLot(p, [a, b]).weit <= nah && planLot(p, [c, d]).weit <= nah) k.ecken.push(p);
+  }));
+  const alle = k.waende.flat().concat(k.messpunkte, k.zeichen.map(q => [q.x, q.y]), k.linien.filter(g => !g.wand).flatMap(g => g.wege.flat())).filter(p => drin(...p));
+  k.rahmen = [0, 1].map(i => alle.reduce((a, p) => Math.min(a, p[i]), 1e9)).concat([0, 1].map(i => alle.reduce((a, p) => Math.max(a, p[i]), -1e9)));
+  return k;
+}
+// Nächster Punkt auf der Strecke a–b, dazu der Fusspunkt auf der ganzen Geraden
+function planLot(p, [a, b]) {
+  const r = [b[0] - a[0], b[1] - a[1]], l = r[0] * r[0] + r[1] * r[1] || 1, u = ((p[0] - a[0]) * r[0] + (p[1] - a[1]) * r[1]) / l;
+  const auf = t => [a[0] + t * r[0], a[1] + t * r[1]], q = auf(Math.max(0, Math.min(1, u)));
+  return {punkt: q, weit: Math.hypot(p[0] - q[0], p[1] - q[1]), u};
+}
+
+const planBild = () => $("plankarte").getContext("2d");
+const planAuf = ([x, y]) => [(x - plan.x) * plan.skala, (plan.y - y) * plan.skala];             // Blatt -> Bildschirm
+const planZu = (x, y) => [plan.x + x / plan.skala, plan.y - y / plan.skala];
+function planGanz() {
+  const k = plan.karten[plan.nr], c = $("plankarte"), b = c.clientWidth, h = c.clientHeight;
+  if (!k || !b || !h) return;
+  const [x0, y0, x1, y1] = k.rahmen, rand = Math.min(28, Math.min(b, h) * 0.07), unten = Math.max(rand, 40);      // unten steht der Massstab
+  plan.ganz = plan.skala = Math.min((b - 2 * rand) / Math.max(1, x1 - x0), (h - rand - unten) / Math.max(1, y1 - y0));
+  plan.x = (x0 + x1) / 2 - b / 2 / plan.skala; plan.y = (y0 + y1) / 2 + (h + rand - unten) / 2 / plan.skala;
+  planPlanen();
+}
+// Zoomen um eine Stelle auf dem Bildschirm, bis 1 mm in Wirklichkeit 1 Pixel ist
+function planZoom(faktor, x, y) {
+  const fest = planZu(x, y), k = plan.karten[plan.nr];
+  plan.skala = Math.max(plan.ganz * 0.7, Math.min(Math.max(plan.ganz * 4, k.mm), plan.skala * faktor));
+  plan.x = fest[0] - x / plan.skala; plan.y = fest[1] + y / plan.skala;
+}
+let planGeplant = false;
+function planPlanen() {
+  if (planGeplant) return;
+  planGeplant = true;
+  requestAnimationFrame(() => { planGeplant = false; planMalen(); });
+}
+// Linien, Punkte und Zeichen werden beim Zoomen nur wenig dicker, sonst verdecken sie, was man messen will
+function planInhalt(rc, k, s, ox, oy) {
+  const X = x => (x - ox) * s, Y = y => (oy - y) * s, dick = plan.ganz * Math.min(1.8, Math.pow(Math.max(1, s / plan.ganz), 0.3)), mm = PT * dick;
+  const zug = wege => { rc.beginPath(); for (const w of wege) w.forEach((p, i) => i ? rc.lineTo(X(p[0]), Y(p[1])) : rc.moveTo(X(p[0]), Y(p[1]))); };
+  rc.save();
+  rc.beginPath(); rc.rect(X(k.kasten[0]), Y(k.kasten[3]), (k.kasten[2] - k.kasten[0]) * s, (k.kasten[3] - k.kasten[1]) * s); rc.clip();
+  for (const g of k.boden) { zug(g.wege); rc.fillStyle = g.farbe; rc.fill(); }
+  rc.restore();
+  const p = Math.max(2, 0.34 * mm);
+  rc.fillStyle = "#8d939b";
+  for (const [x, y] of k.messpunkte) rc.fillRect(X(x) - p / 2, Y(y) - p / 2, p, p);
+  rc.lineCap = rc.lineJoin = "round";
+  for (const g of k.linien) {
+    zug(g.wege);
+    rc.strokeStyle = g.farbe; rc.lineWidth = Math.max(g.wand ? 2.5 : g.w > 0.5 * PT ? 2 : 1, g.w * dick); rc.setLineDash((g.strich || []).map(w => w * dick)); rc.stroke();
+  }
+  rc.setLineDash([]);
+  const text = (t, x, y) => {
+    rc.save(); rc.translate(x, y); rc.rotate(-t.winkel);
+    rc.font = (t.fett ? "600 " : "") + Math.max(11, t.gross * dick) + "px system-ui, sans-serif"; rc.fillStyle = t.farbe; rc.fillText(t.text, 0, 0); rc.restore();
+  };
+  for (const q of k.zeichen) {
+    const m = Math.max(dick, 5.5 / (2 * PT)), px = X(q.x), py = Y(q.y);
+    for (const t of q.teile) {
+      if (t.art === "text") {
+        rc.font = "600 " + t.gross * m + "px system-ui, sans-serif"; rc.fillStyle = t.farbe; rc.textAlign = "center"; rc.textBaseline = "middle";
+        rc.fillText(t.text, px, py); rc.textAlign = "start"; rc.textBaseline = "alphabetic"; continue;
+      }
+      rc.beginPath(); for (const w of t.wege) w.forEach((e, i) => { const x = px + (e[0] - q.x) * m, y = py - (e[1] - q.y) * m; i ? rc.lineTo(x, y) : rc.moveTo(x, y); });
+      if (t.flaeche) { rc.fillStyle = t.farbe; rc.fill(); } else { rc.strokeStyle = t.farbe; rc.lineWidth = Math.max(1.5, t.w * m); rc.stroke(); }
+    }
+  }
+  for (const t of k.texte) text(t, X(t.x), Y(t.y));
+}
+const PLANFARBE = "#087f45";
+function planMessung(rc, auf) {
+  const p = plan.punkte.map(q => auf(q.p));
+  rc.lineCap = "round";
+  if (p.length === 2) for (const [farbe, w] of [["#fff", 7], [PLANFARBE, 3]]) {
+    rc.strokeStyle = farbe; rc.lineWidth = w; rc.beginPath(); rc.moveTo(...p[0]); rc.lineTo(...p[1]); rc.stroke();
+  }
+  for (const [x, y] of p) {
+    for (const [farbe, w] of [["#fff", 7], [PLANFARBE, 3]]) { rc.strokeStyle = farbe; rc.lineWidth = w; rc.beginPath(); rc.arc(x, y, 9, 0, 2 * Math.PI); rc.stroke(); }
+    rc.fillStyle = PLANFARBE; rc.beginPath(); rc.arc(x, y, 2.5, 0, 2 * Math.PI); rc.fill();
+  }
+  return p;
+}
+function planMalen() {
+  const c = $("plankarte"), rc = planBild(), d = Math.min(3, window.devicePixelRatio || 1), b = c.clientWidth, h = c.clientHeight, k = plan.karten[plan.nr];
+  if (!b || !h) return;
+  if (c.width !== Math.round(b * d) || c.height !== Math.round(h * d)) { c.width = Math.round(b * d); c.height = Math.round(h * d); }
+  rc.setTransform(d, 0, 0, d, 0, 0);
+  rc.fillStyle = "#fff"; rc.fillRect(0, 0, b, h);
+  if (!k) return;
+  planInhalt(rc, k, plan.skala, plan.x, plan.y);
+  const p = planMessung(rc, planAuf);
+  // Massstab unten links
+  const schritt = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find(m => m * 1000 / k.mm * plan.skala > 40) || 100, lang = schritt * 1000 / k.mm * plan.skala;
+  rc.fillStyle = "rgba(255,255,255,.85)"; rc.fillRect(8, h - 38, lang + 16, 32);
+  rc.strokeStyle = "#111"; rc.lineWidth = 2; rc.beginPath(); rc.moveTo(16, h - 18); rc.lineTo(16, h - 13); rc.lineTo(16 + lang, h - 13); rc.lineTo(16 + lang, h - 18); rc.stroke();
+  rc.fillStyle = "#111"; rc.font = "600 12px system-ui, sans-serif"; rc.fillText(schritt < 1 ? Math.round(schritt * 100) + " cm" : schritt + " m", 16, h - 22);
+  if (p.length === 2) {                      // Abstand neben die Linie schreiben, immer innerhalb des Bilds
+    const text = planText(), lx = p[1][0] - p[0][0], ly = p[1][1] - p[0][1], l = Math.hypot(lx, ly) || 1;
+    rc.font = "700 16px system-ui, sans-serif";
+    const w = rc.measureText(text).width + 20, seite = lx * ly > 0 ? 1 : -1, weg = 24 + Math.abs(ly) / l * (w / 2 - 6);
+    const x = Math.max(6 + w / 2, Math.min(b - 6 - w / 2, (p[0][0] + p[1][0]) / 2 + seite * ly / l * weg)), y = Math.max(20, Math.min(h - 20, (p[0][1] + p[1][1]) / 2 - seite * lx / l * weg));
+    rc.fillStyle = "#111"; rc.beginPath(); if (rc.roundRect) rc.roundRect(x - w / 2, y - 14, w, 28, 14); else rc.rect(x - w / 2, y - 14, w, 28); rc.fill();
+    rc.fillStyle = "#fff"; rc.textAlign = "center"; rc.textBaseline = "middle"; rc.fillText(text, x, y + 1); rc.textAlign = "start"; rc.textBaseline = "alphabetic";
+  }
+  if (plan.zieht >= 0 && plan.punkte[plan.zieht]) {         // Lupe über dem Finger
+    const ziel = plan.punkte[plan.zieht].p, [x, y] = planAuf(ziel), r = Math.min(64, b / 5), mx = Math.max(r + 6, Math.min(b - r - 6, x)), my = y > 2 * r + 60 ? y - r - 48 : Math.min(h - r - 6, y + r + 56), s = plan.skala * 2.5;
+    rc.save(); rc.beginPath(); rc.arc(mx, my, r, 0, 2 * Math.PI); rc.clip();
+    rc.fillStyle = "#fff"; rc.fillRect(mx - r, my - r, 2 * r, 2 * r); rc.translate(mx, my);
+    planInhalt(rc, k, s, ziel[0], ziel[1]);
+    rc.strokeStyle = PLANFARBE; rc.lineWidth = 1.5; rc.beginPath(); for (const [a, e] of [[-r, -6], [6, r]]) { rc.moveTo(a, 0); rc.lineTo(e, 0); rc.moveTo(0, a); rc.lineTo(0, e); } rc.stroke();
+    rc.restore(); rc.strokeStyle = "#111"; rc.lineWidth = 2; rc.beginPath(); rc.arc(mx, my, r, 0, 2 * Math.PI); rc.stroke();
+  }
+}
+const planText = () => {
+  const [a, b] = plan.punkte.map(q => q.p);
+  return komma(Math.hypot(a[0] - b[0], a[1] - b[1]) * plan.karten[plan.nr].mm / 1000, 2) + " m";
+};
+// Einrasten: zuerst auf eine Ecke, dann auf eine Wand (beim zweiten Punkt rechtwinklig, wenn man ungefähr dort tippt), dann auf einen Messpunkt
+function planRasten(x, y, r, erster) {
+  const k = plan.karten[plan.nr], p = planZu(x, y), weit = r / plan.skala, fern = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const besetzt = q => erster && fern(q, erster) * plan.skala < 10;                  // dort liegt schon der andere Punkt
+  const naechster = (liste, grenze) => { let beste = null, d = grenze; for (const q of liste) { const e = fern(q, p); if (e < d && !besetzt(q)) { d = e; beste = q; } } return beste; };
+  const ecke = naechster(k.ecken, weit);
+  if (ecke) return {p: ecke, art: "Ecke"};
+  let wand = null, d = weit;
+  for (const w of k.waende) { const l = planLot(p, w), e = l.weit + (besetzt(l.punkt) ? weit / 2 : 0); if (e < d) { d = e; wand = w; } }   // in engen Gängen lieber die Wand gegenüber
+  if (wand) {
+    if (erster) {
+      const f = planLot(erster, wand);
+      if (f.u >= 0 && f.u <= 1 && f.weit * k.mm > 50 && fern(f.punkt, p) < 1.6 * weit) return {p: f.punkt, art: "rechtwinklig zur Wand"};
+    }
+    return {p: naechster(wand, weit * 0.6) || planLot(p, wand).punkt, art: "Wand"};
+  }
+  const m = naechster(k.messpunkte, weit * 0.7);
+  return m ? {p: m, art: "Messpunkt"} : {p, art: "frei"};
+}
+function planStand() {
+  const n = plan.punkte.length, k = plan.karten[plan.nr], da = !!k;
+  // Der Bericht zeichnet Messpunkte in einem Raster von 0,3 mm auf dem Blatt, Wände und Grundriss sind genau
+  const grob = da && k.name !== "Grundriss" && plan.punkte.some(q => q.art === "Messpunkt") ? Math.round(0.15 * k.mm * PT / 10) : 0;
+  txt("planwert", n === 2 ? planText() : "–");
+  txt("planhilfe", !da ? "" : n === 0 ? "Ersten Punkt antippen. Er rastet an Wänden und Ecken ein." : n === 1 ? "Zweiten Punkt antippen." :
+    (grob > 1 ? "Messpunkte sind in dieser Karte auf " + grob + " cm genau. " : plan.punkte[1].art.startsWith("recht") ? "Rechtwinklig zur Wand. " : "Nochmals tippen beginnt neu. ") + "Punkte lassen sich verschieben.");
+  aus("planneu", n === 0); aus("planganz", !da);
+  planPlanen();
+}
+function planWaehlen(nr) {
+  plan.nr = nr; plan.punkte = []; plan.zieht = -1;
+  [...$("planwahl").children].forEach((b, i) => { b.classList.toggle("aktiv", i === nr); b.setAttribute("aria-pressed", i === nr); });
+  planGanz(); planStand();
+}
+// quelle: Adresse auf dem Fahrzeug oder eine Datei von diesem Gerät
+async function planOeffnen(quelle, name) {
+  const lauf = ++plan.lauf, vomPi = typeof quelle === "string", leer = text => { txt("planleer", text); zeig("planleer", !!text); };
+  plan.karten = []; plan.punkte = []; plan.zieht = -1;
+  txt("planname", name); $("planwahl").textContent = ""; zeig("planwahl", false);
+  zeig("planpdf", vomPi); if (vomPi) $("planpdf").href = quelle + "?ansicht=1";
+  leer("Karte wird geladen …"); $("planblatt").hidden = false; planStand();
+  try {
+    let daten;
+    if (vomPi) {
+      const a = await fetch(quelle, {cache: "no-store", warten: 180000}).catch(() => null);     // warten gilt im Fernmodus
+      if (!a || !a.ok) throw new Error(a && a.status === 404 ? "Diese PDF gibt es auf dem Fahrzeug nicht mehr." : "PDF nicht geladen. Verbindung zum Fahrzeug prüfen.");
+      daten = await a.arrayBuffer();
+    } else daten = await quelle.arrayBuffer();
+    const karten = (await pdfSeiten(daten)).flatMap(pdfKarten);
+    if (lauf !== plan.lauf) return;
+    if (!karten.length) throw new Error("In dieser PDF ist keine Karte mit Massstab. Messen geht in den Messberichten und Grundrissen des Fahrzeugs.");
+    plan.karten = karten;
+    if (karten.length > 1) {
+      $("planwahl").append(...karten.map((k, i) => { const b = document.createElement("button"); b.textContent = k.name || "Ganze Fahrt"; b.onclick = () => planWaehlen(i); return b; }));
+      zeig("planwahl", true);
+    }
+    leer(""); planWaehlen(0);
+  } catch (e) {
+    if (lauf === plan.lauf) { leer(e instanceof TypeError || e instanceof RangeError ? "Diese PDF lässt sich nicht lesen. Bitte die Originaldatei vom Fahrzeug nehmen." : e.message); planStand(); }
+  }
+}
+$("planzu").onclick = () => { $("planblatt").hidden = true; plan.lauf++; };
+$("planneu").onclick = () => { plan.punkte = []; planStand(); };
+$("planganz").onclick = planGanz;
+$("plandatei").onchange = e => { const d = e.target.files[0]; e.target.value = ""; if (d) planOeffnen(d, d.name.replace(/\.pdf$/i, "")); };
+function planKnopf(url, name) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "pille"; b.textContent = "Messen";
+  b.setAttribute("aria-label", "In der Karte von " + name + " messen"); b.onclick = () => planOeffnen(url, name);
+  return b;
+}
+{ // Antippen setzt einen Punkt, ein Punkt lässt sich ziehen, ein Finger verschiebt die Karte, zwei Finger oder das Mausrad zoomen
+  const c = $("plankarte"), finger = new Map();
+  let bewegt = 0, zwei = false;
+  const stelle = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const griff = e => e.pointerType === "mouse" ? 14 : 26;                // Pixel, so weit rastet ein Tipp ein
+  const setzen = (i, [x, y], weit) => { plan.punkte[i] = planRasten(x, y, weit, i === 1 ? plan.punkte[0].p : plan.punkte[1] && plan.punkte[1].p); planStand(); };
+  c.addEventListener("pointerdown", e => {
+    if (!plan.karten.length || e.button > 0) return;
+    e.preventDefault(); c.setPointerCapture(e.pointerId);
+    const p = stelle(e); finger.set(e.pointerId, p);
+    if (finger.size > 1) { zwei = true; plan.zieht = -1; planPlanen(); return; }
+    bewegt = 0; zwei = false;
+    plan.zieht = -1; let nah = griff(e) + 6;
+    plan.punkte.forEach((q, i) => { const [x, y] = planAuf(q.p), d = Math.hypot(x - p[0], y - p[1]); if (d < nah) { nah = d; plan.zieht = i; } });
+  });
+  c.addEventListener("pointermove", e => {
+    const alt = finger.get(e.pointerId);
+    if (!alt) return;
+    const neu = stelle(e);
+    if (finger.size === 2) {
+      const andere = [...finger].find(([id]) => id !== e.pointerId)[1];
+      const vor = Math.hypot(alt[0] - andere[0], alt[1] - andere[1]) || 1, nach = Math.hypot(neu[0] - andere[0], neu[1] - andere[1]) || 1;
+      plan.x -= (neu[0] - alt[0]) / 2 / plan.skala; plan.y += (neu[1] - alt[1]) / 2 / plan.skala;
+      planZoom(nach / vor, (neu[0] + andere[0]) / 2, (neu[1] + andere[1]) / 2); planPlanen();
+    } else if (finger.size === 1 && !zwei) {
+      bewegt += Math.hypot(neu[0] - alt[0], neu[1] - alt[1]);
+      if (bewegt > 6 && plan.zieht >= 0) setzen(plan.zieht, neu, griff(e) / 2);      // die Lupe hilft beim Zielen
+      else if (bewegt > 6) { plan.x -= (neu[0] - alt[0]) / plan.skala; plan.y += (neu[1] - alt[1]) / plan.skala; planPlanen(); }
+    }
+    finger.set(e.pointerId, neu);
+  });
+  const ende = e => {
+    if (!finger.delete(e.pointerId) || finger.size) return;
+    const zog = plan.zieht, p = stelle(e), einer = plan.punkte.length === 1 && planAuf(plan.punkte[0].p); plan.zieht = -1;
+    if (e.type === "pointerup" && !zwei && bewegt <= 6 && (zog < 0 || (einer && Math.hypot(einer[0] - p[0], einer[1] - p[1]) > 6))) {      // auch dicht neben dem ersten Punkt
+      if (plan.punkte.length === 2) plan.punkte = [];
+      setzen(plan.punkte.length, p, griff(e));
+    }
+    planPlanen();
+  };
+  c.addEventListener("pointerup", ende); c.addEventListener("pointercancel", ende);
+  c.addEventListener("wheel", e => { if (!plan.karten.length) return; e.preventDefault(); planZoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022), ...stelle(e)); planPlanen(); }, {passive: false});
+  // Neue Grösse (Handy gedreht): Bildmitte und Zoom behalten, vorher ganz sichtbar bleibt ganz sichtbar
+  let b0 = 0, h0 = 0;
+  new ResizeObserver(() => {
+    const b = c.clientWidth, h = c.clientHeight, war = Math.abs(plan.skala / plan.ganz - 1) < 0.01;
+    if (!b || !h || (b === b0 && h === h0)) return;
+    const mitte = planZu(b0 / 2, h0 / 2), alt = plan.skala; b0 = b; h0 = h;
+    planGanz();
+    if (!war && plan.karten.length) { plan.skala = alt; plan.x = mitte[0] - b / 2 / alt; plan.y = mitte[1] + h / 2 / alt; }
+    planPlanen();
+  }).observe(c);
+}
+
 // ---------- Letzte Ereignisse ----------
 let letzteEreignisse = [];
 function ereignisseZeigen() {
@@ -2667,6 +3059,7 @@ function dateiZeilen(liste, basis, vorschau) {
     const links = document.createElement("div"); links.className = "dateilinks";
     const a = document.createElement("a"); a.className = "pille"; a.href = basis + encodeURIComponent(d.name); a.textContent = "Laden";
     a.setAttribute("aria-label", d.name + " laden");
+    if (/\.pdf$/i.test(d.name)) { z.classList.add("mitkarte"); links.append(planKnopf(a.getAttribute("href"), nameKurz(d.name))); }
     links.append(a);
     const original = d.name.replace(".jpg", "_original.jpg");
     if (istFoto && namen.has(original)) {
