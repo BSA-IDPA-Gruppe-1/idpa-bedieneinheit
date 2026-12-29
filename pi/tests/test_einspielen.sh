@@ -24,7 +24,7 @@ cp "$ALT" "$HOME/fahrzeug.py"
 grep -q "hflip=1" "$HOME/fahrzeug.py" || sed -i 's/main={"size": self.groesse},/main={"size": self.groesse}, transform=__import__("libcamera").Transform(hflip=1, vflip=1),/' "$HOME/fahrzeug.py"
 [ -z "$MODULE" ] || cp "$MODULE"/*.py "$HOME/"
 for d in app.js app.css index.html; do echo "alt $d" > "$HOME/static/$d"; done; cp "$PI/sim.jpg" "$HOME/static/"
-echo '{"lidar_offset": 7, "tempo_max": 0.6}' > "$HOME/erkundung/einstellungen.json"
+echo '{"lidar_offset": 7, "tempo_max": 0.6, "erkunden_reichweite": 20}' > "$HOME/erkundung/einstellungen.json"
 cd "$HOME"; (setsid python3 fahrzeug.py > alt.log 2>&1 &); sleep 5
 stand() { curl -s http://127.0.0.1:8080/api/status; }
 pruef "Altes Programm laeuft" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
@@ -33,6 +33,7 @@ cp "$PI/abnahme.sh" . && yes "" | bash abnahme.sh > "$W/ein.log" 2>&1; r=$?; cat
 pruef "Einspielen ohne Fehler" "[ $r -eq 0 ]"
 pruef "Neues Programm laeuft" 'stand | grep -q "\"abnahme\""'
 pruef "Genau ein Programm" '[ "$(pgrep -fc "fahrzeug.py --sim")" = 1 ]'
+pruef "Reichweite der Erkundung vom alten auf den neuen Standard, andere Einstellungen bleiben" '! grep -q erkunden_reichweite erkundung/einstellungen.json && grep -q "\"lidar_offset\": 7" erkundung/einstellungen.json && curl -s http://127.0.0.1:8080/api/konfig | tr -d " \n" | grep -q "\"erkunden_reichweite\":{*[^}]*30"'
 pruef "Waechter eingetragen, Autostart noch da" 'grep -q waechter.py $W/cron && grep -q @reboot $W/cron'
 curl -s -H "Content-Type: application/json" -d '{"client":"t","werte":{"lidar_offset":-44}}' http://127.0.0.1:8080/api/konfig > /dev/null; sleep 1
 pruef "Einstellung unterwegs geaendert" 'grep -q "\"lidar_offset\": -44" erkundung/einstellungen.json'
@@ -49,9 +50,9 @@ cp "$PI/abnahme.sh" . && yes "" | bash abnahme.sh > "$W/ein2.log" 2>&1; pruef "D
 pkill -9 -f "fahrzeug.py --sim"; sleep 1; echo | bash zurueck.sh > "$W/zur3.log" 2>&1; pruef "Zurueck auch, wenn das neue Programm abgestuerzt ist" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'
 # Vom Stand davor (VOR=Ordner pi des alten Standes) auf den neuen und schrittweise zurueck
 if [ -n "${VOR:-}" ]; then
-  neu() { grep -q "schreiber.fuer_export(" fahrzeug.py && grep -q "def fuer_export" bericht.py; }
-  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne «Alles exportieren»" 'stand | grep -q "\"rundum\"" && ! neu'
-  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit «Alles exportieren»" 'stand | grep -q "\"rundum\"" && neu'
+  neu() { grep -q "_faehrt_ohne_app" fahrzeug.py && [ -f fahrer.py ] && [ -f einsatzkarte.py ]; }
+  yes "" | QUELLE="file://$VOR" bash "$VOR/abnahme.sh" > "$W/a.log" 2>&1; pruef "Stand davor laeuft, noch ohne «Fluessig selbst fahren»" 'stand | grep -q "\"rundum\"" && ! neu'
+  yes "" | bash abnahme.sh > "$W/b.log" 2>&1; pruef "Neuer Stand darueber, mit «Fluessig selbst fahren»" 'stand | grep -q "\"rundum\"" && neu'
   pruef "PDF oeffnet als PDF" 'mkdir -p erkundung/daten; echo x > erkundung/daten/t.pdf; curl -sI -X GET "http://127.0.0.1:8080/daten/t.pdf?ansicht=1" | grep -qi "application/pdf"'
   echo | bash zurueck.sh > "$W/c.log" 2>&1; pruef "Zurueck auf den Stand davor" 'stand | grep -q "\"abnahme\"" && ! neu'
   echo | bash zurueck.sh > "$W/d.log" 2>&1; pruef "Nochmals zurueck auf den ganz alten Stand" 'stand | grep -q "\"freigegeben\"" && ! stand | grep -q "\"abnahme\""'

@@ -62,6 +62,7 @@ AB_MM_S2 = 700.0
 DREH_SCHNELL = math.radians(75) # so schnell dreht es auf der Stelle, gegen Schluss langsamer
 DREH_LANGSAM = math.radians(38)
 LENK_K = 1.5                    # Richtungsfehler (rad) -> Drehrate (rad/s)
+LENK_MAX = 0.35                 # grösster Unterschied der beiden Seiten beim Fahren (Gas)
 HALT_MM = 110                   # so viel Platz bleibt vor der Kameraspitze (Schuhe stehen weiter vor als Beine)
 TOLERANZ_MM = 60                # Zwischenpunkt erreicht
 DREH_TOLERANZ = math.radians(9)
@@ -916,6 +917,7 @@ class Erkunder(dict):
         self.sinn = 1                                # fährt den Weg vorwärts (1) oder rückwärts (-1)
         self.wende_ab = None                         # rückwärts: hier zuletzt geprüft, ob es wenden kann
         self.eingeparkt = 0                          # am Startpunkt: so oft hat es noch nachgerückt
+        self.nachgefasst = False
         self.weg_hart = HART[0]                      # mit so viel Abstand ist der Weg geplant
         self.weg_zu = None                           # so weit voraus versperrt etwas den geplanten Weg (mm)
         self.bekannt = None                          # Rückweg: Punkte des Wegs, auf dem es gekommen ist
@@ -1435,7 +1437,7 @@ class Erkunder(dict):
         gier = self.gier[1 if fehler > 0 else 0]
         if v > 100 and abs(fehler) < 0.3:
             self._schief_setzen(sinn, self.schief[sinn] + 0.4 * fehler / gier * dt)
-        d = max(-0.35, min(0.35, LENK_K * fehler / gier))
+        d = max(-LENK_MAX, min(LENK_MAX, LENK_K * fehler / gier))
         l, r = sinn * self.gas + d / 2, sinn * self.gas - d / 2
         zuviel = min(0.0, l * sinn, r * sinn)        # keine Seite bremst oder läuft gegen die Fahrt
         self.befehle.append((jetzt, d))
@@ -2196,6 +2198,8 @@ class Erkunder(dict):
         p, r = self.pts, self.sinn
         d, w = np.hypot(p[:, 0], p[:, 1] - ACHSE_MM), np.arctan2(r * p[:, 0], r * (p[:, 1] - ACHSE_MM))
         nah = (d < 750) & (np.abs(w) < abs(fehler) + math.radians(50))
+        if self.ecken and abs(fehler) > 0.10 and math.hypot(self.ecken[0][0] - self.ab[0], self.ecken[0][1] - self.ab[1]) < 2200 * abs(fehler):
+            return False                             # auf einem kurzen Stück käme es sonst neben dem Weg an
         return (self.frei_vor if r > 0 else self.frei_hinten) > 700 and int(nah.sum()) < 2
 
     def _p_drehpause(self, dt, jetzt):
@@ -2442,6 +2446,10 @@ class Erkunder(dict):
             soll = min(soll, max(100.0, (self.weg_zu - 350) * 0.8))
         if not self.sicher:
             soll = min(soll, 220)                    # nach dem Drehen: erst schneller, wenn die Lage bestätigt ist
+        if abs(fehler) > 0.05:                       # nur so schnell, wie die Lenkung bis zum angepeilten Punkt noch nachkommt
+            lenkt = min(LENK_K * abs(fehler), LENK_MAX * self.gier[1 if fehler > 0 else 0])
+            weit = math.hypot(px - c[0], py - c[1])
+            soll = min(soll, max(100.0, lenkt * weit / (2 * math.sin(min(1.5, abs(fehler)))) * max(1.0, 0.15 / abs(fehler))))
         self._regeln(r * max(60.0, soll * (1 - 0.6 * min(1.0, abs(fehler) / neu))), fehler, dt, jetzt)
         if entlang > 250:
             self.rang = None                         # aus der engen Stelle heraus
@@ -2678,12 +2686,29 @@ class Erkunder(dict):
             return jetzt - self.seit < 1.5
         lage = self.mess[-1][1]
         x, y = ursprung((0.0, 0.0, 0.0), lage)[:2]   # der Startpunkt, vom Fahrzeug aus gesehen
+        if (abs(x) > 80 or abs(y) > 300) and self._nachfassen(lage, jetzt):
+            return True
         frei = self.frei_vor if y > 0 else self.frei_hinten
         if self.eingeparkt >= 2 or not 35 < abs(y) < 300 or abs(x) > 150 or frei < 60:
             return False
         self.eingeparkt += 1
         self._rueckwaerts(-math.copysign(min(abs(y), frei - 50), y), jetzt)
         self.rueck["danach"] = "ziel"
+        return True
+
+    def _nachfassen(self, lage, jetzt):
+        """Seitlich neben dem Startpunkt angekommen: einmal hindrehen und das kurze Stück fahren, wenn dort Platz zum Drehen ist."""
+        ziel, c = achse((0.0, 0.0, 0.0)), achse(lage)
+        dx, dy = ziel[0] - c[0], ziel[1] - c[1]
+        if self.nachgefasst or not 80 < math.hypot(dx, dy) < 1500:
+            return False
+        w, s, k = math.atan2(dx, dy), math.sin(lage[2]), math.cos(lage[2])
+        dort = np.hypot(self.pts[:, 0] - (dx * k - dy * s), self.pts[:, 1] - ACHSE_MM - (dx * s + dy * k))
+        if int((dort < 270).sum()) > 1 or not self.drehung_frei(rund(w - lage[2])):
+            return False
+        self.nachgefasst, self.ziel, self.ab, self.ecken = True, {"heim": True}, c, [ziel]
+        self.sinn, self.rang, self.dreh_versuche = 1, None, 0
+        self._drehen_auf(w, jetzt)
         return True
 
     def _p_ziel(self, dt, jetzt):
@@ -2707,13 +2732,17 @@ class Erkunder(dict):
                 self._ausweichen(jetzt, "zu eng zum Drehen")
             return
         zug, self.antwort = self.antwort, None
+        if zug == "keiner" and self.rang.setdefault("leer", 0) < 5:
+            self.rang["leer"] += 1                   # nochmals mit einer neuen Umdrehung, ab dem dritten Mal ohne Reserve
+            return
         self.rang["n"] += 1
         if zug == "frei":                            # steht jetzt in Fahrtrichtung
             self._naechste_ecke(jetzt, True)
-        elif zug is None or self.rang["n"] > 16:
+        elif zug == "keiner" or self.rang["n"] > 16:
             self._ausweichen(jetzt, "zu eng zum Drehen")
         else:
             art, wert, self.rang["rand"] = zug
+            self.rang["leer"] = 0
             if self.rang["n"] == 1:
                 self._protokoll("steht eng, rangiert")
             if art == "drehen":
@@ -2751,7 +2780,7 @@ class Erkunder(dict):
             return ~zu.any(axis=1)
 
         zehn, ende = math.radians(10), self.zeit() + 6.0
-        for rand in (22, 14, 7):
+        for rand in (22, 14, 7) if self.rang.get("leer", 0) < 2 else (7, 0):
             if not frei([(0, 0, 0)], rand)[0]:
                 continue
             offen, wert, her, zahl = [(0.0, 0, (0.0, 0.0, 0), None, None)], {}, {}, 0
@@ -2792,7 +2821,7 @@ class Erkunder(dict):
                         if q not in her and gn < wert.get(q, 1e9):
                             wert[q] = gn
                             heapq.heappush(offen, (gn, zahl * 10 + zug, neu, zug, k))
-        return None
+        return "keiner"
 
     # ---- Schaut es dorthin, wohin es fährt? ----
 

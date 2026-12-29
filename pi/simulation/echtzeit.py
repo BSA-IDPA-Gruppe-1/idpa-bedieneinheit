@@ -5,9 +5,13 @@
   python3 pi/simulation/echtzeit.py ~/fahrzeug.py zimmer --port 8110      dann http://127.0.0.1:8110 öffnen
 
 Fahrweise, Trägheit und LiDAR wie in sim_welt.py. Regelung, Rechenfäden, Webserver und App laufen wie auf dem Pi, nur ohne PIN.
-Unter /sim/lage steht, wo das Fahrzeug wirklich ist, und wie oft es angestossen ist."""
+Unter /sim/lage steht, wo das Fahrzeug wirklich ist, und wie oft es angestossen ist.
+
+  python3 pi/simulation/echtzeit.py ~/fahrzeug.py keller --probe          eine Erkundung ohne App und Webserver, misst die Rechenzeiten.
+                                                                         So zeigt sich auf dem Pi, ob er schnell genug ist (ohne Motoren)"""
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -44,6 +48,45 @@ class Leer(list):
         pass
 
 
+def probe(s, erkundung):
+    """Erkundung in Echtzeit. Zeigt, wie lange die Rechnungen dauern und ob der Takt eingehalten wird."""
+    zeiten = {}
+
+    def gemessen(klasse, name):
+        alt = getattr(klasse, name)
+
+        def neu(self, *a, **k):
+            t = time.monotonic()
+            try:
+                return alt(self, *a, **k)
+            finally:
+                zeiten.setdefault(name, []).append((time.monotonic() - t) * 1000)
+        setattr(klasse, name, neu)
+    for name in ("_umdrehung", "_a_plan", "_a_flug", "_a_einfuegen", "_a_orten"):
+        if hasattr(erkundung.Erkunder, name):
+            gemessen(erkundung.Erkunder, name)
+    gemessen(type(s.st), "takt")
+    s.signal = lambda t: True
+    t0, phase, naechster = time.monotonic(), 0, time.monotonic()
+    while time.monotonic() - t0 < 900:
+        s.tick()
+        t = time.monotonic() - t0
+        if phase == 0 and t > 1.2:
+            s.st.freigeben("app", True)
+            phase = 1
+        elif phase == 1 and t > 1.6:
+            s.st.erkunden_aktion("start", "app")
+            phase = 2
+        elif phase == 2 and not s.st.ek and not s.st.rueckkehr:
+            break
+        naechster = max(naechster + sim_welt.TICK, time.monotonic() - 0.2)
+        time.sleep(max(0.0, naechster - time.monotonic()))
+    print(f"{time.monotonic() - t0:.0f} s, {s.weg / 1000:.1f} m, {len(s.kontakte)} Kontakte, {math.hypot(s.x - s.welt.start[0], s.y - s.welt.start[1]) / 10:.0f} cm vom Start: {s.st.meldung}")
+    for name, w in zeiten.items():
+        w = sorted(w)
+        print(f"  {name:14s} {len(w):6d} mal, Mittel {sum(w) / len(w):6.1f} ms, 95 % unter {w[int(0.95 * (len(w) - 1))]:6.1f} ms, längste {w[-1]:6.1f} ms")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("datei")
@@ -52,6 +95,7 @@ def main():
     p.add_argument("--heim", default="")
     p.add_argument("--zufall", type=int, default=1)
     p.add_argument("--winkel", type=float, default=0.0, help="so weit ist der LiDAR verdreht")
+    p.add_argument("--probe", action="store_true")
     a = p.parse_args()
     sim_welt.Uhr = EchteUhr
     sys.path.insert(0, os.path.dirname(os.path.abspath(a.datei)))
@@ -64,6 +108,10 @@ def main():
     s = sim_welt.Simulation(a.datei, sim_welt.WELTEN[a.welt](), a.heim or tempfile.mkdtemp(prefix="echtzeit_"), vorher=vorher,
                             signal=lambda t: False, zufall=a.zufall, lidar_winkel=a.winkel)
     s.scans = Leer()
+    if a.probe:
+        probe(s, erkundung)
+        s.st.laeuft = False
+        return
     basis = s.m.handler_erstellen(s.st)
     s.st.front_schaetzung_mm = erkundung.FRONT_MM
 
