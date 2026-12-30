@@ -1027,3 +1027,19 @@ body:not(.frei) #austartlos { display:none; }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { transition:none !important; animation:none !important; }
 }
+
+/* ==================== Knopf «Über Internet» neben dem Zustand, gleich wie «Direkt im WLAN» auf der Fernmodus-Seite ==================== */
+#ueberinternet { grid-area:netz; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 14px; border:1px solid var(--rand2);
+                 border-radius:22px; background:var(--f1); color:var(--text); font-size:13px; font-weight:600; white-space:nowrap; text-decoration:none; }
+#ueberinternet .kurz { display:none; }
+header:has(#ueberinternet) { grid-template:"logo zustand netz leiste rechts" auto "warn warn warn warn warn" auto / auto auto auto minmax(0, 1fr) auto; }
+@media (max-width:720px), (max-height:520px) {
+  header:has(#ueberinternet) { grid-template:"zustand netz rechts" auto "leiste netz rechts" auto "warn warn warn" auto / minmax(0, 1fr) auto auto; }
+  #ueberinternet { padding:0 12px; font-size:12.5px; }
+  #ueberinternet .lang { display:none; }
+  #ueberinternet .kurz { display:inline; }
+}
+@media (max-height:520px) and (min-width:521px) {
+  body.fahren header:has(#ueberinternet) { width:290px; grid-template:"menu zustand netz" 30px "menu leiste netz" 26px "warn warn warn" auto / 56px minmax(0, 1fr) auto; }
+  body.fahren #ueberinternet { background:rgba(14,16,19,.82); }
+}

@@ -31,11 +31,20 @@ function fernTrennen() {
 function fernKnopf(text, beiTipp) {
   const b = document.createElement("button"); b.className = "pille"; b.textContent = text; b.onclick = beiTipp; return b;
 }
+const DIREKT = "http://riisehirn.local:8080/";
 function fernChip() {
   const leiste = $("statusleiste"); if (!leiste || $("st-fern")) return;
   const c = document.createElement("span"); c.className = "st"; c.id = "st-fern"; c.title = "Fernzugriff: Bildqualität übers Internet";
   c.append(document.createElement("i"), document.createElement("b"));
   leiste.insertBefore(c, $("st-mehr"));
+  const w = document.createElement("a"); w.id = "wlandirekt"; w.href = DIREKT; w.title = "Schneller, geht nur im selben WLAN wie das Fahrzeug"; w.setAttribute("aria-label", "Direkt im WLAN öffnen");
+  w.innerHTML = '<span class="lang">Direkt im WLAN</span><span class="kurz">WLAN</span>';
+  w.onclick = async e => {
+    if (typeof status !== "object" || !status || !status.freigegeben) return;
+    e.preventDefault();   // status und bestaetigen gehören der App
+    if (await bestaetigen("Direkt im WLAN öffnen?", "Das Fahrzeug ist noch freigegeben. Beim Wechsel bricht diese Verbindung ab. Halte es am besten zuerst an.", "Trotzdem wechseln")) location.href = DIREKT;
+  };
+  leiste.before(w);
   const blatt = $("statusknoepfe");
   if (blatt) {
     const f = document.createElement("div"); f.className = "fernblatt";

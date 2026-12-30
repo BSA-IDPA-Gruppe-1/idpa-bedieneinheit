@@ -156,6 +156,8 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   Massstab im Einsatzbericht, mit Tabelle: Länge, Breite, Abstände von Wand zu Wand, Fläche. Gilt für den Bericht im Browser, für LaTeX und als
   PDF im Export. In der App einen Einsatz antippen, bei der Karte «Messen», zwei Punkte antippen, «In den Bericht»: Das Mass steht danach als
   M1, M2 ... im Plan und in der Tabelle. Geht auch mit Karten von früher. Geprüft mit `tests/test_einsatzkarte.py`.
+- **Knopf «Über Internet»** oben links in der App (Handy: «Internet»): wechselt zur Webseite auf github.io, dort führt «Direkt im WLAN»
+  zurück. Er fragt nach, solange das Fahrzeug freigegeben ist oder selbst fährt. Auf der Webseite selbst erscheint er nicht.
 - **Abnahme** (System > Abnahme): führt durch die 19 Tests aus dem Pflichtenheft, misst mit, schreibt das Testprotokoll
   (Drucken, CSV, LaTeX, ZIP mit Fotos).
 - **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.

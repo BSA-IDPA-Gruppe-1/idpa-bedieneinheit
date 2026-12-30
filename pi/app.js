@@ -3595,6 +3595,25 @@ if (!window.FERN_LAEUFT && !navigator.standalone && !matchMedia("(display-mode: 
   $("appkarte").hidden = false;
 }
 
+// ---------- Wechsel zur Webseite, oben links neben dem Zustand ----------
+// Gegenstück zu «Direkt im WLAN» auf der Fernmodus-Seite, darum dort nicht anzeigen
+const WEBSEITE = "https://bsa-idpa-gruppe-1.github.io/idpa-bedieneinheit/";
+if (!window.FERN_LAEUFT) {
+  const a = document.createElement("a");
+  a.id = "ueberinternet"; a.href = WEBSEITE; a.title = "Webseite öffnen, geht auch ausserhalb des WLAN. Braucht Internet und den Fahrzeugcode";
+  a.setAttribute("aria-label", "Über Internet öffnen");
+  a.innerHTML = '<span class="lang">Über Internet</span><span class="kurz">Internet</span>';
+  a.onclick = async e => {
+    const selbst = faehrtSelbst(status);
+    if (!status || !(status.freigegeben || selbst)) return;
+    e.preventDefault();
+    const text = !selbst ? "Das Fahrzeug ist noch freigegeben. Beim Wechsel bricht diese Verbindung ab. Halte es am besten zuerst an."
+      : "Das Fahrzeug fährt gerade selbst. Beim Wechsel bricht diese Verbindung ab." + (faehrtOhneApp(status) ? " " + OHNE_APP : "") + " Halte es am besten zuerst an.";
+    if (await bestaetigen("Über Internet öffnen?", text, "Trotzdem wechseln")) location.href = WEBSEITE;
+  };
+  $("statusleiste").before(a);
+}
+
 // ---------- Abnahme: Tests aus dem Pflichtenheft, in eigenen Dateien ----------
 // Per fetch statt im HTML, damit es im WLAN und im Fernmodus gleich geht. Fehlen die Dateien, läuft die App ohne sie.
 (async () => {
