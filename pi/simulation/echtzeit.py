@@ -72,6 +72,7 @@ def probe(s, erkundung):
         s.tick()
         t = time.monotonic() - t0
         if phase == 0 and t > 1.2:
+            s.st.kontakt("app")
             s.st.freigeben("app", True)
             phase = 1
         elif phase == 1 and t > 1.6:
