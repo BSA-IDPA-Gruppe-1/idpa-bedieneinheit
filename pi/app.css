@@ -9,7 +9,7 @@
   color-scheme:dark;
   --bg:#000; --f1:#0e1013; --f2:#181b20; --f3:#23272e; --rand:#1f2329; --rand2:#2f353d;
   --text:#f5f7fa; --mittel:#c3c9d1; --leise:#8e96a1;
-  --rot:#E10600; --rothell:#ff6a63; --gelb:#F5B400; --gruen:#3DDC84;
+  --rot:#E10600; --rothell:#ff6a63; --gelb:#F5B400; --gruen:#3DDC84; --glas:#5bc0f2;
   --flaeche:linear-gradient(180deg, #14171b, #0d0f12);
   --r:20px; --kopf:64px; --schiene:0px; --hud:0px; --tastatur:0px;
   --raus:cubic-bezier(.16, 1, .3, 1);
@@ -435,7 +435,9 @@ body.tasten #joy { display:none; }
 #aulauf .big { font-size:24px; line-height:1.25; margin:4px 0 16px; white-space:normal; }
 #aulauf .bspur::after { display:none; }
 #aulaufbalken { left:0; width:100%; transform-origin:left; transition:transform .4s var(--raus); }
-#aulaufstopp { width:100%; margin-top:16px; }
+#aulaufknoepfe { margin-top:16px; flex-wrap:nowrap; }
+#aulaufknoepfe .pille { flex:2 1 0; }
+#aulaufglas { flex:1 1 0 !important; padding:0 8px; white-space:nowrap; }
 #auergebnis p { margin:0 0 6px; }
 #auergwerte { font-size:15px; font-weight:600; }
 #v-automation.faehrt .aufrage, #v-automation.faehrt #auwahl { display:none; }
@@ -529,6 +531,12 @@ body:not(.frei) #austartlos { display:none; }
 .leiste > span { min-width:0; }
 .leiste .pille { min-height:44px; padding:0 14px; flex:none; }
 #heimleiste, #laufleiste { border-color:var(--gelb); }
+#glasleiste { border-color:var(--glas); }
+#glaswahl { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin:16px 0 8px; }
+#glaswahl .pille { min-height:64px; font-size:16px; }
+#glaszeile { margin-top:8px; }
+#glasfeld .pillen { margin-top:4px; }
+#glasfeld .pille { flex:1 1 0; }
 #etikettfeld { position:fixed; z-index:31; background:#fff; color:#000; border-radius:8px; padding:4px 8px; font-size:14px; pointer-events:none; white-space:nowrap; }
 
 /* Dialoge: öffnen und schliessen nur über hidden. Das Ausblenden übernimmt die Übergangszeit auf display. */

@@ -508,6 +508,7 @@ function anzeigen(n) {
   gesamtAnzeigen(s);
   erkundungAnzeigen(s);
   automationAnzeigen(s);
+  glasAnzeigen(s);
   statusleiste(s);
   speicherAnzeigen(s);
   lidarAnzeigen(s);
@@ -1804,6 +1805,7 @@ function auRaum() {
     schritte: () => [{symbol: "i-lidar", satz: "LiDAR einmessen, dabei kurz vor und zurück fahren"}, {symbol: "i-raum", satz: status && status.weiter_ohne_app ? "Durch den Raum fahren und dabei laufend messen" : "An mehreren Standorten messen und zur Gesamtkarte zusammensetzen"},
                      {symbol: "i-heim", satz: "Zurück zum Startpunkt fahren"}],
     achtung: g && g.standorte ? "Die bisherige Gesamtkarte wird ersetzt, gespeicherte Dateien bleiben." : "",
+    knoepfe: status && status.glas ? [["Glasscheibe markieren", () => { auBlattZu(); glasOeffnen(); }]] : [],
     los: () => apiFehler("/api/erkunden", {aktion: "start"})});
 }
 function auHeim() {
@@ -1894,6 +1896,7 @@ let hinAn = false, hinZiel = null;          // hinZiel: [x, y] mm in der sichtba
 function hinSetzen(an) {
   hinAn = an; hinZiel = null;
   if (an && mess.an) $("messen").click();
+  if (an && glasAn) glasSetzen(false);
   if (an && darst3d) darstellungSetzen(false);
   $("hinfahren").classList.toggle("weiss", an); $("hinfahren").setAttribute("aria-pressed", an);
   $("hinhilfe").hidden = !an; $("grossradar").classList.toggle("messen", an);
@@ -1931,6 +1934,123 @@ function wegMalen(c, t) {
   punkte.forEach((p, i) => { const [x, y] = ort(p); if (i) rc.lineTo(x, y); else rc.moveTo(x, y); });
   rc.stroke(); rc.setLineDash([]);
   kreis(punkte[punkte.length - 1]);
+}
+// ---------- Glasscheiben ----------
+// Der LiDAR schaut durch Glas hindurch. Der Bediener zeigt dem Fahrzeug, wo eine Scheibe steht, oder es erkennt sie selbst.
+let glasAn = false, glasPunkt1 = null;       // einzeichnen: erster angetippter Punkt [x, y] in der sichtbaren Karte
+let glasVersion = null, glasNr = 0, glasNeu = null;                                 // eben dazugekommen: {nummern, bis, text}
+const glasListe = () => status && status.glas ? status.glas.scheiben : [];         // [Nummer, x1, y1, x2, y2, von] in der Gesamtkarte
+function glasAnzeigen(s) {
+  const g = s.glas, faehrt = !!s.erkundung || s.zustand === "Rückkehr", nur = s.anderes_geraet;
+  zeig("glaszeile", !!g); zeig("glasfeld", !!g && glasAn);
+  zeig("laufglas", !!g && faehrt); zeig("aulaufglas", !!g && faehrt);
+  if (!g) { zeig("glasleiste", false); return; }
+  for (const id of ["laufglas", "aulaufglas", "glasvorne", "glasnein", "glasja"]) aus(id, nur);
+  aus("glasalle", nur || !g.scheiben.length);
+  zeig("glaswartet", g.wartet);
+  if (g.version !== glasVersion) {
+    if (g.version < glasVersion) glasNr = 0;                                        // das Programm hat neu begonnen
+    const neu = g.scheiben.filter(x => x[0] > glasNr), l = neu[neu.length - 1];
+    if (glasVersion !== null && l) {
+      const breit = komma(Math.hypot(l[3] - l[1], l[4] - l[2]) / 1000) + " m breit";
+      glasNeu = {nummern: neu.map(x => x[0]), bis: Date.now() + 9000, text: (l[5] === "selbst" ? "Glas erkannt, " : "Glasscheibe gemerkt, ") + breit};
+    }
+    glasNr = Math.max(glasNr, ...g.scheiben.map(x => x[0])); glasVersion = g.version;
+    radarPlanen();
+  }
+  if (glasNeu && (Date.now() > glasNeu.bis || !g.scheiben.some(x => glasNeu.nummern.includes(x[0])))) glasNeu = null;
+  const frage = g.frage && !nur && $("glasblatt").hidden;
+  txt("glastext", frage ? "Steht hier eine Glasscheibe?" : glasNeu ? glasNeu.text : "–");
+  txt("glasnein", frage ? "Nein" : "Rückgängig"); zeig("glasja", frage);
+  if (zeig("glasleiste", frage || !!glasNeu)) hinweisLage();
+}
+// Fährt es gerade selbst, hält es an und wartet, bis der Abstand gewählt oder das Blatt geschlossen ist
+function glasOeffnen() {
+  $("glasblatt").hidden = false;
+  if (status && (status.erkundung || status.zustand === "Rückkehr")) senden("/api/glas", {aktion: "halt"});
+}
+function glasZu() {
+  $("glasblatt").hidden = true;
+  if (status && status.glas && status.glas.wartet) senden("/api/glas", {aktion: "weiter"});
+}
+$("laufglas").onclick = $("aulaufglas").onclick = $("glasvorne").onclick = glasOeffnen;
+$("glaszu").onclick = glasZu;
+document.querySelectorAll("#glaswahl button").forEach(b => b.onclick = async () => {
+  if (await apiFehler("/api/glas", {aktion: "vorne", abstand: Number(b.dataset.mm)})) $("glasblatt").hidden = true;
+});
+$("glaskarte").onclick = () => {
+  $("glasblatt").hidden = true;
+  if (gesamtDaten && gesamtDaten.standorte.length && kartenmodus !== "gesamt") document.querySelector('#kartenmodus [data-k="gesamt"]').click();
+  tabWechseln("lidar"); glasSetzen(true); $("grossradar").scrollIntoView({block: "nearest"});
+};
+$("glasja").onclick = () => apiFehler("/api/glas", {aktion: "ja"});
+$("glasnein").onclick = async () => {
+  if (!glasNeu || status.glas.frage) { apiFehler("/api/glas", {aktion: "nein"}); return; }
+  for (const nr of glasNeu.nummern) await apiFehler("/api/glas", {aktion: "loeschen", nr});
+};
+$("glasalle").onclick = async () => {
+  if (await bestaetigen("Glasscheiben löschen", "Alle markierten Glasscheiben werden gelöscht.", "Löschen")) apiFehler("/api/glas", {aktion: "loeschen"});
+};
+function glasSetzen(an) {
+  glasAn = an; glasPunkt1 = null;
+  if (an && mess.an) $("messen").click();
+  if (an && hinAn) hinSetzen(false);
+  if (an && darst3d) darstellungSetzen(false);
+  $("glasknopf").classList.toggle("weiss", an); $("glasknopf").setAttribute("aria-pressed", an);
+  $("glasfeld").hidden = !an; $("grossradar").classList.toggle("messen", an);
+  glasHilfe(); radarZeichnen();
+  if (an) hinweis("Das eine Ende der Scheibe antippen, dann das andere.");
+}
+const glasHilfe = () => txt("glashilfe", glasPunkt1 ? "Jetzt das andere Ende der Scheibe antippen."
+  : "In der Karte das eine Ende der Scheibe antippen, dann das andere. Eine hellblaue Linie antippen löscht sie.");
+$("glasknopf").onclick = () => glasSetzen(!glasAn);
+// Scheiben in der sichtbaren Karte. Die Live-Ansicht zeigt alles vom Fahrzeug aus
+function glasLinien(modus = kartenmodus) {
+  const liste = glasListe();
+  if (modus === "gesamt" || !liste.length) return liste;
+  const [px, py, grad] = status.glas.lage, a = grad * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+  const live = (x, y) => [(x - px) * co - (y - py) * si, (x - px) * si + (y - py) * co];
+  return liste.map(([nr, x1, y1, x2, y2, von]) => [nr, ...live(x1, y1), ...live(x2, y2), von]);
+}
+function glasMalen(c, t, linien, klein) {
+  const rc = c.getContext("2d"), f = c.width / 600;
+  if (!t || (!linien.length && !glasPunkt1)) return;
+  rc.strokeStyle = rc.fillStyle = "#5bc0f2"; rc.lineWidth = (klein ? 9 : 5) * f; rc.lineCap = "round";
+  for (const [, x1, y1, x2, y2] of linien) {
+    const [a, b, d, e] = [t.ox + x1 * t.s, t.oy - y1 * t.s, t.ox + x2 * t.s, t.oy - y2 * t.s];
+    rc.beginPath(); rc.moveTo(a, b); rc.lineTo(d, e); rc.stroke();
+    if (klein) continue;
+    const l = Math.hypot(d - a, e - b) || 1, mx = (a + d) / 2, my = (b + e) / 2;   // Schrift auf der Seite, wo das Fahrzeug nicht ist
+    let nx = (e - b) / l, ny = -(d - a) / l;
+    if ((t.ox - mx) * nx + (t.oy - my) * ny > 0) { nx = -nx; ny = -ny; }
+    rc.font = "600 " + 13 * f + "px system-ui"; rc.textAlign = "center"; rc.textBaseline = "middle";
+    rc.fillText("Glas", mx + nx * (12 + 10 * Math.abs(nx)) * f, my + ny * 14 * f);
+  }
+  rc.lineCap = "butt"; rc.textAlign = "left"; rc.textBaseline = "alphabetic";
+  if (glasPunkt1 && !klein) { rc.beginPath(); rc.arc(t.ox + glasPunkt1[0] * t.s, t.oy - glasPunkt1[1] * t.s, 7 * f, 0, 2 * Math.PI); rc.fill(); }
+}
+// Welche Scheibe liegt unter dem Finger? Gibt ihre Nummer zurück
+function glasTreffer([cx, cy]) {
+  const t = wandler, weit = 18 * $("grossradar").width / 600;
+  let beste = weit, nr = null;
+  if (t && !darst3d) for (const [n, x1, y1, x2, y2] of glasLinien()) {
+    const a = t.ox + x1 * t.s, b = t.oy - y1 * t.s, dx = (x2 - x1) * t.s, dy = -(y2 - y1) * t.s;
+    const u = Math.max(0, Math.min(1, ((cx - a) * dx + (cy - b) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(cx - a - u * dx, cy - b - u * dy);
+    if (d < beste) { beste = d; nr = n; }
+  }
+  return nr;
+}
+async function glasLoeschen(nr) {
+  if (await bestaetigen("Glasscheibe löschen", "An dieser Stelle steht kein Glas. Das Fahrzeug darf dort wieder durchfahren.", "Löschen")) apiFehler("/api/glas", {aktion: "loeschen", nr});
+}
+async function glasTippen(ort) {
+  const nr = glasPunkt1 ? null : glasTreffer(ort), p = kartenPunkt(ort);
+  if (nr !== null) { glasLoeschen(nr); return; }
+  if (!p) return;
+  if (!glasPunkt1) { glasPunkt1 = p; glasHilfe(); radarZeichnen(); hinweis("Jetzt das andere Ende antippen."); return; }
+  const a = glasPunkt1;
+  glasPunkt1 = null; glasHilfe(); radarZeichnen();
+  if (await apiFehler("/api/glas", {aktion: "linie", a, b: p, karte: kartenmodus})) glasSetzen(false);
 }
 // Eigene Abläufe zusammenstellen
 $("auneu").onclick = () => auOeffnen({id: null, name: "", tempo: 25, wiederholen: 1, hindernis: "warten", schritte: []});
@@ -2228,10 +2348,11 @@ function radarZeichnen() {
     strahlSetzen(c, kartenmodus === "live" && lidarPunkte.length > 0, wandler);
     messMalen(c, wandler);
     wegMalen(c, wandler);
+    glasMalen(c, wandler, glasLinien());
   }
   if (tab === "fahren") {
     const c = $("miniradar");
-    if ($("fradarein").checked) { radarMalen(c, 3000, true); strahlSetzen(c, lidarPunkte.length > 0); }
+    if ($("fradarein").checked) { const t = radarMalen(c, 3000, true); strahlSetzen(c, lidarPunkte.length > 0); glasMalen(c, t, glasLinien("live"), true); }
     bogenMalen();
   }
   if (assistArt === "lidar") radarMalen($("assistradar"), ASSIST_BEREICH);
@@ -2272,6 +2393,9 @@ function radarZeichnen() {
     if (!finger2.delete(e.pointerId) || gezogen > 6) return;
     if (hinAn) { hinPunkt(canvasPos(e)); return; }
     if (mess.an) { messPunkt(canvasPos(e)); return; }
+    if (glasAn) { glasTippen(canvasPos(e)); return; }
+    const scheibe = glasTreffer(canvasPos(e));
+    if (scheibe !== null && !status.anderes_geraet) { glasLoeschen(scheibe); return; }
     const jetzt = Date.now();
     if (jetzt - letzterTipp < 350) { ansicht = {zoom: 1, x: 0, y: 0}; radarZeichnen(); }
     letzterTipp = jetzt;
@@ -2280,10 +2404,10 @@ function radarZeichnen() {
   c.addEventListener("pointercancel", e => finger2.delete(e.pointerId));
   c.addEventListener("wheel", e => { e.preventDefault(); ansicht.zoom = Math.max(0.5, Math.min(12, ansicht.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); radarPlanen(); }, {passive: false});
 }
-// Messen: rastet auf den nächsten Messpunkt ein, sonst gilt die angetippte Stelle
-function messPunkt([cx, cy]) {
+// Angetippte Stelle in mm, rastet auf den nächsten Messpunkt ein
+function kartenPunkt([cx, cy]) {
   const t = wandler;
-  if (!t) return;
+  if (!t) return null;
   let x = (cx - t.ox) / t.s, y = (t.oy - cy) / t.s, beste = 24 * $("grossradar").width / 600;
   const quelle = kartenmodus === "gesamt" && gesamtDaten ? gesamtDaten.punkte.map(p => [p[0], p[1]])
     : lidarPunkte.map(([w10, d]) => { const w = w10 / 10 * Math.PI / 180; return [Math.sin(w) * d, Math.cos(w) * d]; });
@@ -2291,8 +2415,9 @@ function messPunkt([cx, cy]) {
     const ab = Math.hypot(t.ox + p[0] * t.s - cx, t.oy - p[1] * t.s - cy);
     if (ab < beste) { beste = ab; x = p[0]; y = p[1]; }
   }
-  messPunktSetzen(x, y);
+  return [x, y];
 }
+function messPunkt(ort) { const p = kartenPunkt(ort); if (p) messPunktSetzen(...p); }
 function messPunktSetzen(x, y) {
   if (mess.punkte.length >= 2) mess.punkte = [];
   mess.punkte.push([x, y]);
@@ -2319,6 +2444,7 @@ function messStand() {
 }
 $("messen").onclick = () => {
   if (hinAn) hinSetzen(false);
+  if (glasAn) glasSetzen(false);
   mess.an = !mess.an; mess.punkte = [];
   $("messen").classList.toggle("weiss", mess.an);
   $("messen").setAttribute("aria-pressed", mess.an);
@@ -2336,6 +2462,7 @@ document.querySelectorAll("#kartenmodus button").forEach(b => b.onclick = () => 
   document.querySelectorAll("#kartenmodus button").forEach(x => x.classList.toggle("aktiv", x === b));
   ansicht = {zoom: 1, x: 0, y: 0};
   mess.punkte = []; messStand();
+  glasPunkt1 = null; glasHilfe();
   gesamtHolen();
   radarZeichnen();
 });

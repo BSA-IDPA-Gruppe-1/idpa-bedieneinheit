@@ -42,6 +42,9 @@ FAELLE = {
     "Motoren sehr schnell": ["zimmer", "vmax=4000", "zufall=12", "schwelle=0.12", "echt=0"],
     "Eine Seite 25 % schwächer": ["zimmer", "vmax=700", "zufall=13", "seite=0.75", "echt=0"],
     "Glastür": ["glas", "vmax=900", "zufall=14", "lidar_winkel=-21"],
+    "Glastür in der Wand eines Gangs": ["glasgang", "zufall=1"],
+    "Glastür quer im Gang": ["glastuer", "zufall=2"],
+    "Eine ganze Wand aus Glas": ["glasfront", "zufall=4"],
     "Dinge unter der LiDAR-Ebene": ["niedrig", "vmax=900", "zufall=15"],
     "Langer Gang, 31 m": ["langgang", "zufall=1"],
     "Langer Gang, zieht stark nach links": ["langgang", "zufall=19", "zug=-0.2"],
@@ -113,7 +116,7 @@ def optionen(liste):
 def zeile(b):
     k = [(z, phase, art, f"{v} mm/s") for z, v, phase, art, *_ in b["kontakte"]]
     return (f"{b['standorte']} Standorte, Deckung {b['deckung']} %, Kontakte {k or 'keine'}, Kartenfehler {b['kartenfehler_mm']} mm, "
-            f"{b['abstand_start_cm']} cm vom Start, {b['zeit']} s\n      {b['schluss']}")
+            f"{b['abstand_start_cm']} cm vom Start, {b['zeit']} s" + (f", {b['glas']} Glasscheiben" if b.get("glas") else "") + f"\n      {b['schluss']}")
 
 
 def einzeln(datei, args):
@@ -157,7 +160,8 @@ def main():
             if "absturz" in b:
                 print("ABSTURZ", name, a, b["absturz"], flush=True)
                 continue
-            ok = "Wieder am Startpunkt" in b["schluss"] and not b["kontakte"] and b["deckung"] >= 82
+            ok = ("Wieder am Startpunkt" in b["schluss"] and not b["kontakte"] and b["deckung"] >= 82
+                  and (a[0].startswith("glas") or not b.get("glas")))              # wo kein Glas ist, darf es keines finden
             gut += ok
             if art == "--faelle" or not ok:
                 print(f"{name} ({' '.join(a)}):\n      {zeile(b)}", flush=True)

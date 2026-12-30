@@ -15,6 +15,8 @@ Ablauf:
 5. Fertig, wenn keine lohnende offene Stelle mehr da ist. Danach zurück zum Startpunkt.
 6. Eine Gesamtkarte pro Fahrt speichern: raumkarte_<Datum_Uhrzeit>.png, .svg, .dxf und .csv.
 
+Glasscheiben sieht der LiDAR nicht: Der Bediener zeigt sie in der App, oder es merkt sie sich beim zweiten Anhalten (glas.py).
+
 Reisst die Verbindung zur App ab, macht es weiter, kehrt am Schluss selbst zurück und bleibt dort stehen. Nach einem
 Abbruch geht es auf Wunsch dort weiter, wo es aufgehört hat, solange niemand das Fahrzeug weggetragen hat.
 
@@ -105,9 +107,12 @@ WEICH_MM = 340                  # näher am Hindernis ist erlaubt, aber teurer
 MAX_S = 1200                    # nach 20 min ist Schluss
 HEIM_MAX_S = 300
 PAUSE_MAX_S = 10.0              # so lange wartet es auf den LiDAR
+FAHRPHASEN = ("planen", "warten", "drehpause", "drehen", "fahren", "blockiert", "zurueck", "rangieren")
 LAGE_GILT_S = 12 * 3600         # so lange gilt ein Einmessen, wenn es zu eng dafür ist
 EINMESSEN_S = 2 * 3600          # so lange entfällt es ganz
 WEITER_S = 30 * 60              # so lange nach einem Abbruch kann es weitermachen
+GLAS_FERN_MM = 800              # Was der LiDAR aus dieser Distanz noch sieht, ist kein Glas (einzelne Strahlen genau senkrecht schon)
+GLAS_WARTEN_S = 60.0            # so lange wartet es, bis der Bediener sagt, wo die Scheibe ist
 
 GEMESSEN = {}                   # letztes Einmessen: {"t": Zeit, "eigen": eigene Punkte}
 GELERNT = {}                    # so fährt es auf diesem Boden: Motoren, Lenken, Gas zum Losfahren
@@ -391,6 +396,8 @@ class Raster:
         self.w = np.zeros((N, N), np.int8)          # negativ: frei gesehen, ab BELEGT: belegt
         self.sperr = np.zeros((N, N), bool)         # hier stand das Fahrzeug an, der LiDAR sieht nichts
         self.gesperrt = False
+        self.glas = None                            # gemerkte Glasscheiben, siehe glas.py
+        self.war_frei = np.zeros((N, N), bool)      # hier sah der LiDAR schon einmal sicher hindurch
         self.box = (MITTE, MITTE, MITTE, MITTE)     # benutzter Ausschnitt, spart Rechenzeit
 
     @staticmethod
@@ -422,6 +429,7 @@ class Raster:
         fach = (np.degrees(np.arctan2(gx, gy)) - math.degrees(lage[2])) % 360
         frei = weit < np.minimum(r[fach.astype(int) % 360], SICHT_MM) - 70
         teil = self.w[ia:ib, ja:jb].astype(np.int16) - mal * frei
+        self.war_frei[ia:ib, ja:jb] |= teil <= -6
         q = in_karte(lage, p[d < 7000])
         c = np.floor(q / ZELLE).astype(int) + MITTE
         c = np.unique(c[(c[:, 0] >= ia) & (c[:, 0] < ib) & (c[:, 1] >= ja) & (c[:, 1] < jb)], axis=0)
@@ -469,6 +477,19 @@ class Raster:
         c = c[((c >= 0) & (c < N)).all(axis=1)]
         self.sperr[c[:, 0], c[:, 1]] = True
 
+    def scheiben(self, punkte):
+        """Diese Punkte sind Glas: Hier kommt es nicht durch, auch wenn der LiDAR hindurchsieht."""
+        c = np.floor(punkte / ZELLE).astype(int) + MITTE
+        c = c[((c >= 0) & (c < N)).all(axis=1)]
+        neu = np.zeros((N, N), bool)
+        neu[c[:, 0], c[:, 1]] = True
+        self.glas = neu if len(c) else None
+
+    def zu(self, bereich):
+        """Belegte Zellen in diesem Ausschnitt (zwei slices)."""
+        zu = (self.w[bereich] >= BELEGT) | self.sperr[bereich]
+        return zu if self.glas is None else zu | self.glas[bereich]
+
     def sperrpunkte(self, lage, weit=700):
         """Gesperrte Zellen in der Nähe als Punkte im Fahrzeug, damit Drehen und Fahren sie beachten."""
         if not self.gesperrt:
@@ -512,6 +533,32 @@ def breite(g):
     return max(math.hypot(*(g.max(axis=0) - g.min(axis=0))) + ZELLE, 0.8 * ZELLE * len(g)) if len(g) else 0.0
 
 
+def verbunden(frei, start):
+    """Freie Zellen, die von start aus [(i, j)] durch mindestens 15 cm breite Öffnungen zusammenhängen. Einzelne freie Flecken
+    hinter einer Wand (Messfehler, Glas) gehören nicht dazu."""
+    weit = frei & ~ausweiten(~frei, 75)
+    i, j = np.nonzero(weit)
+    if not len(i):
+        return frei
+    ni, nj = frei.shape
+    feld = np.zeros((ni + 2, nj + 2), np.uint8)
+    feld[1:-1, 1:-1] = weit
+    b, w, liste = bytearray(feld.tobytes()), nj + 2, []
+    for x, y in start:                               # die nächste genügend freie Zelle bei jedem Startpunkt
+        k = int(((i - x) ** 2 + (j - y) ** 2).argmin())
+        q = (int(i[k]) + 1) * w + int(j[k]) + 1
+        if b[q] == 1:
+            b[q] = 2
+            liste.append(q)
+    for q in liste:                                  # die Liste wächst, während sie abgearbeitet wird
+        for r in (q - 1, q + 1, q - w, q + w):
+            if b[r] == 1:
+                b[r] = 2
+                liste.append(r)
+    fest = np.frombuffer(b, np.uint8).reshape(feld.shape)[1:-1, 1:-1] == 2
+    return ausweiten(fest, 75) & frei
+
+
 class Wege:
     """Alle Wege ab dem Standort durch freie Zellen, um die Hindernisse herum."""
 
@@ -522,7 +569,7 @@ class Wege:
         i0, i1, j0, j1 = max(0, i0 - 12), min(N, i1 + 12), max(0, j0 - 12), min(N, j1 + 12)
         self.oi, self.oj = i0 - MITTE, j0 - MITTE    # Ausschnitt: Zelle 0, 0 liegt hier
         w = raster.w[i0:i1, j0:j1]
-        belegt = (w >= BELEGT) | raster.sperr[i0:i1, j0:j1]
+        belegt = raster.zu((slice(i0, i1), slice(j0, j1)))
         self.ni, self.nj = w.shape
         if len(sicht):                               # was der LiDAR gerade sieht, auch wenn es neu ist
             a, b = self.zellen(sicht[:, 0], sicht[:, 1])
@@ -719,33 +766,12 @@ class Wege:
         grenze = max([1.5] + [self.k[z] for z in (self._zelle(q) for q in punkte[i:j + 1:2]) if z and math.isfinite(self.k[z])])
         return self._linie_frei(a, b, grenze)
 
-    def _verbunden(self):
-        """Freie Zellen, die vom Fahrzeug aus durch mindestens 15 cm breite Öffnungen zusammenhängen. Einzelne freie Flecken
-        hinter einer Wand (Messfehler, Glas) gehören nicht dazu."""
-        weit = self.frei & ~ausweiten(~self.frei, 75)
-        i, j = np.nonzero(weit)
-        if not len(i):
-            return self.frei
-        k = int(((i - self.s[0] - self.a0) ** 2 + (j - self.s[1] - self.b0) ** 2).argmin())
-        feld = np.zeros((self.ni + 2, self.nj + 2), np.uint8)
-        feld[1:-1, 1:-1] = weit
-        b, w = bytearray(feld.tobytes()), self.nj + 2
-        liste = [(int(i[k]) + 1) * w + int(j[k]) + 1]
-        b[liste[0]] = 2
-        for q in liste:                              # die Liste wächst, während sie abgearbeitet wird
-            for r in (q - 1, q + 1, q - w, q + w):
-                if b[r] == 1:
-                    b[r] = 2
-                    liste.append(r)
-        fest = np.frombuffer(b, np.uint8).reshape(feld.shape)[1:-1, 1:-1] == 2
-        return ausweiten(fest, 75) & self.frei
-
     def luecken(self):
         """Grenzen zwischen frei und unbekannt als Gruppen [(x, y)-Feld], grosse zuerst."""
         # Schmale Streifen zwischen der freien Fläche und einer Wand sind keine Lücken: flach getroffene Wände haben solche
         kern = self.unbekannt & ~ausweiten(~self.unbekannt, 100)
         u = ausweiten(kern, 150) & self.unbekannt
-        rand = self._verbunden() & (np.roll(u, 1, 0) | np.roll(u, -1, 0) | np.roll(u, 1, 1) | np.roll(u, -1, 1))
+        rand = verbunden(self.frei, [(self.s[0] + self.a0, self.s[1] + self.b0)]) & (np.roll(u, 1, 0) | np.roll(u, -1, 0) | np.roll(u, 1, 1) | np.roll(u, -1, 1))
         rand &= ~ausweiten(self.belegt, 75)
         offen = set(zip(*(q.tolist() for q in np.nonzero(rand))))
         gruppen = []
@@ -824,6 +850,7 @@ class Erkunder(dict):
 
     NAME = "Erkundung"
     ZIEL_GENAU = 0.6                                 # Anteil der Dreh-Toleranz am Startpunkt und beim Rangieren
+    GLAS_MERKEN = True                               # erkennt Glasscheiben selbst, wenn es zweimal davor anhält
 
     def __init__(self, st, g, client):
         k = g["konfig"]
@@ -867,6 +894,13 @@ class Erkunder(dict):
         self.frei_vor = self.frei_hinten = 0.0
         self.eng_vorn = self.eng_hinten = self.eng_seitlich = self.weit_frei = False
         self.karte, self.raster = Punktkarte(), Raster()
+        self.pts_echt = self.pts                     # das Gleiche ohne gesperrte Zellen und Glasscheiben
+        self.glas = getattr(st, "glas", None)        # gemerkte Glasscheiben, glas.Scheiben
+        self.glas_v, self.glas_neu = None, False     # Stand, der im Raster ist, und ob es darum neu planen muss
+        self.glas_weg = []                           # eben gelöschte Scheiben: Dahinter geht es vielleicht weiter
+        self.scheiben, self.glas_p = [], self.pts    # [(x1, y1, x2, y2)] und Punkte entlang davon, in Karte
+        self.glas_echos = deque(maxlen=40)           # nahe Flächen: (Zeit, Seite, Lage der Ebene, sieht aus wie Glas, Wölbung)
+        self.wand, self.wand_n = None, 0             # Richtung der meisten Wände in der Karte, gerechnet mit so vielen Punkten
         self.letztes_bild = None
         self.auftrag = self.antwort = None
         self.rechenfehler = 0
@@ -1024,6 +1058,7 @@ class Erkunder(dict):
             ok &= ~((e > 0) & (np.abs(d - e) < 40))
         w, d = w[ok], d[ok]
         t_mitte = ende - 0.05
+        glas_neu = self._glas_nachfuehren()
         # Während der Umdrehung bewegt sich das Fahrzeug weiter
         anteil = ((w - self.g["konfig"]["lidar_offset"]) % 360) / 360.0 - 0.5
         if not self.g["konfig"]["lidar_uhrzeigersinn"]:
@@ -1035,9 +1070,11 @@ class Erkunder(dict):
         p = alle[glaubwuerdig(alle, self.pts_alle)]
         self.pts_alle, self.pts_zeit = alle, t_mitte
         roh, weg, dreh = self._roh_bei(t_mitte)
-        sperr = self.raster.sperrpunkte(plus(self.K, roh))
-        self.pts = np.vstack((p, sperr)) if len(sperr) else p      # für Schutz und Planung
+        sperr, scheiben = self.raster.sperrpunkte(plus(self.K, roh)), self._glas_nah(plus(self.K, roh))
+        self.pts_echt = p
+        self.pts = np.vstack((p, sperr, scheiben)) if len(sperr) or len(scheiben) else p      # für Schutz und Planung
         self._abstaende(self.pts)
+        self.glas_neu |= glas_neu
         if self["phase"] == "messen":
             self.sammlung.append((w, d))
         if not len(self.karte.p):                    # erster Scan einer neuen Karte
@@ -1088,16 +1125,170 @@ class Erkunder(dict):
         if abs(self.om_ist) > 0.6 or not ruhig or self["phase"] == "drehen":
             self.sicher, self.sicher_n, self.probe = False, 0, None
         if self.sicher and abs(self.om_ist) < 0.35:
-            self.raster.eintragen(lage, p)
+            if self.GLAS_MERKEN and self.glas is not None and self.standorte and erg[3] > 0.5:
+                self._glas_suchen(lage, p, t_mitte)
+                self.glas.pruefen(lage, p)
+            bis, davor = self._bis_glas(lage, p)
+            self.raster.eintragen(lage, bis)
             self.raster.standplatz(*achse(lage))
             if erg[3] > 0.4:
-                self._sammeln(lage, p)
+                self._sammeln(lage, davor)
                 if self["phase"] == "fahren":
                     self._standort_unterwegs(lage)
             b = self.letztes_bild
             if (erg[3] > 0.5 and (math.hypot(lage[0] - b[0], lage[1] - b[1]) > 300 or abs(rund(lage[2] - b[2])) > 0.5)):
                 self.karte.dazu(lage, p, normalen(p))
                 self.letztes_bild = lage
+
+    # ---- Glasscheiben (glas.py): Der LiDAR schaut hindurch, für alles andere gelten sie als Wand ----
+
+    def _glas_nachfuehren(self):
+        """Hat jemand eine Scheibe gesetzt oder gelöscht? Dann gilt das ab sofort für Raster, Karte und Planung (True)."""
+        if self.glas is None or self.glas.version == self.glas_v:
+            return False
+        vorher = self.scheiben
+        self.scheiben, self.glas_v = self.glas.linien()
+        self.glas_weg = [l for l in vorher if l not in self.scheiben] if len(self.scheiben) < len(vorher) else []
+        if self.glas_weg:                            # dort ist keine Wand mehr, der LiDAR sieht gleich nach
+            i, j = self._zellen(glas.punkte(self.glas_weg, 20.0))
+            for a in (-1, 0, 1):
+                for b in (-1, 0, 1):
+                    self.raster.w[i + a, j + b] = np.minimum(self.raster.w[i + a, j + b], 0)
+        self.glas_p = glas.punkte(self.scheiben)
+        self.raster.scheiben(glas.punkte(self.scheiben, 20.0))
+        if self.scheiben:
+            self._dahinter_weg()
+        if self["modus"] == "erkunden" or isinstance(self.st.ek, Erkunder):
+            self.glas.eintragen()
+        return bool(self.scheiben or vorher)
+
+    def _glas_nah(self, lage, weit=3400):
+        """Punkte entlang der Scheiben in der Nähe, im Fahrzeug."""
+        q = self.glas_p[np.hypot(self.glas_p[:, 0] - lage[0], self.glas_p[:, 1] - lage[1]) < weit] - lage[:2]
+        c, s = math.cos(lage[2]), math.sin(lage[2])
+        return np.column_stack((q[:, 0] * c - q[:, 1] * s, q[:, 0] * s + q[:, 1] * c))
+
+    def _bis_glas(self, lage, p):
+        """Strahlen durch eine Scheibe enden dort. Gibt (alle Punkte mit gekürzten Strahlen, nur die Punkte vor dem Glas) zurück."""
+        if not self.scheiben:
+            return p, p
+        t = glas.schnitt(lage[:2], in_karte(lage, p), self.scheiben)
+        davor = (1 - t) * np.hypot(p[:, 0], p[:, 1]) < 45            # auch das Echo der Scheibe selbst
+        return np.where(davor, 1.0, t)[:, None] * p, p[davor]
+
+    def _dahinter_weg(self):
+        """Was der LiDAR schon durch die Scheiben hindurch sah, gehört nicht zum Raum: Die Zellen sind wieder unbekannt."""
+        a, b, c, d = self.raster.box
+        a, b, c, d = max(1, a - 60), min(N - 1, b + 60), max(1, c - 60), min(N - 1, d + 60)
+        hier = (slice(a, b), slice(c, d))
+        w, orte = self.raster.w[hier], [achse(self.lage())] + self.bahn[::5]
+        frei = (w <= -1) & ~self.raster.zu(hier)
+        drin = verbunden(frei, [(int(x // ZELLE) + MITTE - a, int(y // ZELLE) + MITTE - c) for x, y in orte])
+        i, j = np.nonzero(((w != 0) | (self.summe[hier][:, :, 0] > 0)) & ~ausweiten(drin, 120))
+        weg = glas.durch(np.column_stack(((i + a - MITTE + 0.5) * ZELLE, (j + c - MITTE + 0.5) * ZELLE)), orte, self.scheiben)
+        i, j = i[weg] + a, j[weg] + c
+        self.raster.w[i, j], self.summe[i, j], self.schon_drin[i, j] = 0, 0.0, False
+        self.nah_mm[i, j], self.fern_n[i, j], self.schraeg_n[:, i, j] = 65535, 0, 0
+        karte = self.st.gesamtkarte
+        if self["modus"] != "erkunden" or not len(i):
+            return
+        dahinter = np.zeros((N, N), bool)
+        dahinter[i, j] = True
+        with karte.lock:
+            karte.punkte = [k for k in karte.punkte if not dahinter[self.raster.zelle(k[0], k[1])]]
+            karte.version += 1
+
+    def _durchsichtig(self, lage):
+        """Hält es vor etwas an, das der LiDAR von weitem nicht sah? Gibt (Ort in der Karte, kennt es dahinter freien Raum) zurück,
+        sonst None. Bei Glas ist beides so."""
+        p = self.pts_echt
+        p = p[(np.abs(p[:, 0]) < HALB_MM + RAND_MM) & (p[:, 1] > self.front - 20) & (p[:, 1] < self.front + HALT_MM + 80)]
+        if not self.GLAS_MERKEN or self.glas is None or self.sinn < 0 or len(p) < 3:
+            return None
+        ort = np.median(p[np.argsort(p[:, 1])][:max(3, len(p) // 2)], axis=0)
+        x, y = np.meshgrid(np.arange(-100.0, 101, 50), np.arange(150.0, 701, 50))
+        dahinter = self._zellen(in_karte(lage, np.column_stack((x.ravel(), ort[1] + y.ravel()))))
+        if self._von_weitem(in_karte(lage, p)).mean() > 0.4:
+            return None
+        return in_karte(lage, ort[None]), (self.raster.w[dahinter] <= -1).mean() >= 0.6
+
+    @staticmethod
+    def _zellen(q):
+        """Punkte in der Karte -> Zellen (i, j) des Rasters."""
+        c = np.clip(np.floor(np.asarray(q, float) / ZELLE).astype(int) + MITTE, 1, N - 2)
+        return c[:, 0], c[:, 1]
+
+    def _von_weitem(self, q):
+        """Sah der LiDAR bei diesen Punkten der Karte schon aus grösserer Distanz etwas Festes? Dann ist es kein Glas."""
+        i, j = self._zellen(q)
+        return np.max([self.fern_n[i + a, j + b] for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0) >= 4
+
+    def _glas_suchen(self, lage, p, jetzt):
+        """Erkennt Glas im Vorbeifahren: Dort, wo der LiDAR von weiter weg hindurchsah, kommt ein Echo, aber nur vom Fleck, auf den er
+        senkrecht schaut. Mehrere Umdrehungen müssen das Gleiche sagen."""
+        if len(self.karte.p) > 1.15 * self.wand_n:
+            self.wand_n, self.wand = len(self.karte.p), glas.hauptrichtung(self.karte.n)
+        if self.wand is None or int((np.hypot(p[:, 0], p[:, 1]) < glas.ECHO_MAX_MM).sum()) < 5:
+            return
+        for k in range(4):
+            w = rund(self.wand + k * math.pi / 2 - lage[2])
+            e = glas.echo(p, w)
+            if e is None:
+                continue
+            d, wie_glas, rund_ = e
+            n, u = np.array((math.sin(w + lage[2]), math.cos(w + lage[2]))), np.array((math.cos(w + lage[2]), -math.sin(w + lage[2])))
+            fuss = np.array(lage[:2]) + n * d
+            if self.scheiben and glas.abstand_mm(fuss[None], self.scheiben)[0] < 200:
+                continue
+            if wie_glas:                             # sah es hier auch von weitem oder flach etwas Festes? Und war es hier einmal frei?
+                quer = fuss + (u * np.arange(-125.0, 126, 50)[:, None])[:, None] + (n * np.arange(-100.0, 101, 50)[:, None])[None]
+                zelle = self._zellen(quer.reshape(-1, 2))
+                fest = np.maximum(self.fern_n[zelle], self.schraeg_n[k % 2][zelle]).reshape(6, 5).max(axis=1) >= 4
+                wie_glas = fest.sum() < 2 and self.raster.war_frei[self._zellen(fuss + u * np.arange(-60.0, 61, 30)[:, None])].mean() >= 0.6
+            self.glas_echos.append((jetzt, k, float(fuss @ n), wie_glas, rund_))
+            gleich = [q for q in self.glas_echos if jetzt - q[0] < 2 and q[1] == k and abs(q[2] - fuss @ n) < 50][-6:]
+            ja = [q[4] for q in gleich if q[3]]
+            if len(ja) >= 4 and len(ja) >= 0.7 * len(gleich) and abs(sum(ja) / len(ja)) < 0.003:
+                self.glas_echos.clear()
+                self.glas.gesehen(lage, w, d, p)
+                return
+
+    def glas_halt(self, jetzt):
+        """Knopf «Glas»: stehen bleiben, bis der Bediener sagt, wo die Scheibe ist."""
+        if self["phase"] in FAHRPHASEN:
+            self._stopp()
+            self.glas_text = self["text"]
+            self._phase("glas", jetzt, "wartet: Wo ist die Glasscheibe?")
+
+    def _p_glas(self, dt, jetzt):
+        self._stopp()
+        if jetzt - self.seit > (3.0 if self.st.signalverlust else GLAS_WARTEN_S):
+            self.glas_neu = True
+
+    def _glas_beachten(self, jetzt):
+        """Eine Scheibe ist dazugekommen oder weggefallen. Es plant neu, ausser sie ist weit weg vom Weg."""
+        self.glas_neu, phase = False, self["phase"]
+        weg, self.glas_weg = self.glas_weg if self.st.ek is self else [], []
+        if weg:                                      # dahinter geht es vielleicht weiter, auch wenn es schon auf dem Heimweg ist
+            nah = lambda q: glas.abstand_mm(np.array([q[:2]], float), weg)[0] < 1500
+            self.erledigt, self.versuche = [q for q in self.erledigt if not nah(q)], [q for q in self.versuche if not nah(q)]
+            if self["modus"] == "heimweg" and self.fehlplaene == 0:
+                self["modus"], self["text"], self.glas_text = "erkunden", "sucht unbekannte Stellen", "sucht unbekannte Stellen"
+        if phase == "glas":
+            self["text"] = self.glas_text
+            self.heim_start += jetzt - self.seit
+        elif phase not in FAHRPHASEN:
+            return
+        elif phase == "fahren" and self.ecken and not weg:
+            p = [achse(self.lage())] + list(self.ecken)
+            if all(glas.abstand_mm(np.linspace(a, b, int(math.dist(a, b) / 100) + 2), self.scheiben).min() > 260 for a, b in zip(p, p[1:])):
+                return
+        self._stopp()
+        self.rang, self.sinn = None, 1
+        if self.frei_vor < HALT_MM and self.frei_hinten > 130:
+            self._rueckwaerts(min(160, self.frei_hinten - 60), jetzt)
+        else:
+            self._phase("planen", jetzt)
 
     def _beste_lage(self, p, schaetzung, dreh, weit=200):
         """Die ganze Umgebung grob durchsuchen und die besten Lagen genau einpassen. Dünne Stuhlbeine passen leicht auch
@@ -1330,6 +1521,8 @@ class Erkunder(dict):
             self._stopp()
             self._protokoll("Lage verloren, sucht neu")
             self._phase("orten", jetzt)
+        if self.glas_neu:
+            self._glas_beachten(jetzt)
         getattr(self, "_p_" + self["phase"])(dt, jetzt)
         if self.an:
             self._waechter(jetzt)
@@ -1628,6 +1821,7 @@ class Erkunder(dict):
         self.eigen = eigen if (eigen > 0).any() else None
         if abs(verdreht) >= 3.0:
             self._ausrichten(verdreht, "beim Einmessen")
+            self.st.spur_pose[2] += math.radians(verdreht)       # gleich beginnt hier die Karte, vorher gesetzte Scheiben ziehen mit
         else:
             self._protokoll(f"eingemessen, LiDAR zeigt nach vorne ({verdreht:+.0f} Grad)")
         GEMESSEN.clear()
@@ -1639,6 +1833,8 @@ class Erkunder(dict):
     def _nah_neu(self):
         self.schon_drin = np.zeros((N, N), bool)     # Zellen, die in der Gesamtkarte sind
         self.nah_mm = np.full((N, N), 65535, np.uint16)          # je Zelle: Distanz der nächsten Messung
+        self.fern_n = np.zeros((N, N), np.uint16)                # und wie oft sie aus mehr als GLAS_FERN_MM getroffen wurde
+        self.schraeg_n = np.zeros((2, N, N), np.uint16)          # und wie oft flach zu Wänden der einen und der anderen Richtung
         self.summe = np.zeros((N, N, 3), np.float32)             # je Zelle: Gewicht, Gewicht mal Ort in der Zelle (x und y, mm)
 
     def _karte_neu(self, ueberspringen):
@@ -1657,6 +1853,7 @@ class Erkunder(dict):
             self.v_ist = self.om_ist = 0.0
             self.fehl = 0
             self.st.spur_loeschen()
+            self.st.automation.karte_ursprung = (0.0, 0.0, 0.0)      # auch die Gesamtkarte beginnt hier
 
     # ---- 2. Messen und einfügen ----
 
@@ -1732,7 +1929,8 @@ class Erkunder(dict):
             with self.st.lock:
                 self.K = ursprung(lage, roh)
         self.karte.dazu(lage, p, normalen(p), True)
-        self.raster.eintragen(lage, p, 3)
+        bis, p = self._bis_glas(lage, p)
+        self.raster.eintragen(lage, bis, 3)
         self._sammeln(lage, p, len(self.sammlung))
         punkte = in_karte(lage, p)
         self._merken(punkte)
@@ -1763,6 +1961,8 @@ class Erkunder(dict):
             nummer = len(karte.standorte) - 1
             karte.punkte = karte.punkte + [(x, y, nummer) for x, y in punkte]
             karte.version += 1
+        if self.scheiben and not nummer:
+            self.glas.eintragen()
         karte._ablegen()
 
     # ---- Eine Gesamtkarte pro Fahrt ----
@@ -1775,6 +1975,8 @@ class Erkunder(dict):
         q = np.array(self._endkarte()).reshape(-1, 2)
         if len(q) < 20:
             return ""
+        if self.scheiben:                            # Scheiben sind auch in der fertigen Karte eine Wand
+            q = np.vstack((q[glas.abstand_mm(q, self.scheiben) > 60], self.glas_p))
         orte = np.array([(k["x"], k["y"]) for k in karte.standorte])
         nummer = ((q[:, None, :] - orte[None]) ** 2).sum(axis=2).argmin(axis=1)          # jeder Punkt zum nächsten Standort
         alle = [(float(x), float(y), int(k)) for (x, y), k in zip(q, nummer)]
@@ -1836,6 +2038,9 @@ class Erkunder(dict):
             self._phase("ruhe", jetzt)
         elif art == "fertig":
             self._heim(daten, jetzt)
+        elif heim and self.glas is not None and self.glas.selbst_weg():
+            self.fehlplaene = 1                      # vielleicht versperrt nur eine falsch erkannte Scheibe den Rückweg
+            self._phase("planen", jetzt)
         else:                                        # gerade kein Weg: kurz warten, vielleicht steht jemand davor
             self.fehlplaene += 1
             grenze = 4 if heim else 2
@@ -1868,6 +2073,12 @@ class Erkunder(dict):
         g = mal * 1000.0 / (81.0 + (0.006 * d) ** 2)
         np.add.at(self.summe, (i, j), np.column_stack((g, g * rest[:, 0], g * rest[:, 1])).astype(np.float32))
         np.minimum.at(self.nah_mm, (i, j), d.astype(np.uint16))
+        np.add.at(self.fern_n, (i[d > GLAS_FERN_MM], j[d > GLAS_FERN_MM]), 1)
+        if self.wand is not None:                    # Glas gibt nur ein Echo, wenn der Strahl fast senkrecht kommt
+            p = p[ok]
+            flach = np.abs(np.cos(np.arctan2(p[:, 0], p[:, 1]) + lage[2] - self.wand))
+            for k, m in ((0, flach < 0.57), (1, flach > 0.82)):                      # mehr als 55 Grad neben senkrecht
+                np.add.at(self.schraeg_n[k], (i[m], j[m]), 1)
 
     def _mittel(self, i, j):
         """Mittlere Wandpunkte dieser Zellen in der Karte."""
@@ -2599,6 +2810,8 @@ class Erkunder(dict):
                 self.raster.sperrlinie(alt, spitze, 300)
         self.kontaktorte.append(spitze)
         self._protokoll("steht an etwas an, das der LiDAR nicht sieht, setzt zurück")
+        if self.glas is not None and self.sinn > 0:
+            self.glas.fragen(lage)
         if self.kontakte > 7:
             self._heim("zu viele unsichtbare Hindernisse", jetzt)
             return
@@ -2616,6 +2829,11 @@ class Erkunder(dict):
             return
         if rest < 150:
             self._angekommen(jetzt)
+            return
+        unsichtbar = self._durchsichtig(self.lage())
+        if unsichtbar and self.glas.anstehen(self.lage(), *unsichtbar):
+            self._versucht()                         # ab jetzt gilt es als Glas: _glas_beachten() setzt zurück und plant neu
+            self._phase("warten", jetzt)
             return
         self._ausweichen(jetzt, "Weg versperrt")
 
@@ -2935,8 +3153,8 @@ class Erkunder(dict):
         roh, weg, dreh = self._roh_bei(self.pts_zeit)
         schaetzung = plus(self.K, roh)
         gute = []
-        for _, lage in self.karte.suche(self.pts, schaetzung, np.radians(np.arange(-180, 180, 4)), np.arange(-700, 701, 100)):
-            q = self.karte.einpassen(self.pts, lage, (250, 180, 120, 90, 80))
+        for _, lage in self.karte.suche(self.pts_echt, schaetzung, np.radians(np.arange(-180, 180, 4)), np.arange(-700, 701, 100)):
+            q = self.karte.einpassen(self.pts_echt, lage, (250, 180, 120, 90, 80))
             if q and q[1] >= 0.55 and q[2] < 38:
                 gute.append(q)
         gute.sort(key=lambda q: -q[1])
@@ -3066,6 +3284,9 @@ def raumbild(punkte, standorte, bahn, frei, schrift):
     for k in punkte:
         a, b = X(k[0]), Y(k[1])
         z.ellipse((a - r, b - r, a + r, b + r), fill="#111827")
+    for a, b, c, d in glas.der_karte(standorte):
+        z.line((X(a), Y(b), X(c), Y(d)), fill=glas.FARBE, width=7)
+        text((X((a + c) / 2) + 12, Y((b + d) / 2)), "Glas", glas.FARBE, klein, "lm")
     for nr, st in enumerate(standorte):
         a, b = X(st["x"]), Y(st["y"])
         z.ellipse((a - 14, b - 14, a + 14, b + 14), fill="#1a9c5b" if nr == 0 else "#2f7de1", outline="white", width=2)
@@ -3249,3 +3470,6 @@ def anschliessen(g):
 
     for f in (erkunden_aktion, _erkunden_beenden, _erkunden_stand, _erkunden_takt, _erkunden_pose):
         setattr(Steuerung, f.__name__, f)
+
+
+import glas                     # am Schluss, weil glas.py diese Datei braucht
