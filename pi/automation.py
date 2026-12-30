@@ -26,6 +26,7 @@ from datetime import datetime
 
 import bericht
 import erkundung
+import glas
 import navigation as nav
 from fahrer import Ablauffahrer
 
@@ -1182,7 +1183,8 @@ class Automation(Folgen):
             else:
                 karte, orte = st.lidar.scan_punkte(), [(0.0, 0.0)]
                 ursprung = nav.ursprung_aus((0.0, 0.0, 0.0), st.spur_pose)
-            if not nav.einsehbar((x, y), orte, karte):
+            scheiben = [l[1] + l[2] for l in st.glas.in_gesamtkarte()] if rahmen == "gesamt" else st.glas.im_fahrzeug()
+            if not nav.einsehbar((x, y), orte, karte + [tuple(p) for p in glas.punkte(scheiben, 20.0).tolist()]):
                 raise ValueError("Dieser Punkt liegt hinter einem Hindernis oder ausserhalb der Karte")
             self._starten({"id": None, "name": "Zum Punkt", "wiederholen": 1, "hindernis": "warten", "rahmen": rahmen,
                            "tempo": _zahl(daten.get("tempo", 25), 10, 50, "Tempo"),

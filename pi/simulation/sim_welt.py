@@ -38,17 +38,23 @@ def bein(x, y, r=20):
     return kasten(x - r, y - r, x + r, y + r)
 
 
+GLAS_MM, GLAS_JE_GRAD = 680.0, 9.0      # Fahrt vom 30.12.2026: Senkrecht sieht der LiDAR Glas ab 68 cm, 30 Grad schräg ab 41 cm
+if os.environ.get("GLAS") == "schmal":  # sauberes Glas: nur auf 12 Grad genau senkrecht
+    GLAS_MM, GLAS_JE_GRAD = 1200.0, 50.0
+
+
 class Welt:
-    """sichtbar: sieht der LiDAR. fest: hält das Fahrzeug auf. Glas: fest, aber nicht sichtbar."""
+    """sichtbar: sieht der LiDAR. fest: hält das Fahrzeug auf. glas: fest, der LiDAR sieht es nur aus der Nähe und fast senkrecht."""
 
     def __init__(self, name, start=(0.0, 0.0, 0.0)):
         self.name, self.start = name, start
         self.teile = []                 # (segmente, sichtbar, fest)
         self.personen = []              # Funktion t -> (x, y) oder None
 
-    def dazu(self, segmente, sichtbar=True, fest=True, echo=1.0):
+    def dazu(self, segmente, sichtbar=True, fest=True, echo=1.0, glas=False):
         """echo: Anteil der Strahlen, die zurückkommen (schwarze Möbel: wenig)."""
-        self.teile.append((list(segmente), sichtbar, fest))
+        sichtbar = sichtbar and not glas
+        self.teile.append((list(segmente), sichtbar, fest, glas))
         self.echo = getattr(self, "echo", []) + [echo] * (len(segmente) if sichtbar else 0)
         return self
 
@@ -56,7 +62,7 @@ class Welt:
         def sammeln(i):
             s = [q for t in self.teile if t[i] for q in t[0]]
             return np.array(s, float).reshape(-1, 4)
-        self.sicht, self.fest = sammeln(1), sammeln(2)
+        self.sicht, self.fest, self.glas = sammeln(1), sammeln(2), sammeln(3)
         self.echo = np.array(self.echo, float)
         return self
 
@@ -169,6 +175,37 @@ def welt_glas(start=(0.0, 0.0, 0.0)):
     return w.fertig()
 
 
+def welt_glasgang(start=(0.0, 0.0, 0.0)):
+    """Gang 16 x 1,9 m, schräg zum Fahrzeug, in der linken Wand eine 1,1 m breite Glastür in einer Nische. Dahinter ein Zimmer."""
+    w = Welt("Glasgang", start)
+    waende = zug((-900, 6000), (-900, -1500), (1000, -1500), (1000, 14500), (-900, 14500), (-900, 7100))
+    waende += zug((-900, 6000), (-1020, 6000)) + zug((-900, 7100), (-1020, 7100))
+    waende += zug((-1020, 6000), (-1120, 6000), (-1120, 3600), (-5200, 3600), (-5200, 9000), (-1120, 9000), (-1120, 7100), (-1020, 7100))
+    w.dazu(gedreht(waende + kasten(-3900, 5200, -3200, 6300), 24))
+    w.dazu(gedreht(zug((-1020, 6000), (-1020, 7100)), 24), glas=True)
+    return w.fertig()
+
+
+def welt_glastuer(start=(0.0, 0.0, 0.0)):
+    """Gang 9 x 2,2 m mit einer zweiflügligen Glastür quer im Gang, in der Mitte ein Pfosten. Dahinter geht der Gang weiter."""
+    w = Welt("Glastür im Gang", start)
+    waende = zug((-1100, -2000), (1100, -2000), (1100, 13000), (-1100, 13000), (-1100, -2000))
+    waende += kasten(-30, 6975, 30, 7025) + kasten(-1100, 6960, -1050, 7040) + kasten(1050, 6960, 1100, 7040)
+    w.dazu(gedreht(waende, -13))
+    w.dazu(gedreht(zug((-1050, 7000), (-30, 7000)) + zug((30, 7000), (1050, 7000)), -13), glas=True)
+    return w.fertig()
+
+
+def welt_glasfront(start=(0.0, 0.0, 0.0)):
+    """Zimmer 5,2 x 4,4 m, eine ganze Seite aus Glas, draussen Bäume und eine Mauer."""
+    w = Welt("Glasfront", start)
+    w.dazu(gedreht(zug((2700, 2600), (-2500, 2600), (-2500, -1800), (2700, -1800)) + kasten(2660, 380, 2740, 460)
+                   + kasten(-700, 1200, 300, 1900) + kasten(-2500, -1800, -1700, -900), 8))
+    w.dazu(gedreht(zug((2700, -1800), (2700, 380)) + zug((2700, 460), (2700, 2600)), 8), glas=True)
+    w.dazu(gedreht(bein(4200, -700, 130) + bein(5100, 1500, 160) + zug((7400, -4000), (7400, 5000)), 8), fest=False)
+    return w.fertig()
+
+
 def welt_niedrig(start=(0.0, 0.0, 0.0)):
     """Zimmer mit Dingen, die unter der LiDAR-Ebene liegen: Schuhe, Teppichrolle, Kiste."""
     w = Welt("Niedrig", start)
@@ -200,7 +237,8 @@ def welt_eng(start=(0.0, 0.0, 0.0)):
 
 
 WELTEN = {"schwarz": welt_schwarz, "eng": welt_eng, "zimmer": welt_zimmer, "testraum": welt_testraum, "langgang": welt_langgang, "keller": welt_keller, "schulzimmer": welt_schulzimmer, "wohnung": welt_wohnung,
-          "gang": welt_gang, "glas": welt_glas, "niedrig": welt_niedrig}
+          "gang": welt_gang, "glas": welt_glas, "glasgang": welt_glasgang, "glastuer": welt_glastuer, "glasfront": welt_glasfront,
+          "niedrig": welt_niedrig}
 
 # ---------------------------------------------------------------- Geometrie
 
@@ -497,7 +535,14 @@ class Simulation:
                     extra += kasten(q[0] - 60, q[1] - 60, q[0] + 60, q[1] + 60)
             if extra:
                 seg = np.vstack((seg, np.array(extra, float)))
-            d, nummer = strahlen(seg, self.x, self.y, w + self.a + math.radians(self.lidar_winkel), True)
+            richtung = w + self.a + math.radians(self.lidar_winkel)
+            d, nummer = strahlen(seg, self.x, self.y, richtung, True)
+            if len(self.welt.glas):
+                g, k = strahlen(self.welt.glas, self.x, self.y, richtung, True)
+                q = self.welt.glas[k]
+                schraeg = np.degrees(np.arcsin(np.clip(np.abs(np.cos(richtung - np.arctan2(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]))), 0, 1)))
+                nah = (g < d) & (g < np.minimum(680.0, GLAS_MM - GLAS_JE_GRAD * schraeg) + self.rng.normal(0, 20, len(g))) & (self.rng.random(len(g)) < 0.9)
+                d = np.where(nah, g, d)
             echo = np.ones(len(seg))
             echo[:len(self.welt.echo)] = self.welt.echo
             # Mischpunkte an Kanten: Der Strahl trifft halb das nahe, halb das ferne Ding
@@ -591,7 +636,7 @@ class Simulation:
         c, s = math.cos(sa_l), math.sin(sa_l)
         q = np.column_stack((sx + p[:, 0] * c + p[:, 1] * s, sy - p[:, 0] * s + p[:, 1] * c)) if len(p) else p
         soll = sichtbare_punkte(self.welt, (sx, sy, sa))
-        fehler = abstand_segmente(q, self.welt.sicht) if len(q) else np.array([])
+        fehler = abstand_segmente(q, np.vstack((self.welt.sicht, self.welt.glas))) if len(q) else np.array([])
         deckung = 0.0
         if len(q) and len(soll):
             d = np.sqrt(((soll[:, None, :] - q[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
@@ -600,7 +645,8 @@ class Simulation:
                 "standorte": len(g.standorte), "deckung": round(deckung), "weg_m": round(self.weg / 1000, 1),
                 "kartenfehler_mm": round(float(np.median(fehler))) if len(fehler) else None,
                 "kartenfehler_90": round(float(np.percentile(fehler, 90))) if len(fehler) else None,
-                "abstand_start_cm": round(math.hypot(self.x - sx, self.y - sy) / 10)}
+                "abstand_start_cm": round(math.hypot(self.x - sx, self.y - sy) / 10),
+                "glas": len(self.st.glas.liste) if hasattr(self.st, "glas") else 0}
 
 
 def abstand_segmente(p, seg):
@@ -622,7 +668,7 @@ def sichtbare_punkte(welt, start):
         return _cache[key]
     schritt, r = 100, 175
     ax, ay = start[0] + ACHSE * math.sin(start[2]), start[1] + ACHSE * math.cos(start[2])
-    seg = welt.fest
+    seg, sicht = welt.fest, np.vstack((welt.sicht, welt.glas))
     frei, offen = {(0, 0)}, [(0, 0)]
     while offen:
         i, j = offen.pop()
@@ -641,7 +687,7 @@ def sichtbare_punkte(welt, start):
         if (i + j) % 2:
             continue
         x, y = ax + i * schritt, ay + j * schritt
-        d = strahlen(welt.sicht, x, y, w)
+        d = strahlen(sicht, x, y, w)
         ok = d < 5000
         for a, b in zip(np.round((x + d[ok] * np.sin(w[ok])) / 60), np.round((y + d[ok] * np.cos(w[ok])) / 60)):
             treffer.add((int(a), int(b)))
@@ -662,7 +708,7 @@ def bild(sim, datei, titel=""):
     d = ImageDraw.Draw(im)
     X = lambda x: (x - x0) * f
     Y = lambda y: H + 26 - (y - y0) * f
-    for t, sicht, fest in sim.welt.teile:
+    for t, sicht, fest, _ in sim.welt.teile:
         farbe = (150, 150, 150) if sicht and fest else (90, 170, 255) if fest else (220, 220, 220)
         for a, b, c, e in t:
             d.line((X(a), Y(b), X(c), Y(e)), fill=farbe, width=3)

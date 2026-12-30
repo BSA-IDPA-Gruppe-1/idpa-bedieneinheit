@@ -253,12 +253,15 @@ class Spurmesser:
                     self.fremd = 0 if e and e[1] >= 0.45 and math.dist(e[0][:2], (l[0] - self.mitte[0], l[1] - self.mitte[1])) < 150 else self.fremd + 1
                     if self.fremd >= 2:
                         self.karte, self.gesehen = None, False
+                        self._woanders()
                 return
         p = self._punkte(scan)
         soll = plus(K, roh)
         if self.karte is None or self.fehl >= FEHL_NEU or math.dist(soll[:2], self.mitte) > KARTE_MAX_MM:
             if not steht and abs(self.om_n) > 0.3:       # verzerrt, damit beginnt keine Karte
                 return
+            if steht and self.fehl >= FEHL_NEU:
+                self._woanders()
             karte = ek.Punktkarte()
             karte.dazu((0.0, 0.0, soll[2]), p, ek.normalen(p), True)
             with self.st.lock:
@@ -299,6 +302,11 @@ class Spurmesser:
         if guete > 0.5 and abs(self.om_ist) < 0.35 and abs(self.om_n) < 0.35 and (math.dist(lage[:2], b[:2]) > BILD_MM or abs(rund(lage[2] - b[2])) > BILD_RAD):
             karte.dazu((lage[0] - mx, lage[1] - my, lage[2]), p, ek.normalen(p))
             self.bild = lage
+
+    def _woanders(self):
+        """Jemand hat das Fahrzeug weggetragen: Dort stehen die gemerkten Glasscheiben nicht."""
+        if hasattr(self.st, "glas"):
+            self.st.glas.vergessen("das Fahrzeug steht an einem anderen Ort")
 
     def _steht_noch(self, karte, p, erg):
         """Aufgebockt drehen die Räder, aber der LiDAR sieht immer das Gleiche. Passt der Anfang deutlich besser als jede

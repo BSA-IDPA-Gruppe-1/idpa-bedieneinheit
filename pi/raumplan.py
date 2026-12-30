@@ -9,6 +9,7 @@ import html
 import math
 import zlib
 
+import glas
 import logo
 
 try:
@@ -546,6 +547,7 @@ class Svg:
 MASSSTAEBE = (5, 10, 20, 25, 50, 75, 100, 150, 200, 300, 500)
 RAND, KOPF, FUSS, MASSRAUM = 12, 16, 22, 12     # mm auf dem Blatt
 BODEN, MESSPUNKT, BLAU, ROT, GRAU, GRUEN = (0.93, 0.95, 0.97), (0.55, 0.55, 0.55), (0.12, 0.29, 0.49), (0.75, 0.2, 0.1), (0.35, 0.35, 0.35), (0.03, 0.5, 0.27)
+GLAS = tuple(int(glas.FARBE[k:k + 2], 16) / 255 for k in (1, 3, 5))
 
 
 def _gedreht(p, winkel):
@@ -614,6 +616,9 @@ class Plan:
             for k in (p, q):
                 z.kreis(*k, 0.9, 0.4, GRUEN)
             gemessen.append((p, q, f"M{e.get('nr', nr)}  {meter(math.dist((e['x1'], e['y1']), (e['x2'], e['y2'])))}"))
+        scheiben = [(ort(l[:2]), ort(l[2:])) for l in glas.der_karte(self.standorte)]
+        for p, q in scheiben:
+            z.linie(*p, *q, 1.1, GLAS)
         for p, q, text in gemessen:                  # die eigenen Masse sind am wichtigsten
             self._schrift(z, *(self._platz(z, p, q, text, 2.8, 0.0) or ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)), text, 2.8, GRUEN)
         for nr, (x, y) in enumerate(orte):
@@ -623,6 +628,8 @@ class Plan:
         z.linie(a + 1.2 * vx, b + 1.2 * vy, a + 6 * vx, b + 6 * vy, 0.4, ROT)
         z.flaeche([(a + 8 * vx, b + 8 * vy), (a + 5.5 * vx - vy, b + 5.5 * vy + vx), (a + 5.5 * vx + vy, b + 5.5 * vy - vx)], ROT)
         self._neben(z, a, b, "Start", 2.4, ROT)
+        for p, q in scheiben:
+            self._neben(z, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, "Glas", 2.4, GLAS)
         if g and masse:
             aussen = masslinien(g, 7 * self.m)
             for p, q, text in aussen:

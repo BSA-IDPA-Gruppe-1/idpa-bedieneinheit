@@ -16,6 +16,8 @@ import erkundung as ek
 class Wegfahrer(ek.Erkunder):
     """Die Karte gibt es schon, gemessen wird nichts mehr für die Gesamtkarte."""
 
+    GLAS_MERKEN = False
+
     def __init__(self, st, g, karte, lage, tempo_mm_s, ganz=True):
         """karte: Punktkarte der bisherigen Fahrt. lage: Hier steht das Fahrzeug, in der Fahrspur. ganz: Die Karte reicht vom
         Startpunkt bis hierher."""

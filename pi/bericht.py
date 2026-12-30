@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import einsatzkarte
+import glas
 import erkundung
 import logo
 import raumplan
@@ -1012,6 +1013,8 @@ def karte_vorbereiten(d):
         orte = in_karte(lage, [(o["x"], o["y"]) for o in g["standorte"]]) if g["standorte"] else []
         standorte += [{"x": float(o[0]), "y": float(o[1]), "winkel": 0.0, "dicht": bool(k.get("dicht"))} for o, k in zip(orte, g["standorte"])]
         punkte += [(float(x), float(y), int(p[2])) for (x, y), p in zip(in_karte(lage, [p[:2] for p in g["punkte"]]), g["punkte"])]
+        if scheiben := glas.der_karte(g["standorte"]):
+            standorte[0]["glas"] = in_karte(lage, [e for l in scheiben for e in (l[:2], l[2:])]).reshape(-1, 4).tolist()
     for b in d["karten"] + ([] if g and g["punkte"] else d["bilder"]):
         if len(b["punkte"]) > 5:
             nr = len(standorte)
@@ -1058,6 +1061,8 @@ def karte_zeichnen(s, kasten, punkte, standorte, g, weg=(), fotos=(), marken=(),
         s.punkte([(a * 0.3, b * 0.3) for a, b in raster], 0.32, HELL)
     for a, b in waende:
         s.zug([ort(a), ort(b)], 0.7, SCHWARZ)
+    for l in glas.der_karte(standorte):
+        s.zug([blatt(l[:2]), blatt(l[2:])], 1.2, raumplan.GLAS)
     s.ausschnitt_zu()
     if masse and g:
         for a, b, text in raumplan.masslinien(g, 6 * massstab):
@@ -1642,7 +1647,7 @@ class Bericht:
         self.y -= 6
         massstab_zeichnen(s, RAND, self.y, m, w)
         self.y -= 6
-        self.legende(s, self.y, bool(weg), bool(fotos), bool(marken))
+        self.legende(s, self.y, bool(weg), bool(fotos), bool(marken), bool(glas.der_karte(self.standorte)))
         self.y -= 7
         self.abbildung("Karte in der Draufsicht mit gefahrenem Weg")
 
@@ -1665,11 +1670,11 @@ class Bericht:
         self.y -= 6
         massstab_zeichnen(s, RAND, self.y, m)
         self.y -= 6
-        self.abbildung("Grundriss mit Massen, Rot: Start und Standorte")
+        self.abbildung("Grundriss mit Massen, Rot: Start und Standorte" + (", Hellblau: Glas" if glas.der_karte(self.standorte) else ""))
         self.tabelle("Masse aus dem Grundriss", [("Mass", 88, "l"), ("Wert", 40, "r")], [[a, b] for a, b in zeilen])
 
     @staticmethod
-    def legende(s, y, weg, fotos, marken):
+    def legende(s, y, weg, fotos, marken, scheiben=False):
         x = RAND
         def eintrag(text, zeichnen, breite):
             nonlocal x
@@ -1680,6 +1685,8 @@ class Bericht:
             eintrag("Start", lambda a: s.kreis(a + 1.5, y, 1.5, 0.6, BLAU), 4.5)
             eintrag("Weg und Ende", lambda a: (s.zug([(a, y), (a + 5, y)], 0.7, BLAU), s.flaeche([(a + 8.6, y), (a + 5, y + 1.7), (a + 6, y), (a + 5, y - 1.7)], BLAU)), 10)
         eintrag("Wand", lambda a: s.linie(a, y, a + 5, y, 0.7, SCHWARZ), 6.5)
+        if scheiben:
+            eintrag("Glas", lambda a: s.linie(a, y, a + 5, y, 1.2, raumplan.GLAS), 6.5)
         eintrag("Messpunkt", lambda a: s.punkte([(a + k * 0.9, y + (k % 2) * 0.5) for k in range(5)], 0.32, HELL), 5.5)
         if fotos:
             eintrag("Foto", lambda a: s.nummer(a + 2, y, "1"), 5.5)

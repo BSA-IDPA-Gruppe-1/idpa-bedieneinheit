@@ -150,6 +150,8 @@ sie gleich mit, `fluessig.sh`, `automation.sh` und `erkundung.sh` braucht es dan
 Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Dateien. Passt etwas nicht, ändert es nichts.
 
 **Neu:**
+- **Glasscheiben** (30.12., `glas.py`, `glas_einbau.py`): Das Fahrzeug erkennt sie beim Vorbeifahren selbst, oder man zeigt sie ihm mit dem Knopf
+  «Glas» oder in der Karte. Danach gelten sie als Wand. Eigener Abschnitt unten.
 - **Flüssig selbst fahren, auch ohne Verbindung** (30.12., `fahrer.py`): Raum erfassen, Rückkehr und Automation fahren gleichmässig in
   einem Zug und machen fertig, wenn die Verbindung abreisst. Eigener Abschnitt unten.
 - **Karten mit Massen im Einsatzbericht** (30.12., `einsatzkarte.py`, `einsatz_einbau.py`): Jede Karte eines Einsatzes steht als Grundriss im
@@ -239,6 +241,33 @@ einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starte
 5. System > Abnahme.
 
 `abnahme_einbau.py` enthält nur die Anschlüsse in `fahrzeug.py`. Pins, Drehrichtung und Kamera-Mitte des Pi bleiben.
+
+# Glasscheiben (30.12.2026), bisher nur in der Simulation getestet
+
+Bei der Testfahrt vom 30.12. in einem langen Gang hielt das Fahrzeug sechsmal vor der gleichen Glastür an und verlor dabei rund 80 s. In der
+Aufzeichnung sieht man, warum: Der LiDAR sieht Glas nur aus der Nähe (bis etwa 65 cm) und nur dort, wo er fast senkrecht darauf schaut. Aus grösserem
+Abstand schaut er hindurch, dann galt der Weg wieder als frei. Jetzt merkt sich das Programm Scheiben als Wände:
+
+- **Von selbst:** Beim Vorbeifahren sieht der LiDAR nur einen Fleck der Scheibe und gleich daneben hindurch. Eine Wand gäbe auch schräg ein Echo, ein
+  Bein ist gewölbt. Sagen vier von sechs Umdrehungen das Gleiche, gilt es als Glas. Klappt das nicht, gilt es spätestens beim zweiten Anhalten an der
+  gleichen Stelle als Glas. Beim ersten Mal fragt die App: «Steht hier eine Glasscheibe?»
+- **Knopf «Glas»** (während der Fahrt neben «Stoppen», davor im Blatt «Raum erfassen»): Das Fahrzeug hält an und wartet. Man wählt, wie weit die Scheibe
+  von der Kameraspitze entfernt ist, danach fährt es weiter. Richtung und Breite findet es selbst: parallel zu den Wänden, bis zum Rahmen.
+- **In der Karte:** LiDAR > Glasscheibe markieren, beide Enden antippen. Geht in der Live-Ansicht und in der Gesamtkarte, auch vor der Fahrt.
+- **Löschen:** «Rückgängig» gleich danach, später die hellblaue Linie in der Karte antippen. Dann schaut es dort doch noch nach, auch wenn es schon auf
+  dem Heimweg ist.
+
+Was der LiDAR hinter einer Scheibe sieht, zählt nicht zum Raum, weder in der Karte noch bei der Bodenfläche. In allen Karten und Berichten ist sie hellblau
+eingezeichnet (CSV: Zeile `# Glas`, DXF: Ebene GLAS). Rückkehr und Automation halten sich auch daran, beim Fahren von Hand ändert sich nichts. Trägt man
+das Fahrzeug an einen anderen Ort oder startet das Programm neu, sind die Scheiben vergessen.
+
+**Grenzen:** Von einer sehr breiten Glasfront merkt es sich zuerst höchstens 1,5 m auf jeder Seite, den Rest beim Weiterfahren. Steht bei einer
+zweiflügligen Glastür ein Flügel offen und ist der Pfosten sehr schmal, kann die Scheibe über die Öffnung reichen: dann löschen und in der Karte
+einzeichnen. Bei seitlicher Anfahrt sieht der LiDAR Glas manchmal gar nicht, dann berührt es die Scheibe leicht. Hilfreich ist immer ein Streifen Papier auf
+15 bis 30 cm Höhe.
+
+In der Simulation (Gang mit Glastür in der Wand): 264 s und unvollständig ohne die Neuerung, 85 s mit dem Knopf, 76 s von selbst. Geprüft mit
+`tests/test_glas.py` und `tests/test_glas_app.py`. Zum Üben mit dem Knopf: `python3 pi/simulation/echtzeit.py ~/fahrzeug.py glasgang --glas-zeigen`.
 
 # Flüssig selbst fahren (30.12.2026), bisher nur in der Simulation getestet
 
@@ -361,8 +390,8 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 ## Grenzen
 
-- Der LiDAR misst nur in einer Ebene, rund 23 cm über dem Boden. Glas und alles, was niedriger ist (Schuhe, Kabel,
-  Schwellen), bemerkt das Fahrzeug erst beim Anstossen. Es setzt dann zurück und merkt sich die Stelle.
+- Der LiDAR misst nur in einer Ebene, rund 23 cm über dem Boden. Alles, was niedriger ist (Schuhe, Kabel,
+  Schwellen), bemerkt das Fahrzeug erst beim Anstossen. Es setzt dann zurück und merkt sich die Stelle. Für Glas siehe «Glasscheiben».
 - **Treppen und Absätze erkennt es nicht.** Mit 30 m Reichweite kommt es weit: Treppen und offene Türen mit etwas mindestens 25 cm Hohem
   versperren (Karton, Tasche, Stuhl quer) oder die Reichweite kleiner stellen. Jemand bleibt dabei, auch weil ohne Verbindung nur der
   Hauptschalter hilft.

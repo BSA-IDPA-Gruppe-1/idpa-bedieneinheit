@@ -269,6 +269,11 @@
         <div class="feldname">Reichweite</div>
         <div class="wahl bereich" role="group" aria-label="Reichweite"><button data-m="1000">1 m</button><button data-m="2000">2 m</button><button data-m="5000" class="aktiv">5 m</button><button data-m="12000">12 m</button></div>
         <div class="pillen zweier"><button class="pille" id="messen" aria-pressed="false">Abstand messen</button><button class="pille" id="hinfahren" aria-pressed="false">Hinfahren</button></div>
+        <div class="pillen zweier" id="glaszeile" hidden><button class="pille" id="glasknopf" aria-pressed="false">Glasscheibe markieren</button></div>
+        <div id="glasfeld" hidden>
+          <p class="klein" id="glashilfe"></p>
+          <div class="pillen"><button class="pille" id="glasvorne">Steht davor</button><button class="pille" id="glasalle">Alle löschen</button></div>
+        </div>
         <p class="klein" id="hinhilfe" hidden>Punkt in der Karte antippen. Das Fahrzeug muss stehen und freigegeben sein.</p>
         <div id="messfeld" hidden>
           <p class="klein" id="messhilfe">Zwei Punkte in der Karte antippen.</p>
@@ -332,7 +337,7 @@
       <b class="big" id="aulauftext">–</b>
       <div class="bspur" id="aulaufspur"><i class="bfuell" id="aulaufbalken"></i></div>
       <ol class="aufolge" id="aulaufliste"></ol>
-      <button class="pille rot" id="aulaufstopp"><svg class="s"><use href="#i-stopp"/></svg>Stoppen</button>
+      <div class="pillen" id="aulaufknoepfe"><button class="pille" id="aulaufglas" hidden>Glas vorne</button><button class="pille rot" id="aulaufstopp"><svg class="s"><use href="#i-stopp"/></svg>Stoppen</button></div>
     </div>
     <div class="tile" id="auergebnis" hidden>
       <div class="kopf"><h2 id="auergname">–</h2><span class="etikett" id="auergstand">–</span></div>
@@ -513,10 +518,20 @@
 <div id="hinweis" role="status" hidden></div>
 <div id="stapel">
   <div class="leiste" id="heimleiste" role="alert" hidden><span id="heimtext">–</span><button class="pille" id="heimnein">Hier bleiben</button></div>
-  <div class="leiste" id="laufleiste" role="status" hidden><span id="lauftext">–</span><button class="pille weiss" id="laufstopp">Stoppen</button></div>
+  <div class="leiste" id="laufleiste" role="status" hidden><span id="lauftext">–</span><button class="pille" id="laufglas" hidden>Glas</button><button class="pille weiss" id="laufstopp">Stoppen</button></div>
+  <div class="leiste" id="glasleiste" role="alert" hidden><span id="glastext">–</span><button class="pille" id="glasnein">Nein</button><button class="pille weiss" id="glasja">Ja</button></div>
   <div class="leiste" id="aufnahmeleiste" role="status" hidden><span id="aufnahmetext">–</span><button class="pille" id="aufnahmeweg">Verwerfen</button><button class="pille weiss" id="aufnahmestopp">Speichern</button></div>
 </div>
 <div id="etikettfeld" role="tooltip" hidden></div>
+<div class="schleier" id="glasblatt" data-zu="glaszu" role="dialog" aria-modal="true" aria-label="Glasscheibe markieren" hidden>
+  <div class="dialog">
+    <div class="kopf"><h2>Glasscheibe vorne</h2><button class="rund" id="glaszu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
+    <p>Wie weit ist sie von der Kameraspitze entfernt? Danach gilt sie als Wand.</p>
+    <div id="glaswahl"><button class="pille weiss" data-mm="0">Direkt davor</button><button class="pille" data-mm="500">50 cm</button><button class="pille" data-mm="1000">1 m</button><button class="pille" data-mm="2000">2 m</button></div>
+    <p class="klein" id="glaswartet" hidden>Das Fahrzeug steht und wartet auf die Antwort.</p>
+    <div class="pillen"><button class="pille" id="glaskarte">In der Karte einzeichnen</button></div>
+  </div>
+</div>
 <div class="schleier" id="austartblatt" data-zu="austartzu" role="dialog" aria-modal="true" aria-label="Automation starten" hidden>
   <div class="dialog">
     <div class="kopf"><h2 id="austarttitel">–</h2><button class="rund" id="austartzu" aria-label="Schliessen" title="Schliessen"><svg class="s"><use href="#i-zu"/></svg></button></div>
@@ -731,6 +746,8 @@
     <p>Nahe Punkte sind hell, ferne dunkel. Im Bereich LiDAR zoomen zwei Finger oder das Mausrad, ein Finger verschiebt, doppelt tippen stellt zurück. «Abstand messen» misst zwischen zwei angetippten Punkten. Der Bogen im Kamerabild zeigt die Abstände im Blickfeld.</p>
     <h3>Gesamtkarte</h3>
     <p>Am Ausgangsort eine Karte messen und hinzufügen. Dann das Fahrzeug umstellen, stehen bleiben, neue Karte messen und hinzufügen. Die Karten müssen sich überlappen. Passt es nicht sicher, lehnt die App ab, statt eine falsche Karte zu zeigen. In langen gleichförmigen Gängen immer selbst prüfen.</p>
+    <h3>Glasscheiben</h3>
+    <p>Der LiDAR schaut durch Glas hindurch. Fährt das Fahrzeug selbst, erkennt es Scheiben meist von allein, sobald es nahe daran vorbeikommt. Sonst den Knopf «Glas» antippen: Es hält an, und nach der Wahl des Abstands gilt die Scheibe als Wand. Im Bereich LiDAR lässt sie sich auch in die Karte einzeichnen. Zum Löschen die hellblaue Linie antippen. Trägt man das Fahrzeug an einen anderen Ort, vergisst es die Scheiben.</p>
     <h3>Grenzen des LiDAR</h3>
     <p>Der LiDAR misst nur in seiner Scanebene und erst ab 3 cm. Flache Hindernisse wie Kabelkanäle sieht er womöglich nicht. Der Abstand ersetzt deshalb nicht den Blick auf das Kamerabild.</p>
     <h3>Bildschirm</h3>

@@ -96,6 +96,8 @@ def main():
     p.add_argument("--heim", default="")
     p.add_argument("--zufall", type=int, default=1)
     p.add_argument("--winkel", type=float, default=0.0, help="so weit ist der LiDAR verdreht")
+    p.add_argument("--start", default="", help="x,y,Grad in der Welt")
+    p.add_argument("--glas-zeigen", action="store_true", help="erkennt Glasscheiben nicht selbst, zum Üben mit dem Knopf «Glas»")
     p.add_argument("--probe", action="store_true")
     a = p.parse_args()
     sim_welt.Uhr = EchteUhr
@@ -106,7 +108,9 @@ def main():
         sim.m.threading, sim.m.datetime = Faeden(), datetime
         sim.m.PIN_AKTIV = False
         erkundung.anschliessen(vars(sim.m))
-    s = sim_welt.Simulation(a.datei, sim_welt.WELTEN[a.welt](), a.heim or tempfile.mkdtemp(prefix="echtzeit_"), vorher=vorher,
+    start = [float(q) for q in a.start.split(",")] if a.start else None
+    erkundung.Erkunder.GLAS_MERKEN = not a.glas_zeigen
+    s = sim_welt.Simulation(a.datei, sim_welt.WELTEN[a.welt](*([(start[0], start[1], math.radians(start[2]))] if start else [])), a.heim or tempfile.mkdtemp(prefix="echtzeit_"), vorher=vorher,
                             signal=lambda t: False, zufall=a.zufall, lidar_winkel=a.winkel)
     s.scans = Leer()
     if a.probe:

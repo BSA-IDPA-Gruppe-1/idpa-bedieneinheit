@@ -24,7 +24,8 @@ STELLEN = (
 def main():
     pfad = Path(sys.argv[1])
     text = pfad.read_text(encoding="utf-8")
-    offen = [s for s in STELLEN if s[2] not in text]         # ein früherer Stand hat das Logo schon, aber nicht überall
+    # ein früherer Stand hat das Logo schon, aber nicht überall, und zwischen den Importen steht inzwischen vielleicht ein anderer
+    offen = [s for s in STELLEN if s[2] not in text and not (s[0] == "Import" and "\nimport logo\n" in text)]
     if not offen:
         print("Logo: schon eingebaut.")
         return 2

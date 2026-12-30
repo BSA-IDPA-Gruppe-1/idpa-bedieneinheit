@@ -11,6 +11,7 @@ import threading
 import time
 
 import erkundung
+import glas
 
 try:
     import numpy as np
@@ -416,6 +417,8 @@ class Lotse:
         sicht = in_karte(lage, scan)
         if not self.gesehen or jetzt - self.gesehen[-1][0] > 1.0:
             self.gesehen = [g for g in self.gesehen if jetzt - g[0] < 8.0] + [(jetzt, sicht)]
+        if getattr(self.st, "glas", None) and self.st.glas.liste:        # Glasscheiben sieht der LiDAR nicht
+            sicht = np.vstack((sicht, in_karte(self.ursprung, glas.punkte(self.st.glas.linien()[0]))))
         nah = np.vstack([sicht] + [g[1] for g in self.gesehen])
         if self.strecke is None:
             weg = weg_suchen(lage, self.ziel, np.vstack((self.karte, nah)))

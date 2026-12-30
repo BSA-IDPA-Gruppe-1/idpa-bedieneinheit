@@ -18,6 +18,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+import glas
 import raumplan
 
 KARTEN_MAX = 12              # so viele Karten kommen höchstens in den Bericht
@@ -33,8 +34,8 @@ _plaene, _schloss = {}, threading.Lock()      # Grundriss je Datei, damit er nic
 # ---------- Karten lesen ----------
 
 def _punkte_lesen(csv_datei):
-    """(Punkte [(x, y, Standort)] in mm, Standorte) aus der CSV einer Gesamtkarte."""
-    punkte, standorte = [], []
+    """(Punkte [(x, y, Standort)] in mm, Standorte) aus der CSV einer Gesamtkarte. Glasscheiben stehen beim ersten Standort."""
+    punkte, standorte, scheiben = [], [], []
     with open(csv_datei, encoding="utf-8-sig") as f:
         for zeile in f:
             if zeile[:1].isdigit() or zeile[:1] == "-":
@@ -44,6 +45,10 @@ def _punkte_lesen(csv_datei):
                 ort = re.match(r"# Standort \d+;(-?[\d.]+);(-?[\d.]+)", zeile)
                 if ort:
                     standorte.append({"x": float(ort[1]) * 1000, "y": float(ort[2]) * 1000, "winkel": 0.0})
+                if zeile.startswith("# Glas "):
+                    scheiben.append([float(w) * 1000 for w in zeile.strip().split(";")[1:5]])
+    if standorte and scheiben:
+        standorte[0]["glas"] = scheiben
     return punkte, standorte
 
 
@@ -207,6 +212,7 @@ def zeilen(plan, masse):
     innen = sorted((m for m in g["masse"] if all(abs(m["mm"] - k) > 30 for k in raum)), key=lambda m: (m["standort"], -m["mm"]))
     name = lambda n: "beim Start" if n == 0 else f"bei Standort {n + 1}"
     aus += [(f"Von Wand zu Wand {name(m['standort'])}", meter(m["mm"])) for m in innen]
+    aus += [(f"Glasscheibe{f' {n}' if n > 1 else ''}, ungefähre Breite", raumplan.meter(math.dist(l[:2], l[2:]), 1) + " m") for n, l in enumerate(glas.der_karte(plan.standorte), 1)]
     genau = [o for o in plan.standorte[1:] if isinstance(o.get("ueberlappung"), (int, float)) and isinstance(o.get("rest_mm"), (int, float))]
     if genau:
         u, r = [o["ueberlappung"] for o in genau], [o["rest_mm"] / 10 for o in genau]
@@ -229,7 +235,8 @@ def bericht_teile(ordner, daten, klasse):
             z, m = zeichnung(plan, eigene, klasse)
             n = len(plan.standorte)
             text = (f"{k['titel']}, {zeit_text(k)}. Massstab 1:{m}, beim Drucken 100 % wählen. Blau: Masse von Wand zu Wand, grau: Länge der Wände"
-                    + (", grün: von Hand gemessen" if eigene else "") + f", rot: Start{' und Standorte' if n > 1 else ''}. "
+                    + (", grün: von Hand gemessen" if eigene else "") + (", hellblau: Glas" if glas.der_karte(plan.standorte) else "")
+                    + f", rot: Start{' und Standorte' if n > 1 else ''}. "
                     f"{n} {'Standort' if n == 1 else 'Standorte'}, {len(plan.punkte)} Messpunkte.")
             aus.append({"titel": k["titel"], "zeit": zeit_text(k), "text": text, "zeichnung": z.ausgeben(k["titel"]), "breite": z.breite,
                         "zeilen": zeilen(plan, eigene)})
