@@ -405,7 +405,7 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 ## Tests
 
-Version 3 ist in der Simulation geprüft und fuhr am 30.12. zweimal am Fahrzeug. Diese verwendet die Motorwerte aus der Aufzeichnung vom
+Version 3 ist in der Simulation geprüft und fuhr am 30.12. zweimal am Fahrzeug. Die Simulation verwendet die Motorwerte aus der Aufzeichnung vom
 29.12. im Keller: Tempo 3300 mm/s x (Gas - 0,078), Drehen am Ort 500 Grad/s x (Gas - 0,13).
 
     python3 pi/simulation/testfahrt.py ~/fahrzeug.py langgang        # eine Fahrt mit Kartenbild
