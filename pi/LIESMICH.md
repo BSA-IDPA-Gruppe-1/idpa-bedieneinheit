@@ -160,6 +160,7 @@ Kopie ein, lässt sie ohne Motoren kurz laufen und ersetzt erst danach die Datei
   M1, M2 ... im Plan und in der Tabelle. Geht auch mit Karten von früher. Geprüft mit `tests/test_einsatzkarte.py`.
 - **Knopf «Über Internet»** oben links in der App (Handy: «Internet»): wechselt zur Webseite auf github.io, dort führt «Direkt im WLAN»
   zurück. Er fragt nach, solange das Fahrzeug freigegeben ist oder selbst fährt. Auf der Webseite selbst erscheint er nicht.
+  Bisher nur in der Simulation getestet, noch nicht am Fahrzeug.
 - **Abnahme** (System > Abnahme): führt durch die 19 Tests aus dem Pflichtenheft, misst mit, schreibt das Testprotokoll
   (Drucken, CSV, LaTeX, ZIP mit Fotos).
 - **Grundriss (F07):** Wände und Raummasse aus dem LiDAR, Plan als PDF im Massstab.
@@ -242,7 +243,10 @@ einmal. Danach darf der Benutzer ohne Passwort nur herunterfahren und neu starte
 
 `abnahme_einbau.py` enthält nur die Anschlüsse in `fahrzeug.py`. Pins, Drehrichtung und Kamera-Mitte des Pi bleiben.
 
-# Glasscheiben (30.12.2026), bisher nur in der Simulation getestet
+# Glasscheiben (30.12.2026)
+
+Am Fahrzeug am 30.12. um 13:38 im Keller gefahren: Glasscheibe selbst erkannt (1,0 m breit), einmal «Weg versperrt», danach weiter und
+zurück zum Startpunkt, 69 m in 3 min 17 s. Knopf «Glas» und Einzeichnen in der Karte sind bisher nur in der Simulation getestet.
 
 Bei der Testfahrt vom 30.12. in einem langen Gang hielt das Fahrzeug sechsmal vor der gleichen Glastür an und verlor dabei rund 80 s. In der
 Aufzeichnung sieht man, warum: Der LiDAR sieht Glas nur aus der Nähe (bis etwa 65 cm) und nur dort, wo er fast senkrecht darauf schaut. Aus grösserem
@@ -269,7 +273,9 @@ einzeichnen. Bei seitlicher Anfahrt sieht der LiDAR Glas manchmal gar nicht, dan
 In der Simulation (Gang mit Glastür in der Wand): 264 s und unvollständig ohne die Neuerung, 85 s mit dem Knopf, 76 s von selbst. Geprüft mit
 `tests/test_glas.py` und `tests/test_glas_app.py`. Zum Üben mit dem Knopf: `python3 pi/simulation/echtzeit.py ~/fahrzeug.py glasgang --glas-zeigen`.
 
-# Flüssig selbst fahren (30.12.2026), bisher nur in der Simulation getestet
+# Flüssig selbst fahren (30.12.2026)
+
+Am Fahrzeug am 30.12. zweimal im Keller gefahren (11:45 und 13:38), beim zweiten Mal 89 s ohne Verbindung.
 
 Grundlage ist der Test vom 29.12. in einem rund 30 m langen Kellergang, ausgewertet aus den vier Fahrten `erkundung_20261229_*.csv`:
 
@@ -399,7 +405,7 @@ Zum Nachschauen schreibt jeder Lauf `erkundung_<Datum>.csv` (Lage, Abstände, Re
 
 ## Tests
 
-Version 3 ist bisher nur in der Simulation geprüft. Diese verwendet die Motorwerte aus der Aufzeichnung vom
+Version 3 ist in der Simulation geprüft und fuhr am 30.12. zweimal am Fahrzeug. Diese verwendet die Motorwerte aus der Aufzeichnung vom
 29.12. im Keller: Tempo 3300 mm/s x (Gas - 0,078), Drehen am Ort 500 Grad/s x (Gas - 0,13).
 
     python3 pi/simulation/testfahrt.py ~/fahrzeug.py langgang        # eine Fahrt mit Kartenbild
