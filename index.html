@@ -1073,6 +1073,7 @@ body:not(.frei) #austartlos { display:none; }
 #fern summary::before{content:"›";margin-right:8px;transition:transform .15s}
 #fern details[open]>summary::before{transform:rotate(90deg)}
 #fern button{width:100%;margin-top:22px;min-height:52px;font-size:16px;font-weight:700;line-height:1;border-radius:6px;border:0;background:#e8132b;color:#fff;cursor:pointer}
+#fern #ferndirekt{display:flex;align-items:center;justify-content:center;margin-top:10px;min-height:52px;border:1px solid #526173;border-radius:6px;color:#eef2f7;font-size:16px;font-weight:700;text-decoration:none}
 #fern button#fernzurueck{margin-top:10px;background:none;color:#eef2f7;border:1px solid #526173}
 #fern button:disabled{opacity:.4}
 #fern .marke{display:flex;align-items:center;gap:10px;font-weight:600}
@@ -1108,6 +1109,8 @@ body:not(.frei) #austartlos { display:none; }
       <p class="klein">Muss derselbe Broker sein wie in fernzugriff.py.</p>
     </details>
     <button id="fernlos" type="submit">Verbinden</button>
+    <a id="ferndirekt" href="http://riisehirn.local:8080/">Direkt im WLAN öffnen</a>
+    <p class="klein">Schneller und ohne Fahrzeugcode, aber nur, wenn dieses Gerät im selben WLAN ist wie das Fahrzeug.</p>
     <button id="fernzurueck" type="button">Zur Startseite</button>
     <div class="schritte" aria-hidden="true"><i id="fs1"></i><i id="fs2"></i><i id="fs3"></i></div>
     <p id="fernstand" role="status"></p>
