@@ -1090,6 +1090,18 @@ body:not(.frei) #austartlos { display:none; }
 #fern #appinstjetzt{margin:8px 0 6px;min-height:48px;background:#1a1b1e;color:#f4f4f5;border:1px solid #3a3b40}
 #fern #appinst [hidden],#fern #appinst[hidden]{display:none}
 #st-fern{cursor:pointer}
+/* Direkt zur App auf dem Fahrzeug, oben links neben dem Zustand */
+#wlandirekt{grid-area:wlan;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid var(--rand2);border-radius:22px;background:var(--f1);color:var(--text);font-size:13px;font-weight:600;white-space:nowrap;text-decoration:none}
+#wlandirekt .kurz{display:none}
+header:has(#wlandirekt){grid-template:"logo zustand wlan leiste rechts" auto "warn warn warn warn warn" auto / auto auto auto minmax(0,1fr) auto}
+@media (max-width:720px),(max-height:520px){
+  header:has(#wlandirekt){grid-template:"zustand wlan rechts" auto "leiste wlan rechts" auto "warn warn warn" auto / minmax(0,1fr) auto auto}
+  #wlandirekt{padding:0 12px;font-size:12.5px} #wlandirekt .lang{display:none} #wlandirekt .kurz{display:inline}
+}
+@media (max-height:520px) and (min-width:521px){
+  body.fahren header:has(#wlandirekt){width:290px;grid-template:"menu zustand wlan" 30px "menu leiste wlan" 26px "warn warn warn" auto / 56px minmax(0,1fr) auto}
+  body.fahren #wlandirekt{background:rgba(14,16,19,.82)}
+}
 .fernblatt{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
 <style>.logobild svg.s{width:24px;height:20px}</style></head>
@@ -2152,11 +2164,20 @@ function fernTrennen() {
 function fernKnopf(text, beiTipp) {
   const b = document.createElement("button"); b.className = "pille"; b.textContent = text; b.onclick = beiTipp; return b;
 }
+const DIREKT = "http://riisehirn.local:8080/";
 function fernChip() {
   const leiste = $("statusleiste"); if (!leiste || $("st-fern")) return;
   const c = document.createElement("span"); c.className = "st"; c.id = "st-fern"; c.title = "Fernzugriff: Bildqualität übers Internet";
   c.append(document.createElement("i"), document.createElement("b"));
   leiste.insertBefore(c, $("st-mehr"));
+  const w = document.createElement("a"); w.id = "wlandirekt"; w.href = DIREKT; w.title = "Schneller, geht nur im selben WLAN wie das Fahrzeug"; w.setAttribute("aria-label", "Direkt im WLAN öffnen");
+  w.innerHTML = '<span class="lang">Direkt im WLAN</span><span class="kurz">WLAN</span>';
+  w.onclick = async e => {
+    if (typeof status !== "object" || !status || !status.freigegeben) return;
+    e.preventDefault();   // status und bestaetigen gehören der App
+    if (await bestaetigen("Direkt im WLAN öffnen?", "Das Fahrzeug ist noch freigegeben. Beim Wechsel bricht diese Verbindung ab. Halte es am besten zuerst an.", "Trotzdem wechseln")) location.href = DIREKT;
+  };
+  leiste.before(w);
   const blatt = $("statusknoepfe");
   if (blatt) {
     const f = document.createElement("div"); f.className = "fernblatt";
