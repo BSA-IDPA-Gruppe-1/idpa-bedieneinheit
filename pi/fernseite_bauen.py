@@ -95,12 +95,13 @@ def bauen(alt, ordner, jetzt):
         sys.exit("FEHLER: Anfragen der App nicht eindeutig gefunden, nichts geschrieben.")
     if ".fernblatt{" not in s:
         s = s.replace("#st-fern{cursor:pointer}\n", FERN_CSS, 1)
+    if "function fernKnopf(" in s:                   # hat die Knöpfe schon, vielleicht inzwischen erweitert («Direkt im WLAN»)
+        return s
     marken = "// Anzeige im Statusbalken der App: Bildqualität ", "// ---------------- Anmeldung und Start"
     if any(s.count(m) != 1 for m in marken):
         sys.exit("FEHLER: Anzeige im Statusbalken nicht eindeutig gefunden, nichts geschrieben.")
     a, b = map(s.index, marken)
-    s = s[:a] + FERN_JS + "\n" + s[b:]
-    return s
+    return s[:a] + FERN_JS + "\n" + s[b:]
 
 
 if __name__ == "__main__":
