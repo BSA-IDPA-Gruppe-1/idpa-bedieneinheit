@@ -1,0 +1,19 @@
+# Autostart für fahrzeug.py. Noch nicht aktiviert, Anleitung in HARDWARETEST.md Teil 8.
+# Beim Start liegt sofort Neutral an, Fahren braucht immer die Freigabe in der App.
+[Unit]
+Description=Erkundungsfahrzeug Steuerung und Web App
+# Bewusst ohne Warten auf das Netzwerk: Das Programm läuft auch ohne Hotspot
+After=local-fs.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi
+ExecStart=/usr/bin/python3 -u /home/pi/fahrzeug.py
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

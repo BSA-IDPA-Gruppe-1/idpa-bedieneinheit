@@ -1,0 +1,283 @@
+// LiDAR 3D Ansicht (Pseudo 3D)
+// Der D500 misst nur in einer Ebene. Diese Ansicht zieht die gemessenen Punkte als Wände
+// in die Höhe. Die Höhe ist angenommen (WANDHOEHE), nicht gemessen.
+// Wird von app.js erst beim ersten Umschalten auf 3D geladen. three.min.js liegt lokal,
+// damit die Ansicht auch ohne Internet (Hotspot des Fahrzeugs) läuft.
+import * as THREE from "/static/three.min.js";
+
+const WANDHOEHE = 0.4;                 // m, angenommene Höhe der Wände
+const MAX_SAEULEN = 6000;              // reicht für eine Umdrehung und die Gesamtkarte
+const FARBE = {
+  rot: new THREE.Color("#E10600"), gelb: new THREE.Color("#F5B400"),
+  nah: new THREE.Color("#7fc4ff"), fern: new THREE.Color("#2f5d8a"),
+  boden: new THREE.Color("#F5B400")
+};
+
+let tippen = null, spurLinie, messLinie, messMarken, messAn = false;
+let renderer, szene, kamera, steuerung, behaelter, saeulen, bodenpunkte, waende, raster, fahrzeug, ringe, standortGruppe;
+let laeuft = false, reichweiteAlt = 0, modusAlt = "";
+
+// mm (x rechts, y vorne) -> Szene in m (x rechts, y oben, -z vorne)
+const nachSzene = (x, y) => [x / 1000, -y / 1000];
+
+export function starten(ziel, beiTipp) {
+  behaelter = ziel;
+  tippen = beiTipp;
+  try {
+    renderer = new THREE.WebGLRenderer({antialias: true, alpha: false});
+  } catch (e) {
+    return false;                      // kein WebGL: app.js bleibt bei 2D
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x050505);
+  ziel.appendChild(renderer.domElement);
+  renderer.domElement.setAttribute("aria-label", "LiDAR 3D Ansicht. Ziehen dreht, zwei Finger oder Mausrad zoomen.");
+
+  szene = new THREE.Scene();
+  szene.fog = new THREE.Fog(0x050505, 8, 30);
+  kamera = new THREE.PerspectiveCamera(50, 1, 0.02, 200);
+  szene.add(new THREE.AmbientLight(0xffffff, 0.75));
+  const licht = new THREE.DirectionalLight(0xffffff, 1.6);
+  licht.position.set(3, 6, 2);
+  szene.add(licht);
+
+  // Säulen: eine pro Messpunkt, als Instanzen (schnell auch bei vielen Punkten)
+  const saeule = new THREE.BoxGeometry(1, 1, 1);
+  saeule.translate(0, 0.5, 0);
+  saeulen = new THREE.InstancedMesh(saeule, new THREE.MeshLambertMaterial({transparent: true, opacity: 0.85}), MAX_SAEULEN);
+  saeulen.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  saeulen.setColorAt(0, FARBE.nah);
+  saeulen.count = 0;
+  saeulen.frustumCulled = false;
+  szene.add(saeulen);
+
+  // Bodenpunkte: die eigentliche Messung, gelb am Boden
+  const bg = new THREE.BufferGeometry();
+  bg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_SAEULEN * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  bg.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAX_SAEULEN * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  bodenpunkte = new THREE.Points(bg, new THREE.PointsMaterial({vertexColors: true, size: 4, sizeAttenuation: false}));
+  bodenpunkte.frustumCulled = false;
+  szene.add(bodenpunkte);
+
+  // Wandflächen zwischen benachbarten Punkten (nur Live, dort ist die Reihenfolge bekannt)
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_SAEULEN * 18), 3).setUsage(THREE.DynamicDrawUsage));
+  wg.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAX_SAEULEN * 18), 3).setUsage(THREE.DynamicDrawUsage));
+  waende = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false}));
+  waende.frustumCulled = false;
+  szene.add(waende);
+
+  // Fahrspur als grüne Linie knapp über dem Boden
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6000 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  spurLinie = new THREE.Line(sg, new THREE.LineBasicMaterial({color: 0x3DDC84}));
+  spurLinie.frustumCulled = false;
+  szene.add(spurLinie);
+  // Messung: zwei weisse Kugeln und eine Linie auf halber Wandhöhe
+  const mg = new THREE.BufferGeometry();
+  mg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+  messLinie = new THREE.Line(mg, new THREE.LineBasicMaterial({color: 0xffffff}));
+  messLinie.frustumCulled = false;
+  messMarken = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({color: 0xffffff})));
+  szene.add(messLinie, ...messMarken);
+
+  fahrzeug = fahrzeugBauen();
+  szene.add(fahrzeug);
+  standortGruppe = new THREE.Group();
+  szene.add(standortGruppe);
+
+  steuerung = new THREE.OrbitControls(kamera, renderer.domElement);
+  steuerung.enableDamping = true;
+  steuerung.dampingFactor = 0.12;
+  steuerung.maxPolarAngle = Math.PI / 2 - 0.03;   // nicht unter den Boden
+  steuerung.minDistance = 0.3;
+  steuerung.maxDistance = 40;
+  steuerung.touches = {ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN};
+
+  // Kurzer Tipp ohne Ziehen: beim Messen ein Messpunkt am Boden, sonst stellt doppelt tippen zurück
+  let letzterTipp = 0, unten = null;
+  const strahl = new THREE.Raycaster(), boden = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), treffer = new THREE.Vector3();
+  renderer.domElement.addEventListener("pointerdown", e => { unten = [e.clientX, e.clientY, Date.now()]; });
+  renderer.domElement.addEventListener("pointerup", e => {
+    const kurz = unten && Math.hypot(e.clientX - unten[0], e.clientY - unten[1]) < 8 && Date.now() - unten[2] < 500;
+    unten = null;
+    if (!kurz) return;
+    if (messAn) {
+      const r = renderer.domElement.getBoundingClientRect();
+      strahl.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), kamera);
+      if (tippen && strahl.ray.intersectPlane(boden, treffer)) tippen(treffer.x * 1000, -treffer.z * 1000);
+      return;
+    }
+    const jetzt = Date.now();
+    if (jetzt - letzterTipp < 350) zuruecksetzen();
+    letzterTipp = jetzt;
+  });
+  new ResizeObserver(groesse).observe(ziel);
+  groesse();
+  return true;
+}
+
+function fahrzeugBauen() {
+  // Nur Markierung, nicht massstäblich
+  const g = new THREE.Group();
+  const koerper = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.24), new THREE.MeshLambertMaterial({color: 0xffffff}));
+  koerper.position.y = 0.04;
+  const spitze = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 3), new THREE.MeshLambertMaterial({color: 0xE10600}));
+  spitze.rotation.x = -Math.PI / 2;
+  spitze.position.set(0, 0.04, -0.18);
+  g.add(koerper, spitze);
+  return g;
+}
+
+function groesse() {
+  if (!renderer || !behaelter) return;
+  const b = behaelter.clientWidth || 1, h = behaelter.clientHeight || 1;
+  renderer.setSize(b, h, false);
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
+  kamera.aspect = b / h;
+  kamera.updateProjectionMatrix();
+}
+
+// Raster 1 m und die Ringe des Kollisionsschutzes am Fahrzeug
+function rasterSetzen(reichweite, warnMm, stoppMm) {
+  if (raster) szene.remove(raster);
+  const groesseM = Math.max(2, Math.ceil(reichweite / 1000) * 2 + 2);
+  raster = new THREE.GridHelper(groesseM, groesseM, 0x333333, 0x1c1c1c);
+  szene.add(raster);
+  if (ringe) szene.remove(ringe);
+  ringe = new THREE.Group();
+  for (const [mm, farbe] of [[warnMm, FARBE.gelb], [stoppMm, FARBE.rot]]) {
+    const r = mm / 1000;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.006, r + 0.006, 64), new THREE.MeshBasicMaterial({color: farbe, side: THREE.DoubleSide}));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.002;
+    ringe.add(ring);
+  }
+  szene.add(ringe);
+}
+
+export function zuruecksetzen(reichweite) {
+  const r = (reichweite || reichweiteAlt || 5000) / 1000;
+  kamera.position.set(0, r * 0.9 + 0.4, r * 0.9 + 0.6);
+  steuerung.target.set(0, 0, -Math.min(r * 0.25, 1));
+  steuerung.update();
+}
+
+// daten: {modus: "live"|"gesamt", punkte: [[x_mm, y_mm, d_mm], ...] (Live nach Winkel sortiert),
+//         reichweite, warn, stopp, standorte: [{x, y}], ringe: bool}
+export function zeichnen(daten) {
+  if (!renderer) return;
+  const {modus, punkte, reichweite} = daten;
+  if (reichweite !== reichweiteAlt || modus !== modusAlt) {
+    rasterSetzen(reichweite, daten.warn, daten.stopp);
+    if (modus !== modusAlt) zuruecksetzen(reichweite);
+    reichweiteAlt = reichweite; modusAlt = modus;
+  }
+  ringe.visible = modus === "live";
+  fahrzeug.visible = modus === "live";
+
+  const m = new THREE.Matrix4(), farbe = new THREE.Color();
+  const bunt = daten.farben === "regenbogen";
+  // Regenbogen wie bei LiDAR Höhenkarten: nah rot (Farbton 0), fern blau (Farbton 240)
+  const regenbogen = (ziel, d) => ziel.setHSL(Math.max(0, Math.min(1, d / Math.max(1, reichweite))) * 240 / 360, 1, 0.5);
+  const boden = bodenpunkte.geometry.attributes.position, bodenFarbe = bodenpunkte.geometry.attributes.color;
+  waende.material.opacity = bunt ? 0.45 : 0.18;
+  let n = 0;
+  for (const [x, y, d] of punkte) {
+    if (n >= MAX_SAEULEN) break;
+    const [sx, sz] = nachSzene(x, y);
+    // Breite wächst mit dem Abstand, damit die Säulen eine Wand ergeben (Winkelschritt ca. 0,8°)
+    const breite = modus === "live" ? Math.min(0.12, Math.max(0.015, d / 1000 * 0.016)) : 0.03;
+    m.makeScale(breite, WANDHOEHE, breite);
+    m.setPosition(sx, 0, sz);
+    saeulen.setMatrixAt(n, m);
+    if (daten.nah && d < daten.nah) farbe.set(daten.blink ? 0xE10600 : 0x330000);    // Hindernis blinkt rot
+    else if (bunt) regenbogen(farbe, d);
+    else if (modus === "live" && d < daten.stopp) farbe.copy(FARBE.rot);
+    else if (modus === "live" && d < daten.warn) farbe.copy(FARBE.gelb);
+    else farbe.lerpColors(FARBE.nah, FARBE.fern, Math.min(1, d / Math.max(1, reichweite)));
+    saeulen.setColorAt(n, farbe);
+    boden.setXYZ(n, sx, 0.003, sz);
+    const bf = bunt ? farbe : FARBE.boden;
+    bodenFarbe.setXYZ(n, bf.r, bf.g, bf.b);
+    n++;
+  }
+  saeulen.count = n;
+  saeulen.instanceMatrix.needsUpdate = true;
+  if (saeulen.instanceColor) saeulen.instanceColor.needsUpdate = true;
+  bodenpunkte.geometry.setDrawRange(0, n);
+  boden.needsUpdate = true;
+  bodenFarbe.needsUpdate = true;
+
+  // Wandflächen: gleiche Regel wie die Konturen im 2D Radar
+  const w = waende.geometry.attributes.position, wf = waende.geometry.attributes.color;
+  const blau = new THREE.Color(0x7fc4ff);
+  let k = 0;
+  if (modus === "live") {
+    for (let i = 0; i < punkte.length && k < MAX_SAEULEN; i++) {
+      const p = punkte[i], q = punkte[(i + 1) % punkte.length];
+      const dw = (q[3] - p[3] + 3600) % 3600;
+      if (dw > 30 || Math.abs(p[2] - q[2]) > Math.max(60, p[2] * 0.05)) continue;
+      const [ax, az] = nachSzene(p[0], p[1]), [bx, bz] = nachSzene(q[0], q[1]);
+      const o = k * 18;
+      w.array.set([ax, 0, az, bx, 0, bz, bx, WANDHOEHE, bz, ax, 0, az, bx, WANDHOEHE, bz, ax, WANDHOEHE, az], o);
+      if (bunt) regenbogen(farbe, (p[2] + q[2]) / 2); else farbe.copy(blau);
+      for (let e = 0; e < 6; e++) wf.array.set([farbe.r, farbe.g, farbe.b], o + e * 3);
+      k++;
+    }
+  }
+  waende.geometry.setDrawRange(0, k * 6);
+  w.needsUpdate = true;
+  wf.needsUpdate = true;
+
+  // Fahrspur
+  const sp = spurLinie.geometry.attributes.position, spur = (daten.spur || []).slice(-6000);
+  spur.forEach(([x, y], i) => { const [sx, sz] = nachSzene(x, y); sp.setXYZ(i, sx, 0.01, sz); });
+  spurLinie.geometry.setDrawRange(0, spur.length);
+  sp.needsUpdate = true;
+  spurLinie.material.color.set(bunt ? 0xffffff : 0x3DDC84);
+  // Messung
+  const mess = daten.mess || [];
+  messAn = !!daten.messAn;
+  messMarken.forEach((k, i) => {
+    k.visible = i < mess.length;
+    if (k.visible) { const [sx, sz] = nachSzene(mess[i][0], mess[i][1]); k.position.set(sx, WANDHOEHE / 2, sz); }
+  });
+  messLinie.visible = mess.length === 2;
+  if (messLinie.visible) {
+    const ml = messLinie.geometry.attributes.position;
+    mess.forEach(([x, y], i) => { const [sx, sz] = nachSzene(x, y); ml.setXYZ(i, sx, WANDHOEHE / 2, sz); });
+    ml.needsUpdate = true;
+  }
+
+  // Standorte der Gesamtkarte als weisse Ringe
+  standortGruppe.clear();
+  if (modus === "gesamt") {
+    for (const st of daten.standorte || []) {
+      const [sx, sz] = nachSzene(st.x, st.y);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.08, 32), new THREE.MeshBasicMaterial({color: 0xffffff, side: THREE.DoubleSide}));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(sx, 0.004, sz);
+      standortGruppe.add(ring);
+    }
+  }
+}
+
+function schleife() {
+  if (!laeuft) return;
+  steuerung.update();
+  renderer.render(szene, kamera);
+  requestAnimationFrame(schleife);
+}
+export function zeigen(an) {
+  if (an && !laeuft) { laeuft = true; groesse(); requestAnimationFrame(schleife); }
+  if (!an) laeuft = false;
+}
+// Für die Tests: was gerade gezeichnet ist
+export function info() {
+  return {spur: spurLinie ? spurLinie.geometry.drawRange.count : 0, mess: messMarken ? messMarken.filter(k => k.visible).length : 0,
+          rote: saeulen && saeulen.instanceColor ? (() => { let n = 0; const a = saeulen.instanceColor.array; for (let i = 0; i < saeulen.count; i++) if (a[i * 3] > 0.5 && a[i * 3 + 1] < 0.05 && a[i * 3 + 2] < 0.05) n++; return n; })() : 0,
+          farbe0: saeulen && saeulen.instanceColor && saeulen.count ? Array.from(saeulen.instanceColor.array.slice(0, 3)) : null, saeulen: saeulen ? saeulen.count : 0, waende: waende ? waende.geometry.drawRange.count / 6 : 0,
+          standorte: standortGruppe ? standortGruppe.children.length : 0, laeuft};
+}

@@ -1,0 +1,767 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+fernzugriff.py  –  Bedienung des Erkundungsfahrzeugs übers Internet
+IDPA Gruppe 1, BM2TE26b, Berufsschule Aarau
+
+Läuft auf dem Pi neben fahrzeug.py und verändert dieses Programm nicht. Es baut von sich aus
+eine Verbindung zu einem MQTT Broker im Internet auf (Standard: öffentlicher HiveMQ Broker,
+TLS Port 8883). Die Bedieneinheit (bedieneinheit.html) verbindet sich im Browser mit demselben
+Broker. So braucht es weder Portfreigabe noch feste IP, es funktioniert auch im Handy Hotspot.
+
+    Browser (bedieneinheit.html)  <-- wss -->  MQTT Broker  <-- TLS -->  fernzugriff.py  <-- http -->  fahrzeug.py
+
+Sicherheit
+  - Fahrzeugcode: 20 Zeichen (100 bit Zufall), erscheint beim ersten Start im Terminal.
+    Daraus entstehen der Schlüssel (AES-256-GCM) und der Kanalname. Ohne Code kann niemand
+    mitlesen oder Befehle senden, auch nicht der Betreiber des Brokers.
+  - Danach zusätzlich die normale PIN von fahrzeug.py. Jede Bedieneinheit ist dort ein eigenes
+    Gerät, Steuergerät, Übernahme und Protokoll funktionieren wie im WLAN.
+  - Wiederholte oder alte Nachrichten werden verworfen (Laufnummer, Zeitmarke der Bake).
+  - Verspätete Fahrbefehle und Herzschläge (über 300 ms unterwegs) werden verworfen. Dann
+    greift der Watchdog von fahrzeug.py nach 0,5 s und das Fahrzeug steht.
+  - Not-Stopp wird sofort und ohne Warteschlange weitergegeben.
+
+Abhängigkeiten: Python Standardbibliothek, python3-cryptography (AES-GCM),
+optional PIL (Livebild verkleinern, spart Datenvolumen).
+
+Start:  python3 fernzugriff.py            (fahrzeug.py muss laufen)
+        python3 fernzugriff.py --neuer-code
+"""
+
+import argparse
+import base64
+import hashlib
+import hmac
+import http.client
+import io
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import struct
+import sys
+import threading
+import time
+import zlib
+from pathlib import Path
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:          # Meldung erst in main(), damit --help immer geht
+    AESGCM = None
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+VERSION = "1.0"
+KONFIG_DATEI = Path.home() / "erkundung" / "fernzugriff.json"
+SALZ = b"idpa-g1-fernzugriff-v1"
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # ohne I, O, 0, 1: gut abzuschreiben
+
+BAKE_TAKT = 1.0            # s: Lebenszeichen der Brücke an die Bedieneinheiten
+BAKE_GUELTIG_MS = 4000     # Nachrichten mit älterer Bake gelten als Wiederholung
+MAX_VERSPAETUNG_MS = 300   # Fahrbefehle und Herzschläge, die länger unterwegs waren, verwerfen
+SITZUNG_ABLAUF = 45.0      # s ohne Nachricht: Sitzung beenden, Gerät abmelden
+STATUS_TAKT = 0.2          # s: höchstens so oft Status weitergeben
+LIDAR_TAKT = 0.25          # s: höchstens 4 Scans pro Sekunde übers Internet
+MAX_SITZUNGEN = 4
+
+# Livebild übers Internet: Breite in Pixel, JPEG Qualität, Bilder pro Sekunde
+BILDSTUFEN = {
+    "niedrig": (320, 45, 5),
+    "mittel": (480, 55, 8),
+    "hoch": (640, 65, 12),
+}
+
+# Pfade der App, die übers Internet erlaubt sind (Dateien, Exporte und der Strom nicht)
+PFAD_OK = re.compile(r"^/api/[a-z_]+(\?[A-Za-z0-9_=&%.\-]*)?$")
+PFAD_GESPERRT = ("/api/strom", "/api/pin")
+
+
+def jetzt_ms():
+    return int(time.time() * 1000)
+
+
+def melden(*teile):
+    print(time.strftime("%H:%M:%S"), *teile, flush=True)
+
+
+# =====================================================================
+# Code, Schlüssel, Verschlüsselung
+# =====================================================================
+
+def code_neu():
+    return "".join(secrets.choice(ALPHABET) for _ in range(20))
+
+
+def code_normal(text):
+    return "".join(z for z in str(text).upper() if z in ALPHABET)
+
+
+def code_zeigen(code):
+    return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def hkdf(ikm, info, laenge):
+    """HKDF-SHA256 (RFC 5869), eine Runde reicht für höchstens 32 Byte."""
+    prk = hmac.new(SALZ, ikm, hashlib.sha256).digest()
+    return hmac.new(prk, info + b"\x01", hashlib.sha256).digest()[:laenge]
+
+
+class Schluessel:
+    """Gleiche Ableitung wie in bedieneinheit.html (WebCrypto HKDF und AES-GCM)."""
+
+    def __init__(self, code):
+        ikm = code_normal(code).encode("ascii")
+        self.aead = AESGCM(hkdf(ikm, b"schluessel", 32))
+        self.kanal = "idpa-g1/" + hkdf(ikm, b"kanal", 12).hex()
+
+    def zu(self, thema, art, daten):
+        """art: b"J" JSON (zlib), b"B" JPEG. Das Thema ist mit authentisiert, eine Nachricht
+        lässt sich also nicht in einen anderen Kanal umleiten."""
+        nonce = os.urandom(12)
+        return nonce + self.aead.encrypt(nonce, art + daten, thema.encode())
+
+    def auf(self, thema, paket):
+        if len(paket) < 12 + 16 + 1:
+            raise ValueError("zu kurz")
+        klar = self.aead.decrypt(paket[:12], paket[12:], thema.encode())
+        return klar[:1], klar[1:]
+
+
+def konfig_laden(neuer_code=False):
+    werte = {}
+    try:
+        werte = json.loads(KONFIG_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if neuer_code or len(code_normal(werte.get("code", ""))) != 20:
+        werte["code"] = code_neu()
+        KONFIG_DATEI.parent.mkdir(parents=True, exist_ok=True)
+        KONFIG_DATEI.write_text(json.dumps(werte, indent=2), encoding="utf-8")
+        try:
+            os.chmod(KONFIG_DATEI, 0o600)
+        except OSError:
+            pass
+    return werte
+
+
+# =====================================================================
+# Kleiner MQTT 3.1.1 Client (nur QoS 0), damit kein Zusatzpaket nötig ist
+# =====================================================================
+
+def _laenge(n):
+    aus = bytearray()
+    while True:
+        b, n = n % 128, n // 128
+        aus.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(aus)
+
+
+def _text(s):
+    b = s.encode("utf-8")
+    return struct.pack("!H", len(b)) + b
+
+
+class Mqtt:
+    def __init__(self, host, port, tls, beim_empfang, beim_verbinden):
+        self.host, self.port, self.tls = host, port, tls
+        self.beim_empfang, self.beim_verbinden = beim_empfang, beim_verbinden
+        self.sock = None
+        self.verbunden = False
+        self.schreiben = threading.Lock()
+        self.letzter_empfang = 0.0
+        self.laeuft = True
+        self.paket_id = 1
+        self.fehler = None
+
+    def _senden_roh(self, daten):
+        with self.schreiben:
+            if not self.sock:
+                raise OSError("nicht verbunden")
+            self.sock.sendall(daten)
+
+    def _lesen(self, n):
+        teile, rest = [], n
+        while rest:
+            try:
+                stueck = self.sock.recv(rest)
+            except socket.timeout:
+                if time.monotonic() - self.letzter_empfang > 45:
+                    raise OSError("Broker antwortet nicht")
+                continue
+            if not stueck:
+                raise OSError("Verbindung vom Broker geschlossen")
+            teile.append(stueck)
+            rest -= len(stueck)
+        return b"".join(teile)
+
+    def _paket(self):
+        kopf = self._lesen(1)[0]
+        mult, laenge = 1, 0
+        while True:
+            b = self._lesen(1)[0]
+            laenge += (b & 0x7F) * mult
+            if not b & 0x80:
+                break
+            mult *= 128
+            if mult > 128 ** 3:
+                raise OSError("Paketlänge ungültig")
+        self.letzter_empfang = time.monotonic()
+        return kopf, self._lesen(laenge) if laenge else b""
+
+    def _verbinden(self):
+        roh = socket.create_connection((self.host, self.port), timeout=10)
+        roh.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock = ssl.create_default_context().wrap_socket(roh, server_hostname=self.host) if self.tls else roh
+        sock.settimeout(5)
+        self.sock = sock
+        kennung = "idpa-fz-" + secrets.token_hex(6)
+        inhalt = _text("MQTT") + bytes([4, 0x02]) + struct.pack("!H", 30) + _text(kennung)
+        self._senden_roh(b"\x10" + _laenge(len(inhalt)) + inhalt)
+        self.letzter_empfang = time.monotonic()
+        kopf, daten = self._paket()
+        if kopf >> 4 != 2 or len(daten) < 2 or daten[1] != 0:
+            raise OSError(f"Broker lehnt ab (Code {daten[1] if len(daten) > 1 else '?'})")
+
+    def abonnieren(self, thema):
+        self.paket_id = self.paket_id % 65535 + 1
+        inhalt = struct.pack("!H", self.paket_id) + _text(thema) + b"\x00"
+        self._senden_roh(b"\x82" + _laenge(len(inhalt)) + inhalt)
+
+    def senden(self, thema, daten):
+        if not self.verbunden:
+            return False
+        inhalt = _text(thema) + daten
+        try:
+            self._senden_roh(b"\x30" + _laenge(len(inhalt)) + inhalt)
+            return True
+        except OSError:
+            return False
+
+    def _ping(self):
+        while self.laeuft:
+            time.sleep(15)
+            if self.verbunden:
+                try:
+                    self._senden_roh(b"\xc0\x00")
+                except OSError:
+                    pass
+
+    def laufen(self):
+        threading.Thread(target=self._ping, daemon=True).start()
+        warten = 1.0
+        while self.laeuft:
+            try:
+                self._verbinden()
+                self.verbunden, self.fehler, warten = True, None, 1.0
+                melden(f"Mit Broker {self.host}:{self.port} verbunden.")
+                self.beim_verbinden()
+                while self.laeuft:
+                    kopf, daten = self._paket()
+                    if kopf >> 4 == 3:                     # PUBLISH
+                        qos = (kopf >> 1) & 3
+                        tl = struct.unpack("!H", daten[:2])[0]
+                        thema = daten[2:2 + tl].decode("utf-8", "replace")
+                        start = 2 + tl + (2 if qos else 0)
+                        try:
+                            self.beim_empfang(thema, daten[start:])
+                        except Exception as e:             # eine kaputte Nachricht beendet nichts
+                            melden("Fehler bei einer Nachricht:", e)
+            except (OSError, ssl.SSLError) as e:
+                if self.verbunden or self.fehler != str(e):
+                    melden(f"Broker nicht erreichbar: {e}. Neuer Versuch in {warten:.0f} s.")
+                self.fehler = str(e)
+            finally:
+                self.verbunden = False
+                try:
+                    if self.sock:
+                        self.sock.close()
+                except OSError:
+                    pass
+                self.sock = None
+            time.sleep(warten)
+            warten = min(warten * 2, 30.0)
+
+
+# =====================================================================
+# Verbindung zu fahrzeug.py
+# =====================================================================
+
+class App:
+    """HTTP zu fahrzeug.py, mit dem Cookie eines Geräts. Gibt die Antwort roh zurück."""
+
+    def __init__(self, port, host="127.0.0.1"):
+        self.port, self.host = port, host
+        self.conn = None
+        self.lock = threading.Lock()
+
+    def roh(self, methode, pfad, body=None, cookie=None, timeout=3.0):
+        """Gibt (Status, Content-Type, Inhalt, Set-Cookie) zurück."""
+        kopf = {"Cookie": cookie} if cookie else {}
+        if body is not None:
+            kopf["Content-Type"] = "application/json"
+        with self.lock:
+            for versuch in (1, 2):           # eine wiederverwendete Verbindung kann geschlossen sein
+                try:
+                    if self.conn is None:
+                        self.conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+                    self.conn.timeout = timeout
+                    if self.conn.sock:
+                        self.conn.sock.settimeout(timeout)
+                    self.conn.request(methode, pfad, body=body, headers=kopf)
+                    r = self.conn.getresponse()
+                    inhalt = r.read()
+                    if r.getheader("Connection", "").lower() == "close":
+                        self.conn.close()
+                        self.conn = None
+                    return r.status, r.getheader("Content-Type", "application/octet-stream"), inhalt, r.getheader("Set-Cookie")
+                except (OSError, http.client.HTTPException):
+                    try:
+                        self.conn.close()
+                    except Exception:
+                        pass
+                    self.conn = None
+                    if versuch == 2:
+                        raise
+
+    def anfrage(self, methode, pfad, daten=None, cookie=None, timeout=3.0):
+        body = None if daten is None else json.dumps(daten).encode("utf-8")
+        status, _, inhalt, gesetzt = self.roh(methode, pfad, body, cookie, timeout)
+        try:
+            return status, json.loads(inhalt or b"{}"), gesetzt
+        except ValueError:
+            return status, {"fehler": inhalt[:200].decode("utf-8", "replace")}, gesetzt
+
+
+# =====================================================================
+# Eine Bedieneinheit
+# =====================================================================
+
+TEIL = 60000                 # Byte pro Nachricht bei grossen Antworten (Downloads)
+FAHRPFADE = ("/api/fahren", "/api/herzschlag")
+
+
+class Sitzung:
+    """Eine Bedieneinheit (ein Browser Tab). Leitet die HTTP Anfragen der App an fahrzeug.py
+    weiter, mit eigenem Cookie, und gibt den Ereignisstrom gedrosselt zurück."""
+
+    def __init__(self, bruecke, cid):
+        self.b, self.cid = bruecke, cid
+        self.thema = f"{bruecke.s.kanal}/r/{cid}"
+        self.app = App(bruecke.app_port, bruecke.app_host)
+        self.cookie = None
+        self.name = ""
+        self.n = -1
+        self.kontakt = time.monotonic()
+        self.versatz = None          # kleinste gemessene Laufzeit + Uhrabweichung, ms
+        self.fenster_min = None
+        self.versatz_zeit = 0.0
+        self.abo = {"strom": False, "lidar": False, "bild": "aus"}
+        self.lock = threading.Condition()
+        self.fahr = None             # nur der neueste Fahrbefehl oder Herzschlag zählt
+        self.fifo = []
+        self.offen = True
+        self.letzte = {}             # neueste Daten aus dem Ereignisstrom, nach Art
+        self.gesendet = {}
+        self.strom_neu = threading.Event()
+        self.langsam = []            # Dateien und Downloads, damit sie das Fahren nicht aufhalten
+        self.langsam_lock = threading.Condition()
+        threading.Thread(target=self._arbeiter, daemon=True).start()
+        threading.Thread(target=self._arbeiter_langsam, daemon=True).start()
+        threading.Thread(target=self._weitergabe, daemon=True).start()
+        threading.Thread(target=self._strom, daemon=True).start()
+
+    # ---- Senden an die Bedieneinheit ----
+    def antworten(self, nachricht):
+        nachricht["z"] = jetzt_ms()
+        roh = zlib.compress(json.dumps(nachricht, separators=(",", ":")).encode("utf-8"), 6)
+        self.b.mqtt.senden(self.thema, self.b.s.zu(self.thema, b"J", roh))
+
+    def antwort_http(self, nid, status, typ, inhalt):
+        kopf = {"k": "antwort", "id": nid, "s": status, "ct": typ}
+        textartig = typ.startswith(("application/json", "text/"))
+        if len(inhalt) <= TEIL and textartig:
+            try:
+                self.antworten(dict(kopf, x=inhalt.decode("utf-8")))
+                return
+            except UnicodeDecodeError:
+                pass
+        if len(inhalt) <= TEIL * 3 // 4:
+            self.antworten(dict(kopf, b64=base64.b64encode(inhalt).decode("ascii")))
+            return
+        teile = (len(inhalt) + TEIL - 1) // TEIL
+        for nr in range(teile):              # Downloads in Stücken, leicht gebremst
+            stueck = struct.pack("!IHH", nid & 0xFFFFFFFF, nr, teile) + inhalt[nr * TEIL:(nr + 1) * TEIL]
+            self.b.mqtt.senden(self.thema, self.b.s.zu(self.thema, b"D", stueck))
+            time.sleep(0.01)
+        self.antworten(dict(kopf, teile=teile))
+
+    # ---- Eingang ----
+    def eingang(self, m):
+        self.kontakt = time.monotonic()
+        k = m.get("k")
+        if k == "abo":
+            neu = {"strom": bool(m.get("strom")), "lidar": bool(m.get("lidar")),
+                   "bild": m.get("bild") if m.get("bild") in BILDSTUFEN else "aus"}
+            if neu["strom"] != self.abo["strom"] or (neu["strom"] and neu["lidar"] != self.abo["lidar"]):
+                self.strom_neu.set()
+            if m.get("neu"):
+                self.gesendet.clear()            # neuer Strom der App: alles einmal neu schicken
+            self.abo = neu
+            return
+        if k != "http":
+            return
+        methode = str(m.get("m", "GET")).upper()
+        pfad = str(m.get("p", "")).split("?")[0]
+        if methode == "POST" and pfad == "/api/notstopp":      # sofort, ohne Warteschlange
+            threading.Thread(target=self._ausfuehren, args=(m, App(self.b.app_port, self.b.app_host)), daemon=True).start()
+            return
+        if methode == "POST" and pfad in FAHRPFADE:
+            unterwegs = jetzt_ms() - int(m.get("t", 0))
+            # Bezug: kleinste Laufzeit der letzten rund 20 s. Sie enthält die Uhrabweichung
+            # zwischen Browser und Pi, darum zählt nur die zusätzliche Verspätung.
+            jetzt = time.monotonic()
+            if self.versatz is None:
+                self.versatz = self.fenster_min = unterwegs
+                self.versatz_zeit = jetzt
+            self.versatz = min(self.versatz, unterwegs)
+            self.fenster_min = min(self.fenster_min, unterwegs)
+            if jetzt - self.versatz_zeit > 20:
+                self.versatz, self.fenster_min, self.versatz_zeit = self.fenster_min, unterwegs, jetzt
+            if unterwegs - self.versatz > MAX_VERSPAETUNG_MS:
+                self.b.verspaetet += 1           # nicht ausführen, der Watchdog hält an
+                self.antwort_http(m.get("id"), 503, "application/json", b'{"fehler": "verspaetet"}')
+                return
+            with self.lock:
+                self.fahr = m
+                self.lock.notify()
+            return
+        if methode == "GET" and not pfad.startswith("/api/"):  # Dateien und Downloads: eigener Ablauf
+            with self.langsam_lock:
+                if len(self.langsam) < 20:
+                    self.langsam.append(m)
+                    self.langsam_lock.notify()
+            return
+        with self.lock:
+            if len(self.fifo) < 30:
+                self.fifo.append(m)
+                self.lock.notify()
+
+    def _arbeiter(self):
+        while self.offen:
+            with self.lock:
+                while self.offen and self.fahr is None and not self.fifo:
+                    self.lock.wait(1.0)
+                if not self.offen:
+                    return
+                if self.fahr is not None:
+                    m, self.fahr = self.fahr, None
+                else:
+                    m = self.fifo.pop(0)
+            self._ausfuehren(m, self.app)
+
+    def _arbeiter_langsam(self):
+        app = App(self.b.app_port, self.b.app_host)
+        while self.offen:
+            with self.langsam_lock:
+                while self.offen and not self.langsam:
+                    self.langsam_lock.wait(1.0)
+                if not self.offen:
+                    return
+                m = self.langsam.pop(0)
+            self._ausfuehren(m, app, timeout=60.0)
+
+    def _ausfuehren(self, m, app, timeout=None):
+        nid = m.get("id")
+        methode = str(m.get("m", "GET")).upper()
+        p = str(m.get("p", ""))
+        pfad = p.split("?")[0]
+        if not p.startswith("/") or pfad in ("/api/strom", "/stream.mjpg") or methode not in ("GET", "POST"):
+            self.antwort_http(nid, 403, "application/json", b'{"fehler": "nicht erlaubt"}')
+            return
+        body = m.get("b")
+        if pfad == "/api/pin" and body:
+            try:                                 # Geräte übers Internet erkennt man im Protokoll
+                d = json.loads(body)
+                if d.get("aktion") == "anmelden":
+                    name = re.sub(r"[^\w .]", "", str(d.get("name", "")), flags=re.UNICODE).strip()[:18] or "Gerät"
+                    d["name"] = self.name = "Fern " + name
+                    body = json.dumps(d)
+            except ValueError:
+                pass
+        if timeout is None:
+            timeout = 1.0 if pfad in FAHRPFADE else 2.0 if pfad == "/api/notstopp" else 10.0
+        cookie = self.cookie
+        try:
+            status, typ, inhalt, gesetzt = app.roh(methode, p, None if body is None else str(body).encode("utf-8"), cookie, timeout)
+        except (OSError, http.client.HTTPException) as e:
+            self.antwort_http(nid, 502, "application/json", json.dumps({"fehler": f"fahrzeug.py nicht erreichbar ({e})"}).encode())
+            return
+        if gesetzt:
+            treffer = re.search(r"geraet=([0-9a-f]*)", gesetzt)
+            if treffer and treffer[1] and "Max-Age=0" not in gesetzt:
+                self.cookie = "geraet=" + treffer[1]
+                melden(f"Bedieneinheit «{self.name or self.cid}» angemeldet ({self.cid}).")
+            elif treffer:
+                self.cookie = None
+            self.strom_neu.set()
+        self.antwort_http(nid, status, typ, inhalt)
+
+    # ---- Ereignisstrom von fahrzeug.py, gedrosselt weitergeben ----
+    def _strom(self):
+        while self.offen:
+            if not self.abo["strom"]:
+                self.strom_neu.wait(1.0)
+                self.strom_neu.clear()
+                continue
+            self.strom_neu.clear()
+            mit = 1 if self.abo["lidar"] else 0
+            conn = None
+            try:
+                conn = http.client.HTTPConnection(self.b.app_host, self.b.app_port, timeout=15)
+                conn.request("GET", f"/api/strom?client={self.cid}&lidar={mit}",
+                             headers={"Cookie": self.cookie} if self.cookie else {})
+                r = conn.getresponse()
+                if r.status != 200:
+                    r.read()
+                    self.strom_neu.wait(3.0)         # zum Beispiel noch keine PIN
+                    continue
+                art = None
+                while self.offen and not self.strom_neu.is_set():
+                    zeile = r.fp.readline()
+                    if not zeile:
+                        break
+                    zeile = zeile.decode("utf-8", "replace").rstrip("\r\n")
+                    if zeile.startswith("event: "):
+                        art = zeile[7:]
+                    elif zeile.startswith("data: ") and art:
+                        try:
+                            self.letzte[art] = json.loads(zeile[6:])
+                        except ValueError:
+                            pass
+                        art = None
+            except (OSError, http.client.HTTPException):
+                time.sleep(1)
+            finally:
+                if conn:
+                    conn.close()
+
+    def _weitergabe(self):
+        naechst = {"status": 0.0, "lidar": 0.0}
+        while self.offen:
+            time.sleep(0.05)
+            if not self.abo["strom"]:
+                continue
+            jetzt = time.monotonic()
+            for art, daten in list(self.letzte.items()):
+                if self.gesendet.get(art) is daten:
+                    continue
+                if art in naechst:
+                    if jetzt < naechst[art]:
+                        continue
+                    naechst[art] = jetzt + (STATUS_TAKT if art == "status" else LIDAR_TAKT)
+                self.gesendet[art] = daten
+                if art == "lidar":
+                    if self.abo["lidar"]:
+                        self.lidar_senden(daten)
+                    continue
+                self.antworten({"k": art, "d": daten})
+
+    def lidar_senden(self, daten):
+        """Scan binär: je Punkt Winkel in 0,1° und Abstand in mm als zwei uint16.
+        Rund 1 KB statt 5 KB JSON, bei 4 Scans pro Sekunde zählt das im Handy Hotspot."""
+        p = daten.get("p", [])
+        if len(p) > 400:
+            p = p[::2]
+        roh = struct.pack("!IQ", daten.get("nr", 0) & 0xFFFFFFFF, jetzt_ms()) + b"".join(
+            struct.pack("!HH", int(w) % 3600, max(0, min(65535, int(d)))) for w, d in p)
+        self.b.mqtt.senden(self.thema, self.b.s.zu(self.thema, b"L", roh))
+
+    def schliessen(self):
+        """Tab geschlossen oder Verbindung weg. Das Gerät bleibt auf dem Pi angemeldet wie in
+        der App, die Brücke vergisst nur das Cookie."""
+        self.offen = False
+        self.strom_neu.set()
+        with self.lock:
+            self.lock.notify_all()
+        with self.langsam_lock:
+            self.langsam_lock.notify_all()
+
+
+# =====================================================================
+# Brücke
+# =====================================================================
+
+class Bruecke:
+    def __init__(self, code, app_port, broker, port, tls, app_host="127.0.0.1"):
+        self.s = Schluessel(code)
+        self.app_port, self.app_host = app_port, app_host
+        self.sitzungen = {}
+        self.lock = threading.Lock()
+        self.verworfen = 0
+        self.verspaetet = 0
+        self.app_ok = False
+        self.mqtt = Mqtt(broker, port, tls, self._empfang, self._verbunden)
+
+    def _verbunden(self):
+        self.mqtt.abonnieren(self.s.kanal + "/c")
+
+    def _empfang(self, thema, paket):
+        if thema != self.s.kanal + "/c":
+            return
+        try:
+            art, roh = self.s.auf(thema, paket)
+            m = json.loads(roh.decode("utf-8"))
+            cid, n, z = str(m["cid"]), int(m["n"]), int(m["z"])
+        except Exception:
+            self.verworfen += 1           # falscher Code, kaputt oder fremd
+            return
+        jetzt = jetzt_ms()
+        if art != b"j" or not re.fullmatch(r"[0-9a-f]{8,32}", cid) or not (jetzt - BAKE_GUELTIG_MS <= z <= jetzt + 100):
+            self.verworfen += 1           # alte Aufnahme einer Nachricht: nicht ausführen
+            return
+        with self.lock:
+            s = self.sitzungen.get(cid)
+            if s is None:
+                if len(self.sitzungen) >= MAX_SITZUNGEN:
+                    alt = min(self.sitzungen.values(), key=lambda x: x.kontakt)
+                    alt.schliessen()
+                    del self.sitzungen[alt.cid]
+                s = self.sitzungen[cid] = Sitzung(self, cid)
+        if n <= s.n:
+            self.verworfen += 1
+            return
+        s.n = n
+        s.eingang(m)
+
+    def _bake(self):
+        thema = self.s.kanal + "/b"
+        while True:
+            try:
+                self.app_ok = App(self.app_port, self.app_host).anfrage("GET", "/api/pin", timeout=1.5)[0] == 200
+            except (OSError, http.client.HTTPException):
+                self.app_ok = False
+            roh = zlib.compress(json.dumps({"k": "bake", "z": jetzt_ms(), "v": VERSION,
+                                            "app": self.app_ok, "n": len(self.sitzungen)}).encode())
+            self.mqtt.senden(thema, self.s.zu(thema, b"J", roh))
+            with self.lock:
+                for cid, s in list(self.sitzungen.items()):
+                    if time.monotonic() - s.kontakt > SITZUNG_ABLAUF:
+                        melden(f"Bedieneinheit «{s.name or cid}» getrennt.")
+                        s.schliessen()
+                        del self.sitzungen[cid]
+            time.sleep(BAKE_TAKT)
+
+    def _bild(self):
+        """Livebild von fahrzeug.py lesen, auf die gewünschte Stufe verkleinern und senden."""
+        thema = self.s.kanal + "/v"
+        while True:
+            with self.lock:
+                wer = [s for s in self.sitzungen.values() if s.abo["bild"] in BILDSTUFEN]
+            if not wer or not self.mqtt.verbunden:
+                time.sleep(0.5)
+                continue
+            stufe = max((s.abo["bild"] for s in wer), key=lambda b: BILDSTUFEN[b][0])
+            breite, qualitaet, fps = BILDSTUFEN[stufe]
+            cookie = next((s.cookie for s in wer if s.cookie), None)
+            conn = None
+            try:
+                conn = http.client.HTTPConnection(self.app_host, self.app_port, timeout=5)
+                conn.request("GET", "/stream.mjpg", headers={"Cookie": cookie} if cookie else {})
+                r = conn.getresponse()
+                if r.status != 200:
+                    r.read()
+                    time.sleep(3)
+                    continue
+                naechstes = 0.0
+                while True:
+                    laenge = None
+                    while True:                       # Kopf eines Teilbilds
+                        zeile = r.fp.readline()
+                        if not zeile:
+                            raise OSError("Livebild beendet")
+                        zeile = zeile.strip().lower()
+                        if zeile.startswith(b"content-length:"):
+                            laenge = int(zeile.split(b":")[1])
+                        elif not zeile and laenge is not None:
+                            break
+                    bild = r.fp.read(laenge)
+                    r.fp.readline()
+                    jetzt = time.monotonic()
+                    with self.lock:
+                        wer = [s for s in self.sitzungen.values() if s.abo["bild"] in BILDSTUFEN]
+                    if not wer or max((s.abo["bild"] for s in wer), key=lambda b: BILDSTUFEN[b][0]) != stufe:
+                        break                         # Stufe geändert oder niemand schaut zu
+                    if jetzt < naechstes:
+                        continue
+                    naechstes = jetzt + 1.0 / fps
+                    if Image is not None:
+                        try:
+                            im = Image.open(io.BytesIO(bild))
+                            if im.width > breite:
+                                im = im.resize((breite, round(im.height * breite / im.width)))
+                            aus = io.BytesIO()
+                            im.convert("RGB").save(aus, "JPEG", quality=qualitaet)
+                            bild = aus.getvalue()
+                        except Exception:
+                            pass
+                    kopf = struct.pack("!Q", jetzt_ms())   # Aufnahmezeit, für die Bildverzögerung
+                    self.mqtt.senden(thema, self.s.zu(thema, b"B", kopf + bild))
+            except (OSError, http.client.HTTPException, ValueError):
+                time.sleep(1)
+            finally:
+                if conn:
+                    conn.close()
+
+    def starten(self):
+        threading.Thread(target=self.mqtt.laufen, daemon=True).start()
+        threading.Thread(target=self._bake, daemon=True).start()
+        threading.Thread(target=self._bild, daemon=True).start()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Fernzugriff Erkundungsfahrzeug IDPA Gruppe 1")
+    p.add_argument("--broker", default="broker.hivemq.com", help="MQTT Broker (Standard: öffentlicher HiveMQ)")
+    p.add_argument("--port", type=int, default=8883, help="Port des Brokers, Standard 8883 (TLS)")
+    p.add_argument("--ohne-tls", action="store_true", help="nur für einen Broker im eigenen Netz")
+    p.add_argument("--app-port", type=int, default=8080, help="Port von fahrzeug.py")
+    p.add_argument("--app-host", default="127.0.0.1",
+                   help="Rechner mit fahrzeug.py. Standard: derselbe. Zum Testen vom Laptop aus: riisehirn.local")
+    p.add_argument("--neuer-code", action="store_true", help="neuen Fahrzeugcode erzeugen, alte Bedieneinheiten sind dann ausgesperrt")
+    a = p.parse_args()
+    if AESGCM is None:
+        sys.exit("Paket für die Verschlüsselung fehlt. Installieren mit:\n  sudo apt install python3-cryptography")
+    werte = konfig_laden(a.neuer_code)
+    bruecke = Bruecke(werte["code"], a.app_port, a.broker, a.port, not a.ohne_tls, a.app_host)
+    print(f"Fernzugriff {VERSION}")
+    print(f"Fahrzeugcode:  {code_zeigen(werte['code'])}")
+    print(f"Broker:        {a.broker}:{a.port} {'TLS' if not a.ohne_tls else 'OHNE TLS'}")
+    print(f"fahrzeug.py:   http://{a.app_host}:{a.app_port}")
+    print("In bedieneinheit.html den Fahrzeugcode und danach die PIN der App eingeben.")
+    print(f"Code geheim halten. Neuer Code: python3 {Path(__file__).name} --neuer-code")
+    if Image is None:
+        print("Hinweis: PIL fehlt, das Livebild wird nicht verkleinert (mehr Datenvolumen).")
+    bruecke.starten()
+    try:
+        letzte = None
+        while True:
+            time.sleep(10)
+            stand = (bruecke.mqtt.verbunden, bruecke.app_ok, len(bruecke.sitzungen))
+            if stand != letzte:
+                melden(f"Broker {'ok' if stand[0] else 'getrennt'}, fahrzeug.py {'ok' if stand[1] else 'NICHT ERREICHBAR auf ' + a.app_host + ':' + str(a.app_port)}, "
+                       f"{stand[2]} Bedieneinheit(en). Verworfen {bruecke.verworfen}, verspätet {bruecke.verspaetet}.")
+                letzte = stand
+    except KeyboardInterrupt:
+        for s in list(bruecke.sitzungen.values()):
+            s.schliessen()
+        print("Fernzugriff beendet. Ohne Herzschlag hält fahrzeug.py nach 0,5 s an.")
+
+
+if __name__ == "__main__":
+    main()
